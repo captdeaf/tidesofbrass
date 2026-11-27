@@ -43,7 +43,7 @@ m.end_turn()            # port repair, discard hand, pass First Buyer
 m.is_over(); m.winners()
 ```
 
-State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.mines`, `m.board`, `m.history` (all events and purchases, in order).
+State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
 Determinism: given the same `create()` arguments and the same sequence of `place`, `submit_plan`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
 
@@ -65,6 +65,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `needs_choice` | tick, player, kind ("spy", "replan", "scrap") | a card needs a decision; not implemented yet (ROADMAP M1) |
 | `game_over` | winners | match ended |
 | `buy` (history only) | turn, player, card | a market purchase |
+| `market_reshuffle` (history only) | turn, cards | the market deck ran out during a refill and the market discard (`cards` = its size) was shuffled into a new market deck |
 
 ## Data files (`godot/data/`, generated)
 

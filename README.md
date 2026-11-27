@@ -10,7 +10,7 @@ This repo is set up for development in **Godot 4.7+** with **Claude Code** and a
 - `godot/assets/`: all art from the Tabletop Simulator kit (cards, one PNG per card, ship and terrain tokens, boards, command mats, reference sheets).
 - `godot/data/`: cards, board and maps as JSON, generated from `tools/`.
 - `tools/`: the Python generators that draw every card, token and board, plus `export_data.py`.
-- `docs/`: rules (v0.18), design doc, architecture, roadmap, decisions log, agent workflow.
+- `docs/`: rules (v0.19), design doc, architecture, roadmap, decisions log, agent workflow.
 - `CLAUDE.md` and `.claude/`: project instructions, 6 subagents, 5 slash-command skills and permissions for Claude Code.
 
 ## Quick start

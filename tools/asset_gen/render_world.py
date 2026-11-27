@@ -299,7 +299,7 @@ def command_mat(color_name, path):
               "3  Lock in, resolve ticks 1-2-3",
               "4  Market: coin = cards played + buoys + wounded bonus;",
               "    shop clockwise from the First Buyer",
-              "5  Discard; market cards leave the game; pass First Buyer"]),
+              "5  Discard; played market cards to market discard; pass First Buyer"]),
         (1420, ["TICK", "Reveal > Move > Act > Damage > Delayed", "Empty slot = drift: Straight 1, no action"]),
     ]
     for x, lines in cols_text:
@@ -308,20 +308,6 @@ def command_mat(color_name, path):
             bold = ln in ("TURN", "TICK")
             d.text((x, yy), ln, font=F(SAB if bold else SA, 34 if bold else 30), fill=col if bold else INK)
             yy += 56 if bold else 46
-    im.save(path, optimize=True)
-
-def supply_mat(path):
-    Wm, Hm = 1800, 1150
-    im = Image.new("RGB", (Wm, Hm), PARCH)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, Wm - 1, Hm - 1], outline=(60, 50, 40), width=20)
-    d.rectangle([20, 20, Wm - 20, 110], fill=(60, 50, 40))
-    d.text((Wm / 2, 65), "SUPPLY  -  10 PILES, FACE UP", font=F(SB, 46), fill=BRASS, anchor="mm")
-    for i in range(10):
-        x = 60 + (i % 5) * 340
-        y = 150 + (i // 5) * 470
-        slot(d, x, y, f"PILE {i + 1}")
-    d.text((Wm / 2, Hm - 50), "Buy any card from any pile. Played market cards return to their pile.", font=F(SA, 30), fill=INK, anchor="mm")
     im.save(path, optimize=True)
 
 def ship_mat(ship, path):

@@ -16,3 +16,6 @@ Thumbs.db
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# Locally downloaded fonts for tools/asset_gen (set FONT_DIR=tools/fonts/dejavu)
+tools/fonts/

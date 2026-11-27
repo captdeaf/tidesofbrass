@@ -26,7 +26,7 @@ var rng := RandomNumberGenerator.new()
 var players: Array = []
 var market_deck: Array = []   # top = last element
 var market_row: Array = []
-var removed: Array = []       # one-use market cards that left the game
+var market_discard: Array = [] # played market cards; reshuffled into market_deck when it runs out
 var mines: Dictionary = {}    # Vector2i -> {armed: bool, damage: int}
 var turn: int = 0
 var first_buyer: int = 0
@@ -144,7 +144,8 @@ func resolve_turn() -> Array:
 		var tick_events: Array = TickResolver.resolve_tick(self, t)
 		events.append_array(tick_events)
 		history.append_array(tick_events)
-		# Played cards: starters go to discard, market cards leave the game.
+		# Played cards: starters go to the player's discard, market cards to
+		# the shared market discard (they still earned their coin this turn).
 		for p in live_before:
 			var id: String = p.plan[t]
 			if id == "":
@@ -153,7 +154,7 @@ func resolve_turn() -> Array:
 			# mid-turn keeps its unplayed planned cards in hand.
 			p.hand.erase(id)
 			if db.is_market_card(id):
-				removed.append(id)
+				market_discard.append(id)
 			else:
 				p.discard.append(id)
 		if _check_game_over(events):
@@ -242,9 +243,23 @@ func finish_shopping(player_index: int) -> void:
 	_shopping_done[player_index] = true
 
 
+## Refill the row to MARKET_ROW_SIZE. When the market deck runs out, the
+## market discard is shuffled (with Match.rng) to become the new market deck.
+## If both are empty, the remaining slots stay empty.
 func _refill_row() -> void:
-	while market_row.size() < MARKET_ROW_SIZE and not market_deck.is_empty():
+	while market_row.size() < MARKET_ROW_SIZE:
+		if market_deck.is_empty():
+			if market_discard.is_empty():
+				return
+			_reshuffle_market_discard()
 		market_row.append(market_deck.pop_back())
+
+
+func _reshuffle_market_discard() -> void:
+	market_deck = market_discard
+	market_discard = []
+	PlayerState.shuffle(market_deck, rng)
+	history.append({"type": "market_reshuffle", "turn": turn, "cards": market_deck.size()})
 
 
 # ---------------------------------------------------------------- end of turn

@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.18 · Nov 2026 · Based on the shared design doc, with a Board section, a coin column and a market-supply risk added. RULES.md is the authority on exact rules; this doc explains intent.
+v0.19 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards now cycle through a market discard. RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -27,7 +27,7 @@ Each player commands a single Flagship. Each turn has three ticks, and every tic
 2. **Plan.** Place up to one card face down in each of 3 tick slots. An empty slot means your Flagship drifts that tick.
 3. **Resolve** ticks 1, 2 and 3 in order (see below).
 4. **Market.** Coin from the cards you played, plus buoy income, pays for new cards from the shared market. Players shop one after another clockwise, starting with whoever holds the First Buyer token, which passes clockwise each turn.
-5. **Clean up.** Discard your hand and played starter cards; played market cards leave the game. Unplayed cards earn nothing.
+5. **Clean up.** Discard your hand and played starter cards; played market cards go to the market discard. Unplayed cards earn nothing.
 
 **Resolving a tick**
 
@@ -84,7 +84,7 @@ The starter deck is maneuvers only, with no actions. Every attack has to be boug
 
 ## Market and economy
 
-Market cards are one-use power plays: after a market card is revealed and resolved, it earns its coin and then leaves the game. Your starter deck of maneuvers is the permanent core; the market is ammunition you spend.
+Market cards are single-shot power plays: after a market card is revealed and resolved, it earns its coin and goes to a shared market discard pile, not back to your deck. When the market deck runs out, the market discard is shuffled to form a new market deck, so the market never runs dry. Your starter deck of maneuvers is the permanent core; the market is ammunition you spend, and spent ammunition returns to the market for anyone to buy.
 
 **Income**
 
@@ -165,7 +165,7 @@ Simultaneous turns let the game run both live and async, which protects against 
 | Too shallow with one ship | Watch whether 3 cards a turn gives enough decisions; escorts can return as a fleet mode |
 | Confusing playback | Card pop-up over each ship as its tick resolves; slow-motion near misses |
 | Runaway leader | Income from buoys, not damage; catch-up coin for a wounded Flagship |
-| Market runs dry | 45 one-use cards may run out in long 6-player games; watch in sims |
+| Market runs dry | Addressed in v0.19: played market cards recycle through the market discard (random-bot 6-player sims had sold out the market every game) |
 
 **Tuning levers to test**
 

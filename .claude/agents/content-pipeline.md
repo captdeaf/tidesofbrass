@@ -18,7 +18,7 @@ You are the content pipeline owner for Tides of Brass.
 3. Export: `python3 tools/export_data.py` (writes cards.json, board.json, maps, and slices per-card PNGs).
 4. If a new printed action appears, extend `parse_action()` in export_data.py and tell `rules-engine` the new `action.type` to implement.
 5. Run the Godot tests (`test_cards.gd` checks counts, coin rules and image paths).
-6. Bump the version string in render_cards.py and the RULES.md title if the change is player-facing, and log it in `docs/DECISIONS.md`.
+6. If the change is player-facing, bump the RULES.md title version and log it in `docs/DECISIONS.md`. Never print a version number on card images.
 
 ## Constraints
 - Card art is generated, consistent and template-based; keep it that way unless the user brings in an artist.

@@ -235,11 +235,10 @@ def render_card(c):
     if c["kind"] == "damage":
         foot = "DAMAGE"
     if c["kind"] == "market":
-        foot += "  -  ONE USE: REMOVE AFTER PLAY"
+        foot += "  -  AFTER PLAY: MARKET DISCARD"
     if c.get("tag"):
         foot += "  -  " + c["tag"].upper()
     d.text((W / 2, H - S(22)), foot, font=F(SANS_B, 11), fill=col, anchor="mm")
-    d.text((W - S(26), H - S(22)), "v0.18", font=F(SANS, 9), fill=(150, 140, 124), anchor="rm")
     return img.resize((CW, CH), Image.LANCZOS)
 
 def render_captain(name, text):
