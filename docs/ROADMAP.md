@@ -23,7 +23,7 @@ The starter code was written and checked outside Godot (GDScript parser plus a P
 | Tests for Head of Steam, Slingshot, Smoke (2 ticks), Evasive Zigzag path | rules-engine | Tests pass | Done |
 | Placement phase: clockwise from Red on the home edge, any facing | rules-engine | API + test; auto_place stays as default | Done |
 | Optional turn-15 limit (most hull wins) | rules-engine | Test | Done |
-| Serialization: `to_dict()` / `from_actions(seed, actions)` replay | rules-engine (with netcode) | Replay test reproduces final state | |
+| Serialization: `to_dict()` / `from_actions(seed, actions)` replay | rules-engine (with netcode) | Replay test reproduces final state | Done |
 | Rules audit | rules-reviewer | `/rules-check` table all ok | |
 
 ## M2 — Hotseat playable

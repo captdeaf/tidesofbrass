@@ -63,5 +63,6 @@ func to_dict() -> Dictionary:
 		"index": index, "color": color, "hull": hull, "alive": alive,
 		"pos": [pos.x, pos.y], "facing": facing,
 		"deck": deck.duplicate(), "hand": hand.duplicate(), "discard": discard.duplicate(),
-		"plan": plan.duplicate(), "coin": coin, "status": status.duplicate(true),
+		"plan": plan.duplicate(), "coin_earned": coin_earned, "coin": coin,
+		"status": status.duplicate(true),
 	}

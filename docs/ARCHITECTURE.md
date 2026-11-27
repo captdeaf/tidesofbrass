@@ -23,7 +23,7 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 | `board.gd` | Loads `data/board.json` + `data/maps/<name>.json`; terrain queries, home edges, seat sets |
 | `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, coin, status effects |
 | `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules |
-| `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history |
+| `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history, the action log (`actions`, `from_actions`, `to_dict`) |
 
 ## Match API (the integration contract)
 
@@ -50,7 +50,18 @@ m.buy(i, row_index)     # returns "" or an error string
 m.finish_shopping(i)    # returns "" or an error (market phase only)
 m.end_turn()            # port repair, discard hand, pass First Buyer
 m.is_over(); m.winners()
+
+# saving, replays, async play (see "Action log")
+m.actions                                   # JSON-safe input log, entry 0 = config
+var m2 = Match.from_actions(log)            # replay a whole log; null if it doesn't apply
+var m3 = Match.from_actions(log, null, k)   # replay log[0..k-1]: a live match to continue
+var r = Match.replay(log, null, k)          # {"match", "error", "index"} without push_error
+m.apply_action(entry)                       # apply one log entry; "" or an error
+m.to_dict()                                 # JSON-safe snapshot of the whole state (secret!)
+Match.to_json_safe(events)                  # Vector2i -> [q, r] etc., for sending events
 ```
+
+Refusals: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_error` and change nothing while placing, while choosing (`resolve_turn()` while answers are missing just returns `[]`, no error) and after the game is over; `resolve_turn()` also refuses in the market phase (the turn is already resolved). `submit_plan()` returns an error after the game is over, for a bad player index or for a slot that is not a String; `finish_shopping()` returns an error for a bad player index.
 
 State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
@@ -67,7 +78,7 @@ State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`,
 
 While in `PLACEMENT`: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_error` (`resolve_turn()` returns `[]`), `submit_plan()` returns an error, `buy()` / `finish_shopping()` return "Not the market phase" and `current_shopper()` is -1. Placement is public (no `private_to`) and uses no randomness: setup consumes `m.rng` identically with or without manual placement, so placing the same hexes and facings as `auto_place()` gives exactly the auto game. Each placement is recorded in `m.history` as `{"type": "place", "player", "pos": [q, r], "facing"}` (ints); feeding `player`, `pos`, `facing` back to `place_ship()` replays it. Auto placement records nothing.
 
-Determinism: given the same `create()` arguments and the same sequence of `place_ship` (or `place`), `submit_plan`, `answer_choice`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
+Determinism: given the same `create()` arguments and the same sequence of `place_ship` (or `place`), `submit_plan`, `answer_choice`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this. `m.actions` records exactly that sequence (see "Action log"); `place()` and an outside call of `auto_place()` are not recorded and set `m.replayable = false`.
 
 ## Player choices
 
@@ -98,7 +109,78 @@ Answers are JSON-safe Dictionaries (slots and ticks are 0-based; whole floats ar
 | `replan` | `{"slot": s, "card": id}` | put `id` from hand into later slot s; the card that was there stays in hand |
 | `scrap` | `{"card": id}` | remove `id` from hand and the game (to `m.scrapped`) |
 
-**Replays:** every completed choice is recorded in `m.history` as a `choice` event whose `answer` is the full, normalised answer (Spy look and swap combined; when a swap was possible the record always has `"swap"`, `[]` if declined), so each record completes its choice in exactly one `answer_choice()` call. To replay a turn, call `resolve_turn()`, then while `is_choosing()`, feed the recorded `choice` answers (they appear in player order per pause, matching `pending_choices()` order) to `answer_choice(player, answer)` and call `resolve_turn()` again. A future `from_actions(seed, actions)` can use the `choice` records directly as its answer actions. Choices use no randomness.
+**Replays:** every completed choice is recorded in `m.history` as a `choice` event whose `answer` is the full, normalised answer (Spy look and swap combined; when a swap was possible the record always has `"swap"`, `[]` if declined), so each record completes its choice in exactly one `answer_choice()` call. To replay a turn, call `resolve_turn()`, then while `is_choosing()`, feed the recorded `choice` answers (they appear in player order per pause, matching `pending_choices()` order) to `answer_choice(player, answer)` and call `resolve_turn()` again. `m.actions` logs the same answers as `choice` entries (see "Action log"). Choices use no randomness.
+
+## Action log (saves, replays, async play)
+
+`m.actions` is the match's **input** log: every successful input, in call order, as JSON-safe Dictionaries (ints, Strings, bools, Arrays, Dictionaries). `m.history` is the **output** log (events). The action log is the save format: `Match.from_actions(log)` rebuilds the match by feeding each entry through the public API, which re-checks every input, so a replayed match is exactly the original (`to_dict()` equal, RNG state included). There is no `from_dict()`.
+
+Entry 0 is always the config (the seed lives inside the log, so the roadmap's `from_actions(seed, actions)` is `from_actions(actions)`):
+
+| type | fields | recorded by |
+|---|---|---|
+| `config` | `log_version` (1), `player_count`, `map`, `seed`, `manual_placement`, `use_turn_limit`, `cards_version` | `create()` / `setup()`; `use_turn_limit` follows `m.use_turn_limit` until the first input |
+| `place` | `player`, `pos` [q, r], `facing` | `place_ship()` |
+| `start_turn` | `turn` (the turn it starts) | `start_turn()` |
+| `plan` | `turn`, `player`, `plan` [id, id, id], `private_to` | `submit_plan()` (a re-submitted plan is logged again; the last one counts) |
+| `resolve_turn` | `turn` | `resolve_turn()`: the first call of the turn and every continuation after a choice pause |
+| `choice` | `turn`, `tick`, `player`, `kind`, `answer`, `private_to` | `answer_choice()` |
+| `buy` | `turn`, `player`, `row`, `card` (the id that was in that row) | `buy()` |
+| `finish_shopping` | `turn`, `player` | `finish_shopping()` |
+| `end_turn` | `turn` | `end_turn()` |
+
+Rules of the log:
+- **Only successful calls are recorded.** A call that returns an error, a `push_error` refusal, and `resolve_turn()` while answers are missing (a no-op) record nothing. Entries are only ever appended, never edited, so the log can be streamed.
+- **Turn flow is explicit.** `start_turn`, `resolve_turn` and `end_turn` are entries, not implied: plans can be re-submitted, a player may never submit (three drifts), and `end_turn()` does not require everyone to finish shopping, so inferring them would be ambiguous.
+- **Choice entries are per call.** Each successful `answer_choice()` logs the normalised part it added (ints; Spy swap sorted; a declined swap after a look is `{"swap": []}`). A one-call answer is exactly the `answer` of the history `choice` record. A two-step Spy logs `{"look": j}` and then `{"swap": [a, b]}` or `{"swap": []}`, so a game saved between the two steps resumes with the look already made (the player can't look again at someone else). The entries of one choice merged together equal its history record.
+- **Config is fixed.** `m.use_turn_limit` can only change before the first logged input (later changes are refused with `push_error`). Seeds with absolute value 2^53 or more are stored as a decimal String so they survive JSON exactly; `from_actions` accepts an int, a whole float or a String of digits. `cards_version` must match the card database used for the replay.
+- **Checks on replay.** Numbers may be whole floats (JSON). `turn` (and for `choice`: `tick` and `kind`; for `buy`: `card`) are compared with the match, so a log from another game, with a missing or reordered entry, or with a different seed fails at the first entry that doesn't fit. Extra fields (`private_to`) are ignored.
+
+Example (2 players, map1, manual placement; card ids and hexes are illustrative):
+
+```json
+[
+  {"type": "config", "log_version": 1, "player_count": 2, "map": "map1", "seed": 42,
+   "manual_placement": true, "use_turn_limit": false, "cards_version": "0.18"},
+  {"type": "place", "player": 0, "pos": [-2, 7], "facing": 0},
+  {"type": "place", "player": 1, "pos": [2, -7], "facing": 3},
+  {"type": "start_turn", "turn": 1},
+  {"type": "plan", "turn": 1, "player": 0, "plan": ["full_ahead__s2", "", "heave_to__hold"], "private_to": 0},
+  {"type": "plan", "turn": 1, "player": 1, "plan": ["intercepted_signals__s1", "bear_to_port__gp", ""], "private_to": 1},
+  {"type": "resolve_turn", "turn": 1},
+  {"type": "choice", "turn": 1, "tick": 0, "player": 1, "kind": "spy", "answer": {"look": 0, "swap": [1, 2]}, "private_to": 1},
+  {"type": "resolve_turn", "turn": 1},
+  {"type": "buy", "turn": 1, "player": 1, "row": 3, "card": "raking_pass_port__gp"},
+  {"type": "finish_shopping", "turn": 1, "player": 1},
+  {"type": "finish_shopping", "turn": 1, "player": 0},
+  {"type": "end_turn", "turn": 1}
+]
+```
+
+| method | returns |
+|---|---|
+| `Match.from_actions(log, card_db = null, stop_at = -1)` | the replayed match, or `null` (with `push_error`) if any entry fails. `stop_at = k` applies only `log[0 .. k-1]` |
+| `Match.replay(log, card_db = null, stop_at = -1)` | `{"match": Match or null, "error": "" or "Action k (type): reason", "index": k or -1}`, without `push_error` (tests, netcode) |
+| `m.apply_action(entry)` | `""` or an error; applies one non-config entry through the public API (and logs it like a direct call); on error nothing changes |
+| `m.to_dict()` | JSON-safe snapshot of the whole state (below) |
+| `Match.to_json_safe(v)` | deep copy with `Vector2i`/`Vector2` -> `[x, y]`, packed arrays -> Arrays, non-String keys -> Strings |
+
+**Mid-game resume.** `from_actions(log, null, k)` stops after `k` entries and returns a live match in whatever phase that is (placement, planning with some plans in, a `CHOOSING` pause with some answers in, or the market part-way through shopping). It accepts the next input through the normal API or `apply_action()`, and continuing with the rest of the original log gives the identical final state. An async server stores the log; on each request it replays the log and applies the new input with `apply_action()` (on `""`, append the new last entry of `m.actions` to the stored log).
+
+**`to_dict()`** holds: `config`, `turn`, `phase` (int) and `phase_name`, `first_buyer`, `use_turn_limit`, `replayable`, `players` (`PlayerState.to_dict()`: index, color, hull, alive, pos, facing, deck/hand/discard in order, plan, coin_earned, coin, status with evade/slowed/head_of_steam), `market_deck` / `market_row` / `market_discard` (in order), `scrapped`, `mines` (Array of `{cell, armed, damage}` in insertion order), `placed`, `next_tick`, `choices` (the open choices **with** the private `seen` / `answer`), `shopping_done` (sorted player indices), `rng_seed` and `rng_state` (decimal Strings: 64-bit values don't survive JSON as numbers), `history` (JSON-safe) and `actions`. It holds every secret (decks, hands, plans, choices, RNG state): use it for comparisons, debugging and the server, never send it to a player.
+
+### Privacy of the log
+
+The log holds secret inputs. Netcode must filter it like events:
+
+| entry | who may see it | when it becomes public |
+|---|---|---|
+| `config` | everyone, **except `seed`** | `seed` only after the game is over: the seed plus the public log lets anyone compute every shuffle, i.e. every deck order and future draw |
+| `place`, `start_turn`, `resolve_turn`, `buy`, `finish_shopping`, `end_turn` | everyone | at once |
+| `plan` (`private_to`) | that player | not during the game: the `reveal` events publish the cards actually played, but the submitted plan can expose what a Spy swap or Change Orders changed. Others may get a redacted copy `{type, turn, player}` ("locked in") |
+| `choice` (`private_to`) | that player | not during the game (like the `choice` / `spy_look` / `replan` / `scrap` events). Others may get `{type, turn, tick, player, kind}` ("answered") |
+
+Consequences for netcode (M4): only the authority (server or host) can hold and replay the full log; clients get filtered events and a filtered state and cannot re-run the game themselves. Publishing the whole log (seed included) after the game ends gives everyone a full replay. A per-player state view (`to_dict()` minus other players' hands, decks, plans, choices and the RNG) is not built yet.
 
 ## Events
 
@@ -156,5 +238,6 @@ Generated by `tools/asset_gen` and identical to the Tabletop Simulator kit:
 ## Tests (`godot/tests/`)
 
 - `run_tests.gd`: headless runner for `tests/unit/test_*.gd`.
-- `test_case.gd`: base class with `check`, `check_eq`, and helpers `duel()` and `run_tick()` for single-tick scenarios on the blank map.
+- `test_case.gd`: base class with `check`, `check_eq`, and helpers `duel()` and `run_tick()` for single-tick scenarios on the blank map, and `random_answer()` for choices.
+- `unit/test_replay.gd`: random 2/3/6-player games (auto and manual placement, turn limit) replayed from their JSON round-tripped action log, mid-game resume, tampered logs, `to_dict()` JSON safety.
 - `sim.gd`: bot-vs-bot simulator printing JSON stats.

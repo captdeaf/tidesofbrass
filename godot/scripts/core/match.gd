@@ -12,6 +12,9 @@ extends RefCounted
 ##   -> while is_choosing(): answer_choice() for each pending_choices() entry,
 ##      then resolve_turn() again to continue the turn
 ##   -> market: buy()/finish_shopping() in shopping_order() -> end_turn()
+## Every successful input is appended to `actions` (a JSON-safe log; see
+## "Action log" below). Match.from_actions(log) rebuilds the match from it,
+## and to_dict() is a JSON-safe snapshot of the whole state.
 ## Use via: const Match = preload("res://scripts/core/match.gd")
 
 const Hex = preload("res://scripts/core/hex.gd")
@@ -21,6 +24,8 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
 const MARKET_ROW_SIZE := 5
+const LOG_VERSION := 1           # format of the `actions` log (see "Action log")
+const MAX_JSON_INT := 9007199254740992  # 2^53: larger ints don't survive a JSON round trip
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
 
 enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT }
@@ -40,8 +45,25 @@ var mines: Dictionary = {}    # Vector2i -> {armed: bool, damage: int}
 var turn: int = 0
 var first_buyer: int = 0
 var phase: int = Phase.PLANNING
-var history: Array = []       # every event, in order, for replays
-var use_turn_limit := false
+var history: Array = []       # every event (outputs), in order
+var actions: Array = []       # every successful input, in order (see "Action log")
+## Optional turn-15 limit. Part of the match config: set it right after
+## create(), before any input; later changes are refused (push_error), since
+## the action log replays it from the start.
+var use_turn_limit := false:
+	set(value):
+		if value == use_turn_limit:
+			return
+		if actions.size() > 1:
+			push_error("use_turn_limit: set it before the first action (it is part of the match config)")
+			return
+		use_turn_limit = value
+		if not actions.is_empty():
+			actions[0]["use_turn_limit"] = value
+## False once the match was changed through an unchecked helper (place() or
+## auto_place() called from outside), so the action log no longer reproduces
+## it. Direct edits of state (tests do this) can't be detected.
+var replayable := true
 var _shopping_done: Dictionary = {}
 var _next_tick: int = 0          # tick to resolve next when a paused turn resumes
 var _choices: Dictionary = {}    # player index -> open choice (see _make_choice)
@@ -65,6 +87,21 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 	rng.seed = match_seed
 	db = card_db if card_db != null else CardDB.load_default()
 	board = Board.load_map(map)
+	history.clear()
+	mines.clear()
+	scrapped.clear()
+	market_discard.clear()
+	_choices.clear()
+	_shopping_done.clear()
+	_next_tick = 0
+	replayable = true
+	actions = []
+	use_turn_limit = false  # actions is empty here, so this is never refused
+	# Big seeds are stored as a decimal string so they survive JSON exactly.
+	var seed_entry = match_seed if absi(match_seed) < MAX_JSON_INT else str(match_seed)
+	actions = [{"type": "config", "log_version": LOG_VERSION, "player_count": player_count,
+		"map": map, "seed": seed_entry, "manual_placement": manual_placement,
+		"use_turn_limit": false, "cards_version": str(db.version)}]
 	players.clear()
 	var seats: Array = board.seats_for(player_count)
 	for i in range(player_count):
@@ -75,7 +112,7 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 		PlayerState.shuffle(p.deck, rng)
 		players.append(p)
 		if not manual_placement:
-			auto_place(p)
+			_auto_place(p)
 	market_deck = db.market_deck()
 	PlayerState.shuffle(market_deck, rng)
 	market_row.clear()
@@ -90,8 +127,14 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 
 
 ## Default placement: a middle hex of the home edge, one row in, facing the centre.
-## Used by create() unless manual_placement is set.
+## Used by create() unless manual_placement is set. Calling it yourself is an
+## unchecked, unrecorded change (sets replayable = false).
 func auto_place(p) -> void:
+	replayable = false
+	_auto_place(p)
+
+
+func _auto_place(p) -> void:
 	var cells: Array = board.home_cells[p.color]
 	var inner: Array = []
 	for c in cells:
@@ -103,13 +146,19 @@ func auto_place(p) -> void:
 	for c in inner:
 		if _edge_middle_score(c, cells) < _edge_middle_score(best, cells):
 			best = c
-	place(p.index, best, _facing_towards_centre(best))
+	_put(p.index, best, _facing_towards_centre(best))
 
 
 ## Unchecked placement anywhere on the board (no turn, edge or phase checks).
 ## For auto_place(), tests and scripted scenarios only; real setup with player
-## input goes through place_ship(). Not recorded in history.
+## input goes through place_ship(). Not recorded in history or actions, so it
+## sets replayable = false.
 func place(player_index: int, pos: Vector2i, facing: int) -> void:
+	replayable = false
+	_put(player_index, pos, facing)
+
+
+func _put(player_index: int, pos: Vector2i, facing: int) -> void:
 	var p = players[player_index]
 	assert(board.is_valid(pos) and not board.is_island(pos), "Bad placement")
 	p.pos = pos
@@ -189,9 +238,10 @@ func place_ship(player_index, pos, facing) -> String:
 		return "Can't place on an island"
 	if _placed_ship_at(c) >= 0:
 		return "Hex is occupied"
-	place(i, c, f)
+	_put(i, c, f)
 	_placed.append(i)
 	history.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
+	actions.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
 	if _placed.size() == players.size():
 		first_buyer = i
 		phase = Phase.PLANNING
@@ -230,40 +280,60 @@ func alive_players() -> Array:
 
 # ---------------------------------------------------------------- planning
 
+## Start the next turn: every living player draws 5. Refused (push_error,
+## nothing changes) while placing, choosing or after the game is over.
 func start_turn() -> void:
-	if phase == Phase.CHOOSING:
-		push_error("start_turn(): choices are still pending; answer them and call resolve_turn()")
-		return
-	if phase == Phase.PLACEMENT:
-		push_error("start_turn(): Flagships are still being placed; see place_ship()")
+	var err := _start_turn_error()
+	if err != "":
+		push_error("start_turn(): " + err)
 		return
 	turn += 1
 	for p in alive_players():
 		p.reset_turn_state()
 		p.draw(PlayerState.HAND_SIZE, rng)
 	phase = Phase.PLANNING
+	actions.append({"type": "start_turn", "turn": turn})
+
+
+func _start_turn_error() -> String:
+	if phase == Phase.CHOOSING:
+		return "choices are still pending; answer them and call resolve_turn()"
+	if phase == Phase.PLACEMENT:
+		return "Flagships are still being placed; see place_ship()"
+	if phase == Phase.GAME_OVER:
+		return "the game is over"
+	return ""
 
 
 ## plan: 3 entries, each a card id from the player's hand or "" to drift.
 ## Returns "" on success or an error message.
+## A later call replaces the earlier plan (both are recorded in `actions`).
 func submit_plan(player_index: int, plan: Array) -> String:
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
 	var p = players[player_index]
 	if phase == Phase.CHOOSING:
 		return "The turn is resolving"
 	if phase == Phase.PLACEMENT:
 		return "Flagships are still being placed"
+	if phase == Phase.GAME_OVER:
+		return "The game is over"
 	if not p.alive:
 		return "Player is sunk"
 	if plan.size() != PlayerState.TICKS:
 		return "Plan needs exactly 3 slots"
 	var hand_copy: Array = p.hand.duplicate()
 	for id in plan:
+		if typeof(id) != TYPE_STRING:
+			return "Plan slots must be card ids or \"\""
 		if id == "":
 			continue
 		if not (id in hand_copy):
 			return "Card %s is not in hand" % id
 		hand_copy.erase(id)
 	p.plan = plan.duplicate()
+	actions.append({"type": "plan", "turn": turn, "player": player_index, "plan": plan.duplicate(),
+		"private_to": player_index})
 	return ""
 
 
@@ -284,12 +354,14 @@ func all_plans_submitted() -> bool:
 func resolve_turn() -> Array:
 	var events: Array = []
 	var first_tick := 0
-	if phase == Phase.PLACEMENT:
-		push_error("resolve_turn(): Flagships are still being placed; see place_ship()")
+	if phase == Phase.CHOOSING and not pending_choices().is_empty():
+		return events  # waiting for answers: not an error, nothing changes
+	var err := _resolve_error()
+	if err != "":
+		push_error("resolve_turn(): " + err)
 		return events
+	actions.append({"type": "resolve_turn", "turn": turn})
 	if phase == Phase.CHOOSING:
-		if not pending_choices().is_empty():
-			return events
 		_apply_choices(events)
 		first_tick = _next_tick
 	for t in range(first_tick, PlayerState.TICKS):
@@ -321,6 +393,21 @@ func resolve_turn() -> Array:
 		_compute_income()
 		_shopping_done.clear()
 	return events
+
+
+## "" if resolve_turn() would do something now, else why not.
+func _resolve_error() -> String:
+	match phase:
+		Phase.PLACEMENT:
+			return "Flagships are still being placed; see place_ship()"
+		Phase.CHOOSING:
+			if not pending_choices().is_empty():
+				return "choices are still pending"
+		Phase.MARKET:
+			return "the turn is already resolved (market phase); call end_turn()"
+		Phase.GAME_OVER:
+			return "the game is over"
+	return ""
 
 
 func _check_game_over(events: Array) -> bool:
@@ -410,14 +497,26 @@ func answer_choice(player_index: int, answer: Dictionary) -> String:
 	var c: Dictionary = _choices[player_index]
 	if c["answered"]:
 		return "Choice already answered"
+	var before: Dictionary = c["answer"].duplicate(true)
+	var err := "Unknown choice"
 	match c["kind"]:
 		"spy":
-			return _answer_spy(c, answer)
+			err = _answer_spy(c, answer)
 		"replan":
-			return _answer_replan(c, answer)
+			err = _answer_replan(c, answer)
 		"scrap":
-			return _answer_scrap(c, answer)
-	return "Unknown choice"
+			err = _answer_scrap(c, answer)
+	if err == "":
+		# Log what this call added, normalised (ints, sorted swap, "swap": []
+		# for a declined swap). For a one-call answer this is exactly the
+		# `answer` of the history `choice` record.
+		var added := {}
+		for k in c["answer"]:
+			if not before.has(k):
+				added[k] = c["answer"][k].duplicate() if c["answer"][k] is Array else c["answer"][k]
+		actions.append({"type": "choice", "turn": turn, "tick": c["tick"], "player": c["player"],
+			"kind": c["kind"], "answer": added, "private_to": c["player"]})
+	return err
 
 
 func _answer_spy(c: Dictionary, answer: Dictionary) -> String:
@@ -692,6 +791,7 @@ func buy(player_index: int, row_index: int) -> String:
 	market_row.remove_at(row_index)
 	_refill_row()
 	history.append({"type": "buy", "turn": turn, "player": player_index, "card": id})
+	actions.append({"type": "buy", "turn": turn, "player": player_index, "row": row_index, "card": id})
 	return ""
 
 
@@ -700,7 +800,10 @@ func buy(player_index: int, row_index: int) -> String:
 func finish_shopping(player_index: int) -> String:
 	if phase != Phase.MARKET:
 		return "Not the market phase"
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
 	_shopping_done[player_index] = true
+	actions.append({"type": "finish_shopping", "turn": turn, "player": player_index})
 	return ""
 
 
@@ -725,13 +828,14 @@ func _reshuffle_market_discard() -> void:
 
 # ---------------------------------------------------------------- end of turn
 
+## Port repair, discard hands, pass the First Buyer token. Refused
+## (push_error, nothing changes) while placing, choosing or after game over.
 func end_turn() -> void:
-	if phase == Phase.CHOOSING:
-		push_error("end_turn(): choices are still pending; answer them and call resolve_turn()")
+	var err := _end_turn_error()
+	if err != "":
+		push_error("end_turn(): " + err)
 		return
-	if phase == Phase.PLACEMENT:
-		push_error("end_turn(): Flagships are still being placed; see place_ship()")
-		return
+	actions.append({"type": "end_turn", "turn": turn})
 	for p in alive_players():
 		# Port buoy: uncontested Flagship on or next to it repairs 2.
 		for b in board.buoys("port"):
@@ -748,6 +852,16 @@ func end_turn() -> void:
 		history.append({"type": "game_over", "winners": winners(), "turn_limit": true})
 	if phase != Phase.GAME_OVER:
 		phase = Phase.PLANNING
+
+
+func _end_turn_error() -> String:
+	if phase == Phase.CHOOSING:
+		return "choices are still pending; answer them and call resolve_turn()"
+	if phase == Phase.PLACEMENT:
+		return "Flagships are still being placed; see place_ship()"
+	if phase == Phase.GAME_OVER:
+		return "the game is over"
+	return ""
 
 
 func _next_alive(from_index: int) -> int:
@@ -788,6 +902,244 @@ func winners() -> Array:
 		elif e["type"] == "reveal" and not last_tick_sunk.is_empty():
 			break
 	return last_tick_sunk
+
+
+# ---------------------------------------------------------------- action log
+#
+# `actions` is the match's input log: every successful input, in order, as
+# JSON-safe Dictionaries (docs/ARCHITECTURE.md, "Action log"). Entry 0 is the
+# config; then one entry per successful call:
+#   {"type": "config", "log_version", "player_count", "map", "seed",
+#    "manual_placement", "use_turn_limit", "cards_version"}
+#   {"type": "place", "player", "pos": [q, r], "facing"}
+#   {"type": "start_turn", "turn"}           turn = the turn it starts
+#   {"type": "plan", "turn", "player", "plan": [id, id, id], "private_to"}
+#   {"type": "resolve_turn", "turn"}         also each continue after a pause
+#   {"type": "choice", "turn", "tick", "player", "kind", "answer", "private_to"}
+#   {"type": "buy", "turn", "player", "row", "card"}
+#   {"type": "finish_shopping", "turn", "player"}
+#   {"type": "end_turn", "turn"}
+# Failed or no-op calls (an error string, push_error refusals, resolve_turn()
+# while answers are missing) record nothing. The log never changes an earlier
+# entry, so it can be streamed. Turn-flow calls are recorded explicitly, so a
+# replay never has to guess when a turn was resolved or ended.
+
+
+## Rebuild a match by replaying an action log through the public API.
+## stop_at: apply only actions[0 .. stop_at - 1] (-1 = all), leaving a live
+## match that accepts the next action (e.g. resume an async game mid-turn).
+## Returns null if the log does not apply cleanly (push_error with the reason;
+## use replay() to get the reason without the error).
+static func from_actions(entries: Array, card_db = null, stop_at: int = -1):
+	var r := replay(entries, card_db, stop_at)
+	if r["error"] != "":
+		push_error("Match.from_actions(): " + str(r["error"]))
+		return null
+	return r["match"]
+
+
+## Like from_actions(), returning {"match": Match or null, "error": String
+## ("" on success), "index": index of the action that failed, or -1}.
+static func replay(entries: Array, card_db = null, stop_at: int = -1) -> Dictionary:
+	var out := {"match": null, "error": "", "index": 0}
+	if entries.is_empty() or typeof(entries[0]) != TYPE_DICTIONARY or str(entries[0].get("type", "")) != "config":
+		out["error"] = "Action 0: the log must start with a config entry"
+		return out
+	var cfg: Dictionary = entries[0]
+	var err := _config_error(cfg)
+	if err != "":
+		out["error"] = "Action 0 (config): " + err
+		return out
+	var m = load("res://scripts/core/match.gd").new()
+	m.setup(_whole(cfg["player_count"]), str(cfg["map"]), _seed_from(cfg["seed"]), card_db,
+		bool(cfg["manual_placement"]))
+	if cfg.has("cards_version") and str(cfg["cards_version"]) != str(m.db.version):
+		out["error"] = "Action 0 (config): log was recorded with cards v%s, this card database is v%s" % [
+			str(cfg["cards_version"]), str(m.db.version)]
+		return out
+	m.use_turn_limit = bool(cfg.get("use_turn_limit", false))
+	var end := entries.size() if stop_at < 0 else mini(stop_at, entries.size())
+	for k in range(1, end):
+		err = m.apply_action(entries[k])
+		if err != "":
+			var t := str(entries[k].get("type", "?")) if typeof(entries[k]) == TYPE_DICTIONARY else "?"
+			out["error"] = "Action %d (%s): %s" % [k, t, err]
+			out["index"] = k
+			return out
+	out["match"] = m
+	out["index"] = -1
+	return out
+
+
+static func _config_error(cfg: Dictionary) -> String:
+	for k in ["log_version", "player_count", "map", "seed", "manual_placement"]:
+		if not cfg.has(k):
+			return "missing \"%s\"" % k
+	if _whole(cfg["log_version"]) != LOG_VERSION:
+		return "unsupported log_version %s" % str(cfg["log_version"])
+	var n := _whole(cfg["player_count"])
+	if n < 2 or n > 6:
+		return "player_count must be 2 to 6"
+	var map = cfg["map"]
+	if typeof(map) != TYPE_STRING or not map.is_valid_identifier() \
+			or not FileAccess.file_exists("res://data/maps/%s.json" % map):
+		return "unknown map %s" % str(map)
+	var sd = cfg["seed"]
+	var seed_ok: bool = typeof(sd) == TYPE_INT \
+		or (typeof(sd) == TYPE_FLOAT and sd == floor(sd) and absf(sd) < MAX_JSON_INT) \
+		or (typeof(sd) == TYPE_STRING and sd.is_valid_int())
+	if not seed_ok:
+		return "bad seed"
+	if typeof(cfg["manual_placement"]) != TYPE_BOOL:
+		return "manual_placement must be true or false"
+	if typeof(cfg.get("use_turn_limit", false)) != TYPE_BOOL:
+		return "use_turn_limit must be true or false"
+	return ""
+
+
+static func _whole(v) -> int:
+	if typeof(v) == TYPE_INT:
+		return v
+	if typeof(v) == TYPE_FLOAT and v == floor(v):
+		return int(v)
+	return -1
+
+
+static func _seed_from(v) -> int:
+	if typeof(v) == TYPE_STRING:
+		return v.to_int()
+	return int(v)
+
+
+## Apply one logged input (any entry except the config) through the public
+## API. Returns "" or an error; on error nothing changes. Numbers may be whole
+## floats (JSON). The optional fields "turn", "tick", "kind" and (buy) "card"
+## are checked against the match, so a log from another game or out of order
+## is caught early. Extra fields (e.g. private_to) are ignored. Netcode can use
+## this to apply a remote input; it is recorded like a direct call.
+func apply_action(a) -> String:
+	if typeof(a) != TYPE_DICTIONARY:
+		return "Action must be a Dictionary"
+	var atype := str(a.get("type", ""))
+	if a.has("turn"):
+		var want := turn + 1 if atype == "start_turn" else turn
+		if not _is_whole(a["turn"]) or _to_int(a["turn"]) != want:
+			return "Action is for turn %s, the match is on turn %d" % [str(a["turn"]), want]
+	var i := -1
+	if atype in ["place", "plan", "choice", "buy", "finish_shopping"]:
+		if not a.has("player") or not _is_whole(a["player"]):
+			return "No such player"
+		i = _to_int(a["player"])
+		if i < 0 or i >= players.size():
+			return "No such player"
+	match atype:
+		"config":
+			return "Config must be the first action only"
+		"place":
+			return place_ship(i, a.get("pos"), a.get("facing"))
+		"start_turn":
+			var err := _start_turn_error()
+			if err != "":
+				return err
+			start_turn()
+			return ""
+		"plan":
+			var plan = a.get("plan")
+			if typeof(plan) != TYPE_ARRAY:
+				return "Plan must be an Array"
+			return submit_plan(i, plan)
+		"resolve_turn":
+			var err := _resolve_error()
+			if err != "":
+				return err
+			resolve_turn()
+			return ""
+		"choice":
+			if typeof(a.get("answer")) != TYPE_DICTIONARY:
+				return "Answer must be a Dictionary"
+			if phase == Phase.CHOOSING and _choices.has(i):
+				var c: Dictionary = _choices[i]
+				if a.has("tick") and (not _is_whole(a["tick"]) or _to_int(a["tick"]) != int(c["tick"])):
+					return "Choice is for tick %s, the open choice is tick %d" % [str(a["tick"]), c["tick"]]
+				if a.has("kind") and str(a["kind"]) != str(c["kind"]):
+					return "Choice is %s, the open choice is %s" % [str(a["kind"]), c["kind"]]
+			return answer_choice(i, a["answer"])
+		"buy":
+			if not a.has("row") or not _is_whole(a["row"]):
+				return "No card there"
+			var row := _to_int(a["row"])
+			if a.has("card") and phase == Phase.MARKET and row >= 0 and row < market_row.size() \
+					and str(a["card"]) != str(market_row[row]):
+				return "Market row %d holds %s, not %s" % [row, market_row[row], str(a["card"])]
+			return buy(i, row)
+		"finish_shopping":
+			return finish_shopping(i)
+		"end_turn":
+			var err := _end_turn_error()
+			if err != "":
+				return err
+			end_turn()
+			return ""
+	return "Unknown action type \"%s\"" % atype
+
+
+## JSON-safe snapshot of the whole match (hidden information included, so
+## never send it to a player as is). Two matches with equal to_dict() are in
+## the same state, RNG included, so they continue identically.
+## There is no from_dict(): the action log is the save format.
+func to_dict() -> Dictionary:
+	var ps := []
+	for p in players:
+		ps.append(p.to_dict())
+	var mine_list := []
+	for cell in mines:  # insertion order (the resolver walks mines in this order)
+		mine_list.append({"cell": [cell.x, cell.y], "armed": mines[cell]["armed"],
+			"damage": mines[cell]["damage"]})
+	var choice_list := []
+	var keys := _choices.keys()
+	keys.sort()
+	for k in keys:
+		choice_list.append(_choices[k])
+	var done := []
+	for k in _shopping_done:
+		if _shopping_done[k]:
+			done.append(k)
+	done.sort()
+	return to_json_safe({
+		"log_version": LOG_VERSION,
+		"config": actions[0] if not actions.is_empty() else {},
+		"turn": turn, "phase": phase, "phase_name": Phase.keys()[phase],
+		"first_buyer": first_buyer, "use_turn_limit": use_turn_limit, "replayable": replayable,
+		"players": ps,
+		"market_deck": market_deck, "market_row": market_row, "market_discard": market_discard,
+		"scrapped": scrapped, "mines": mine_list,
+		"placed": _placed, "next_tick": _next_tick, "choices": choice_list, "shopping_done": done,
+		"rng_seed": str(rng.seed), "rng_state": str(rng.state),
+		"history": history, "actions": actions,
+	})
+
+
+## Deep copy of v that JSON can carry: Vector2i / Vector2 -> [x, y], packed
+## arrays -> Arrays, StringName and non-String Dictionary keys -> Strings.
+## Events (which hold Vector2i paths and cells) can be sent through this.
+static func to_json_safe(v):
+	match typeof(v):
+		TYPE_VECTOR2I, TYPE_VECTOR2:
+			return [v.x, v.y]
+		TYPE_DICTIONARY:
+			var d := {}
+			for k in v:
+				d[k if typeof(k) == TYPE_STRING else str(k)] = to_json_safe(v[k])
+			return d
+		TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY, \
+				TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY:
+			var arr := []
+			for x in v:
+				arr.append(to_json_safe(x))
+			return arr
+		TYPE_STRING_NAME:
+			return str(v)
+	return v
 
 
 # ---------------------------------------------------------------- helpers

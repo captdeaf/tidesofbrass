@@ -161,8 +161,9 @@ func test_random_games_keep_invariants() -> bool:
 ## 3-player blank-map match where player 1 (hull 1) sinks on tick 1 to
 ## player 0's Heavy Broadside while playing a market card itself.
 ## Player 2 sits far away so the game goes on.
-func _sink_player_one_while_playing_market_card():
+func _sink_player_one_while_playing_market_card(turn_limit: bool = false):
 	var m = Match.create(3, "blank", 7)
+	m.use_turn_limit = turn_limit  # match config: set before the first action
 	m.place(0, Vector2i.ZERO, 0)
 	m.place(1, Vector2i(2, -1), 0)
 	m.place(2, Vector2i(-5, 5), 0)
@@ -320,10 +321,10 @@ func test_turn_limit_sunk_players_never_win() -> bool:
 
 
 func test_sinking_before_limit_is_unaffected() -> bool:
-	var m = _sink_player_one_while_playing_market_card()
+	var m = _sink_player_one_while_playing_market_card(true)
 	# Make it a duel: player 2 is already out, so player 1 sinking ends the game.
 	m.players[2].alive = false
-	m.use_turn_limit = true
+	check(m.use_turn_limit, "turn limit on")
 	m.resolve_turn()
 	check(m.is_over(), "game ended by sinking on turn 1")
 	check_eq(m.turn, 1, "turn 1")
