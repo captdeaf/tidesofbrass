@@ -1,0 +1,1014 @@
+{
+  "version": "0.18",
+  "maneuvers": {
+    "S1": {
+      "label": "Straight 1",
+      "steps": "F"
+    },
+    "S2": {
+      "label": "Straight 2",
+      "steps": "FF"
+    },
+    "S3": {
+      "label": "Straight 3",
+      "steps": "FFF"
+    },
+    "GP": {
+      "label": "Gentle Port",
+      "steps": "FL"
+    },
+    "GS": {
+      "label": "Gentle Starboard",
+      "steps": "FR"
+    },
+    "HP": {
+      "label": "Hard Port",
+      "steps": "LF"
+    },
+    "HS": {
+      "label": "Hard Starboard",
+      "steps": "RF"
+    },
+    "HP2": {
+      "label": "Hard Port 2",
+      "steps": "LFF"
+    },
+    "HS2": {
+      "label": "Hard Starboard 2",
+      "steps": "RFF"
+    },
+    "ZZ": {
+      "label": "Zigzag",
+      "steps": "FLFR"
+    },
+    "REV": {
+      "label": "Reverse 1",
+      "steps": "B"
+    },
+    "HOLD": {
+      "label": "Hold",
+      "steps": ""
+    },
+    "CUR": {
+      "label": "Straight 2 / Current",
+      "steps": "FF"
+    },
+    "SP": {
+      "label": "Spin Port",
+      "steps": "LL"
+    },
+    "SS": {
+      "label": "Spin Starboard",
+      "steps": "RR"
+    },
+    "WP": {
+      "label": "Sweeping Port",
+      "steps": "FFL"
+    },
+    "WS": {
+      "label": "Sweeping Starboard",
+      "steps": "FFR"
+    }
+  },
+  "starter": [
+    {
+      "id": "full_ahead__s2",
+      "name": "Full Ahead",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "S2",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 2,
+      "image": "res://assets/cards/starter/full_ahead__s2.png",
+      "sheet_index": 0
+    },
+    {
+      "id": "bear_to_port__gp",
+      "name": "Bear to Port",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "GP",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 2,
+      "image": "res://assets/cards/starter/bear_to_port__gp.png",
+      "sheet_index": 2
+    },
+    {
+      "id": "bear_to_starboard__gs",
+      "name": "Bear to Starboard",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "GS",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 2,
+      "image": "res://assets/cards/starter/bear_to_starboard__gs.png",
+      "sheet_index": 4
+    },
+    {
+      "id": "come_about_port__hp",
+      "name": "Come About Port",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "HP",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/starter/come_about_port__hp.png",
+      "sheet_index": 6
+    },
+    {
+      "id": "come_about_starboard__hs",
+      "name": "Come About Starboard",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "HS",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/starter/come_about_starboard__hs.png",
+      "sheet_index": 7
+    },
+    {
+      "id": "heave_to__hold",
+      "name": "Heave To",
+      "doctrine": "Starter",
+      "kind": "starter",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "Stay in place, facing the same way.",
+      "coin": 2,
+      "count": 2,
+      "image": "res://assets/cards/starter/heave_to__hold.png",
+      "sheet_index": 8
+    }
+  ],
+  "market": [
+    {
+      "id": "crossing_the_t__gp",
+      "name": "Crossing the T",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 2,
+        "bow_bonus_damage": 4
+      },
+      "action_text": "Fire both sides: 2 dmg",
+      "rules_text": "4 damage instead to a ship whose bow points at you.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/crossing_the_t__gp.png",
+      "sheet_index": 0,
+      "cost": 4
+    },
+    {
+      "id": "crossing_the_t__gs",
+      "name": "Crossing the T",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 2,
+        "bow_bonus_damage": 4
+      },
+      "action_text": "Fire both sides: 2 dmg",
+      "rules_text": "4 damage instead to a ship whose bow points at you.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/crossing_the_t__gs.png",
+      "sheet_index": 1,
+      "cost": 4
+    },
+    {
+      "id": "raking_pass_port__gp",
+      "name": "Raking Pass Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire port: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/raking_pass_port__gp.png",
+      "sheet_index": 2,
+      "cost": 2
+    },
+    {
+      "id": "raking_pass_port__gs",
+      "name": "Raking Pass Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire port: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/raking_pass_port__gs.png",
+      "sheet_index": 3,
+      "cost": 2
+    },
+    {
+      "id": "raking_pass_starboard__gp",
+      "name": "Raking Pass Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire starboard: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/raking_pass_starboard__gp.png",
+      "sheet_index": 4,
+      "cost": 2
+    },
+    {
+      "id": "raking_pass_starboard__gs",
+      "name": "Raking Pass Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire starboard: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/raking_pass_starboard__gs.png",
+      "sheet_index": 5,
+      "cost": 2
+    },
+    {
+      "id": "chain_shot__hp",
+      "name": "Chain Shot",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1,
+        "slow_target": true
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/chain_shot__hp.png",
+      "sheet_index": 6,
+      "cost": 2
+    },
+    {
+      "id": "chain_shot__hs",
+      "name": "Chain Shot",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1,
+        "slow_target": true
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/chain_shot__hs.png",
+      "sheet_index": 7,
+      "cost": 2
+    },
+    {
+      "id": "heavy_broadside__hold",
+      "name": "Heavy Broadside",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 4
+      },
+      "action_text": "Fire both sides: 4 dmg",
+      "rules_text": "A heavy salvo. The ship holds still to fire it.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/heavy_broadside__hold.png",
+      "sheet_index": 8,
+      "cost": 3
+    },
+    {
+      "id": "heavy_broadside__hold_2",
+      "name": "Heavy Broadside",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 4
+      },
+      "action_text": "Fire both sides: 4 dmg",
+      "rules_text": "A heavy salvo. The ship holds still to fire it.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/heavy_broadside__hold_2.png",
+      "sheet_index": 9,
+      "cost": 3
+    },
+    {
+      "id": "boarding_party__gp",
+      "name": "Boarding Party",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "board",
+        "damage": 1,
+        "steal_discard": true
+      },
+      "action_text": "Board: 1 dmg",
+      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/boarding_party__gp.png",
+      "sheet_index": 10,
+      "cost": 2
+    },
+    {
+      "id": "boarding_party__gs",
+      "name": "Boarding Party",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "board",
+        "damage": 1,
+        "steal_discard": true
+      },
+      "action_text": "Board: 1 dmg",
+      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/boarding_party__gs.png",
+      "sheet_index": 11,
+      "cost": 2
+    },
+    {
+      "id": "full_steam__s3",
+      "name": "Full Steam",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "S3",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/full_steam__s3.png",
+      "sheet_index": 12,
+      "cost": 1
+    },
+    {
+      "id": "ramming_speed__s3",
+      "name": "Ramming Speed",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "S3",
+      "action": {
+        "type": "ram",
+        "damage": 4,
+        "self_damage": 1
+      },
+      "action_text": "Ram: 4 dmg",
+      "rules_text": "If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/ramming_speed__s3.png",
+      "sheet_index": 13,
+      "cost": 3
+    },
+    {
+      "id": "ramming_speed__s3_2",
+      "name": "Ramming Speed",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "S3",
+      "action": {
+        "type": "ram",
+        "damage": 4,
+        "self_damage": 1
+      },
+      "action_text": "Ram: 4 dmg",
+      "rules_text": "If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/ramming_speed__s3_2.png",
+      "sheet_index": 14,
+      "cost": 3
+    },
+    {
+      "id": "hard_to_port__hp2",
+      "name": "Hard to Port",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "HP2",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/hard_to_port__hp2.png",
+      "sheet_index": 15,
+      "cost": 1
+    },
+    {
+      "id": "hard_to_port__hp2_2",
+      "name": "Hard to Port",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "HP2",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/hard_to_port__hp2_2.png",
+      "sheet_index": 16,
+      "cost": 1
+    },
+    {
+      "id": "hard_to_starboard__hs2",
+      "name": "Hard to Starboard",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "HS2",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/hard_to_starboard__hs2.png",
+      "sheet_index": 17,
+      "cost": 1
+    },
+    {
+      "id": "hard_to_starboard__hs2_2",
+      "name": "Hard to Starboard",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "HS2",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/hard_to_starboard__hs2_2.png",
+      "sheet_index": 18,
+      "cost": 1
+    },
+    {
+      "id": "slingshot__cur",
+      "name": "Slingshot",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "CUR",
+      "action": {
+        "type": "slingshot",
+        "distance": 4
+      },
+      "action_text": "Ride the current",
+      "rules_text": "If this ship starts the tick in a current hex, it moves 4 hexes along the current instead and ends facing the current's way.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/slingshot__cur.png",
+      "sheet_index": 19,
+      "cost": 2
+    },
+    {
+      "id": "slingshot__cur_2",
+      "name": "Slingshot",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "CUR",
+      "action": {
+        "type": "slingshot",
+        "distance": 4
+      },
+      "action_text": "Ride the current",
+      "rules_text": "If this ship starts the tick in a current hex, it moves 4 hexes along the current instead and ends facing the current's way.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/slingshot__cur_2.png",
+      "sheet_index": 20,
+      "cost": 2
+    },
+    {
+      "id": "head_of_steam__gp",
+      "name": "Head of Steam",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "head_of_steam",
+        "extra": 1
+      },
+      "action_text": "Build speed",
+      "rules_text": "Your next card this turn moves 1 extra hex forward at the end of its maneuver.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/head_of_steam__gp.png",
+      "sheet_index": 21,
+      "cost": 2
+    },
+    {
+      "id": "head_of_steam__gs",
+      "name": "Head of Steam",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "head_of_steam",
+        "extra": 1
+      },
+      "action_text": "Build speed",
+      "rules_text": "Your next card this turn moves 1 extra hex forward at the end of its maneuver.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/head_of_steam__gs.png",
+      "sheet_index": 22,
+      "cost": 2
+    },
+    {
+      "id": "evasive_zigzag__zz",
+      "name": "Evasive Zigzag",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "ZZ",
+      "action": {
+        "type": "evade",
+        "reduce": 1,
+        "ticks": 1
+      },
+      "action_text": "Evade",
+      "rules_text": "Attacks that hit this ship this tick deal 1 less damage each.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/evasive_zigzag__zz.png",
+      "sheet_index": 23,
+      "cost": 2
+    },
+    {
+      "id": "evasive_zigzag__zz_2",
+      "name": "Evasive Zigzag",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "ZZ",
+      "action": {
+        "type": "evade",
+        "reduce": 1,
+        "ticks": 1
+      },
+      "action_text": "Evade",
+      "rules_text": "Attacks that hit this ship this tick deal 1 less damage each.",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/evasive_zigzag__zz_2.png",
+      "sheet_index": 24,
+      "cost": 2
+    },
+    {
+      "id": "wheel_over__sp",
+      "name": "Wheel Over",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "SP",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "Turn 120 degrees without moving.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/wheel_over__sp.png",
+      "sheet_index": 25,
+      "cost": 1
+    },
+    {
+      "id": "wheel_over__ss",
+      "name": "Wheel Over",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "SS",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "Turn 120 degrees without moving.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/wheel_over__ss.png",
+      "sheet_index": 26,
+      "cost": 1
+    },
+    {
+      "id": "sweeping_turn__wp",
+      "name": "Sweeping Turn",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "WP",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/sweeping_turn__wp.png",
+      "sheet_index": 27,
+      "cost": 1
+    },
+    {
+      "id": "sweeping_turn__ws",
+      "name": "Sweeping Turn",
+      "doctrine": "Speed",
+      "kind": "market",
+      "maneuver": "WS",
+      "action": {
+        "type": "none"
+      },
+      "action_text": "",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/sweeping_turn__ws.png",
+      "sheet_index": 28,
+      "cost": 1
+    },
+    {
+      "id": "damage_control__hold",
+      "name": "Damage Control",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "repair",
+        "amount": 2
+      },
+      "action_text": "Repair",
+      "rules_text": "Repair 2 hull.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/damage_control__hold.png",
+      "sheet_index": 29,
+      "cost": 2
+    },
+    {
+      "id": "damage_control__hold_2",
+      "name": "Damage Control",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "repair",
+        "amount": 2
+      },
+      "action_text": "Repair",
+      "rules_text": "Repair 2 hull.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/damage_control__hold_2.png",
+      "sheet_index": 30,
+      "cost": 2
+    },
+    {
+      "id": "patch_the_hull__gp",
+      "name": "Patch the Hull",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "repair",
+        "amount": 1
+      },
+      "action_text": "Repair",
+      "rules_text": "Repair 1 hull.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/patch_the_hull__gp.png",
+      "sheet_index": 31,
+      "cost": 1
+    },
+    {
+      "id": "patch_the_hull__gs",
+      "name": "Patch the Hull",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "repair",
+        "amount": 1
+      },
+      "action_text": "Repair",
+      "rules_text": "Repair 1 hull.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/patch_the_hull__gs.png",
+      "sheet_index": 32,
+      "cost": 1
+    },
+    {
+      "id": "lay_mines__gp",
+      "name": "Lay Mines",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "mine",
+        "damage": 3
+      },
+      "action_text": "Drop a mine: 3 dmg",
+      "rules_text": "Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/lay_mines__gp.png",
+      "sheet_index": 33,
+      "cost": 2
+    },
+    {
+      "id": "lay_mines__gs",
+      "name": "Lay Mines",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "mine",
+        "damage": 3
+      },
+      "action_text": "Drop a mine: 3 dmg",
+      "rules_text": "Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/lay_mines__gs.png",
+      "sheet_index": 34,
+      "cost": 2
+    },
+    {
+      "id": "refit__hp",
+      "name": "Refit",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "HP",
+      "action": {
+        "type": "scrap"
+      },
+      "action_text": "Scrap",
+      "rules_text": "Remove one card in your hand from the game.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/refit__hp.png",
+      "sheet_index": 35,
+      "cost": 2
+    },
+    {
+      "id": "refit__hs",
+      "name": "Refit",
+      "doctrine": "Engineering",
+      "kind": "market",
+      "maneuver": "HS",
+      "action": {
+        "type": "scrap"
+      },
+      "action_text": "Scrap",
+      "rules_text": "Remove one card in your hand from the game.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/refit__hs.png",
+      "sheet_index": 36,
+      "cost": 2
+    },
+    {
+      "id": "smoke_screen__gp",
+      "name": "Smoke Screen",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "evade",
+        "reduce": 1,
+        "ticks": 2
+      },
+      "action_text": "Smoke",
+      "rules_text": "Attacks on this ship deal 1 less damage this tick and next tick.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/smoke_screen__gp.png",
+      "sheet_index": 37,
+      "cost": 2
+    },
+    {
+      "id": "smoke_screen__gs",
+      "name": "Smoke Screen",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "evade",
+        "reduce": 1,
+        "ticks": 2
+      },
+      "action_text": "Smoke",
+      "rules_text": "Attacks on this ship deal 1 less damage this tick and next tick.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/smoke_screen__gs.png",
+      "sheet_index": 38,
+      "cost": 2
+    },
+    {
+      "id": "intercepted_signals__hp",
+      "name": "Intercepted Signals",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "HP",
+      "action": {
+        "type": "spy"
+      },
+      "action_text": "Spy",
+      "rules_text": "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/intercepted_signals__hp.png",
+      "sheet_index": 39,
+      "cost": 2
+    },
+    {
+      "id": "intercepted_signals__hs",
+      "name": "Intercepted Signals",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "HS",
+      "action": {
+        "type": "spy"
+      },
+      "action_text": "Spy",
+      "rules_text": "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/intercepted_signals__hs.png",
+      "sheet_index": 40,
+      "cost": 2
+    },
+    {
+      "id": "change_orders__gp",
+      "name": "Change Orders",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "replan"
+      },
+      "action_text": "Re-plan",
+      "rules_text": "After this reveal, you may replace one of your later face-down cards with a card from your hand.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/change_orders__gp.png",
+      "sheet_index": 41,
+      "cost": 3
+    },
+    {
+      "id": "change_orders__gs",
+      "name": "Change Orders",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "replan"
+      },
+      "action_text": "Re-plan",
+      "rules_text": "After this reveal, you may replace one of your later face-down cards with a card from your hand.",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/change_orders__gs.png",
+      "sheet_index": 42,
+      "cost": 3
+    },
+    {
+      "id": "feint__rev",
+      "name": "Feint",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "REV",
+      "action": {
+        "type": "brace"
+      },
+      "action_text": "Brace",
+      "rules_text": "This ship takes half damage this tick (round down).",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/feint__rev.png",
+      "sheet_index": 43,
+      "cost": 1
+    },
+    {
+      "id": "feint__rev_2",
+      "name": "Feint",
+      "doctrine": "Deception",
+      "kind": "market",
+      "maneuver": "REV",
+      "action": {
+        "type": "brace"
+      },
+      "action_text": "Brace",
+      "rules_text": "This ship takes half damage this tick (round down).",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/feint__rev_2.png",
+      "sheet_index": 44,
+      "cost": 1
+    }
+  ]
+}

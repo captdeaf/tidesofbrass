@@ -1,0 +1,192 @@
+{
+ "name": "map2",
+ "terrain": [
+  {
+   "q": -5,
+   "r": 0,
+   "kind": "reef",
+   "dir": 4
+  },
+  {
+   "q": -5,
+   "r": 2,
+   "kind": "trade",
+   "dir": 3
+  },
+  {
+   "q": -5,
+   "r": 5,
+   "kind": "reef",
+   "dir": 3
+  },
+  {
+   "q": -4,
+   "r": 3,
+   "kind": "current",
+   "dir": 1
+  },
+  {
+   "q": -3,
+   "r": -1,
+   "kind": "current",
+   "dir": 2
+  },
+  {
+   "q": -3,
+   "r": 1,
+   "kind": "island",
+   "dir": 3
+  },
+  {
+   "q": -3,
+   "r": 2,
+   "kind": "current",
+   "dir": 1
+  },
+  {
+   "q": -3,
+   "r": 5,
+   "kind": "trade",
+   "dir": 2
+  },
+  {
+   "q": -2,
+   "r": -3,
+   "kind": "trade",
+   "dir": 4
+  },
+  {
+   "q": -2,
+   "r": -1,
+   "kind": "current",
+   "dir": 2
+  },
+  {
+   "q": -2,
+   "r": 3,
+   "kind": "island",
+   "dir": 2
+  },
+  {
+   "q": -1,
+   "r": -2,
+   "kind": "island",
+   "dir": 4
+  },
+  {
+   "q": -1,
+   "r": 3,
+   "kind": "current",
+   "dir": 0
+  },
+  {
+   "q": -1,
+   "r": 4,
+   "kind": "current",
+   "dir": 0
+  },
+  {
+   "q": 0,
+   "r": -5,
+   "kind": "reef",
+   "dir": 5
+  },
+  {
+   "q": 0,
+   "r": 0,
+   "kind": "port",
+   "dir": 0
+  },
+  {
+   "q": 0,
+   "r": 5,
+   "kind": "reef",
+   "dir": 2
+  },
+  {
+   "q": 1,
+   "r": -4,
+   "kind": "current",
+   "dir": 3
+  },
+  {
+   "q": 1,
+   "r": -3,
+   "kind": "current",
+   "dir": 3
+  },
+  {
+   "q": 1,
+   "r": 2,
+   "kind": "island",
+   "dir": 1
+  },
+  {
+   "q": 2,
+   "r": -3,
+   "kind": "island",
+   "dir": 5
+  },
+  {
+   "q": 2,
+   "r": 1,
+   "kind": "current",
+   "dir": 5
+  },
+  {
+   "q": 2,
+   "r": 3,
+   "kind": "trade",
+   "dir": 1
+  },
+  {
+   "q": 3,
+   "r": -5,
+   "kind": "trade",
+   "dir": 5
+  },
+  {
+   "q": 3,
+   "r": -2,
+   "kind": "current",
+   "dir": 4
+  },
+  {
+   "q": 3,
+   "r": -1,
+   "kind": "island",
+   "dir": 0
+  },
+  {
+   "q": 3,
+   "r": 1,
+   "kind": "current",
+   "dir": 5
+  },
+  {
+   "q": 4,
+   "r": -3,
+   "kind": "current",
+   "dir": 4
+  },
+  {
+   "q": 5,
+   "r": -5,
+   "kind": "reef",
+   "dir": 0
+  },
+  {
+   "q": 5,
+   "r": -2,
+   "kind": "trade",
+   "dir": 0
+  },
+  {
+   "q": 5,
+   "r": 0,
+   "kind": "reef",
+   "dir": 1
+  }
+ ],
+ "image": "res://assets/boards/board_map2.png"
+}

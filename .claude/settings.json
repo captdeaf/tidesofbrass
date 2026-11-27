@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(godot --headless *)",
+      "Bash(python3 tools/export_data.py)",
+      "Bash(python3 render_cards.py)",
+      "Bash(python3 render_world.py)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)"
+    ],
+    "deny": [
+      "Edit(godot/data/**)",
+      "Write(godot/data/**)"
+    ]
+  }
+}
