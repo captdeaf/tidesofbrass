@@ -4,6 +4,9 @@ extends RefCounted
 ## this API, so the same seed + the same plans + the same purchases always give
 ## the same result (needed for async play and replays).
 ##
+## Setup: create() places every Flagship automatically. With
+## create(..., manual_placement = true) the match starts in Phase.PLACEMENT:
+##   while current_placer() >= 0: place_ship(current_placer(), pos, facing)
 ## Turn flow:
 ##   start_turn() -> submit_plan() for each player -> resolve_turn()
 ##   -> while is_choosing(): answer_choice() for each pending_choices() entry,
@@ -20,7 +23,7 @@ const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 const MARKET_ROW_SIZE := 5
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
 
-enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING }
+enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT }
 
 ## Action types that open a player choice after the Act step of their tick.
 const CHOICE_KINDS := ["spy", "replan", "scrap"]
@@ -42,16 +45,22 @@ var use_turn_limit := false
 var _shopping_done: Dictionary = {}
 var _next_tick: int = 0          # tick to resolve next when a paused turn resumes
 var _choices: Dictionary = {}    # player index -> open choice (see _make_choice)
+var _placed: Array = []          # player indices that placed, in placement order (manual placement)
 
 
 ## Create a match. player_count 2..6, map "blank" | "map1" | "map2" | "map3".
-static func create(player_count: int, map: String = "map1", match_seed: int = 1, card_db = null):
+## manual_placement = false: every Flagship is auto-placed (see auto_place()).
+## manual_placement = true: ships start unplaced and the match is in
+## Phase.PLACEMENT until every player has called place_ship().
+static func create(player_count: int, map: String = "map1", match_seed: int = 1, card_db = null,
+		manual_placement: bool = false):
 	var m = load("res://scripts/core/match.gd").new()
-	m.setup(player_count, map, match_seed, card_db)
+	m.setup(player_count, map, match_seed, card_db, manual_placement)
 	return m
 
 
-func setup(player_count: int, map: String, match_seed: int, card_db = null) -> void:
+func setup(player_count: int, map: String, match_seed: int, card_db = null,
+		manual_placement: bool = false) -> void:
 	assert(player_count >= 2 and player_count <= 6, "2 to 6 players")
 	rng.seed = match_seed
 	db = card_db if card_db != null else CardDB.load_default()
@@ -65,18 +74,23 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null) -> v
 		p.deck = db.starter_deck()
 		PlayerState.shuffle(p.deck, rng)
 		players.append(p)
-		auto_place(p)
+		if not manual_placement:
+			auto_place(p)
 	market_deck = db.market_deck()
 	PlayerState.shuffle(market_deck, rng)
 	market_row.clear()
 	_refill_row()
 	# Rules: Flagships are placed clockwise from Red; the last to place is First Buyer.
+	# placement_order() is seat order, so this is the last player who placed.
+	# (Manual placement sets it again when the last ship is placed.)
 	first_buyer = player_count - 1
 	turn = 0
+	_placed.clear()
+	phase = Phase.PLACEMENT if manual_placement else Phase.PLANNING
 
 
 ## Default placement: a middle hex of the home edge, one row in, facing the centre.
-## UI and AI may call place() instead during setup.
+## Used by create() unless manual_placement is set.
 func auto_place(p) -> void:
 	var cells: Array = board.home_cells[p.color]
 	var inner: Array = []
@@ -92,11 +106,118 @@ func auto_place(p) -> void:
 	place(p.index, best, _facing_towards_centre(best))
 
 
+## Unchecked placement anywhere on the board (no turn, edge or phase checks).
+## For auto_place(), tests and scripted scenarios only; real setup with player
+## input goes through place_ship(). Not recorded in history.
 func place(player_index: int, pos: Vector2i, facing: int) -> void:
 	var p = players[player_index]
 	assert(board.is_valid(pos) and not board.is_island(pos), "Bad placement")
 	p.pos = pos
 	p.facing = posmod(facing, 6)
+
+
+# ---------------------------------------------------------------- placement
+#
+# Rules (Setup step 3): going clockwise from Red, each player places their
+# Flagship in any hex of their home edge, facing any direction; the last
+# player to place gets the First Buyer token. Placement is public and uses
+# no randomness, so a manual setup consumes Match.rng exactly like auto.
+
+## Player indices in placement order: clockwise from Red. board.seats_for()
+## lists the seat colours clockwise starting at Red (Red, Orange, Yellow,
+## Blue, Green, Purple, skipping unused seats), and player i sits at seat i,
+## so this is simply 0..n-1.
+func placement_order() -> Array:
+	return range(players.size())
+
+
+## Whose turn it is to place, or -1 when not in the placement phase.
+func current_placer() -> int:
+	if phase != Phase.PLACEMENT:
+		return -1
+	var order := placement_order()
+	if _placed.size() >= order.size():
+		return -1
+	return order[_placed.size()]
+
+
+## Legal hexes for player i's Flagship: their home edge minus islands and
+## hexes holding an already placed ship. [] outside the placement phase or if
+## player i has already placed (it may be called for a player who is waiting,
+## e.g. to preview their edge).
+func placement_cells(player_index: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if phase != Phase.PLACEMENT or player_index < 0 or player_index >= players.size():
+		return out
+	if player_index in _placed:
+		return out
+	for c in board.home_cells[players[player_index].color]:
+		if board.is_island(c) or _placed_ship_at(c) >= 0:
+			continue
+		out.append(c)
+	return out
+
+
+## Place player i's Flagship during Phase.PLACEMENT. pos: Vector2i or [q, r]
+## (whole floats from JSON accepted); facing 0..5 (int or whole float).
+## Returns "" or an error; an invalid call changes nothing. Recorded in
+## history as {"type": "place", "player", "pos": [q, r], "facing"}.
+## After the last player places, first_buyer is set to that player and the
+## phase becomes PLANNING (ready for start_turn()).
+func place_ship(player_index, pos, facing) -> String:
+	if phase != Phase.PLACEMENT:
+		return "Not the placement phase"
+	if not _is_whole(player_index):
+		return "No such player"
+	var i := _to_int(player_index)
+	if i < 0 or i >= players.size():
+		return "No such player"
+	if i != current_placer():
+		return "Not your turn to place"
+	var cell = _to_cell(pos)
+	if cell == null:
+		return "Bad position"
+	var c: Vector2i = cell
+	if not _is_whole(facing):
+		return "Facing must be 0 to 5"
+	var f := _to_int(facing)
+	if f < 0 or f > 5:
+		return "Facing must be 0 to 5"
+	if not board.is_valid(c) or not (c in board.home_cells[players[i].color]):
+		return "Not a hex of your home edge"
+	if board.is_island(c):
+		return "Can't place on an island"
+	if _placed_ship_at(c) >= 0:
+		return "Hex is occupied"
+	place(i, c, f)
+	_placed.append(i)
+	history.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
+	if _placed.size() == players.size():
+		first_buyer = i
+		phase = Phase.PLANNING
+	return ""
+
+
+## Vector2i, or [q, r] of ints / whole floats, as a Vector2i; null if malformed.
+func _to_cell(v):
+	if typeof(v) == TYPE_VECTOR2I:
+		return v
+	if typeof(v) != TYPE_ARRAY or v.size() != 2:
+		return null
+	if not _is_whole(v[0]) or not _is_whole(v[1]):
+		return null
+	return Vector2i(int(v[0]), int(v[1]))
+
+
+func _is_whole(v) -> bool:
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v))
+
+
+func _placed_ship_at(c: Vector2i) -> int:
+	for j in _placed:
+		if players[j].pos == c:
+			return j
+	return -1
 
 
 func alive_players() -> Array:
@@ -113,6 +234,9 @@ func start_turn() -> void:
 	if phase == Phase.CHOOSING:
 		push_error("start_turn(): choices are still pending; answer them and call resolve_turn()")
 		return
+	if phase == Phase.PLACEMENT:
+		push_error("start_turn(): Flagships are still being placed; see place_ship()")
+		return
 	turn += 1
 	for p in alive_players():
 		p.reset_turn_state()
@@ -126,6 +250,8 @@ func submit_plan(player_index: int, plan: Array) -> String:
 	var p = players[player_index]
 	if phase == Phase.CHOOSING:
 		return "The turn is resolving"
+	if phase == Phase.PLACEMENT:
+		return "Flagships are still being placed"
 	if not p.alive:
 		return "Player is sunk"
 	if plan.size() != PlayerState.TICKS:
@@ -158,6 +284,9 @@ func all_plans_submitted() -> bool:
 func resolve_turn() -> Array:
 	var events: Array = []
 	var first_tick := 0
+	if phase == Phase.PLACEMENT:
+		push_error("resolve_turn(): Flagships are still being placed; see place_ship()")
+		return events
 	if phase == Phase.CHOOSING:
 		if not pending_choices().is_empty():
 			return events
@@ -537,7 +666,7 @@ func shopping_order() -> Array:
 
 ## Whose shopping turn it is, or -1 when everyone has finished.
 func current_shopper() -> int:
-	if phase == Phase.CHOOSING:
+	if phase == Phase.CHOOSING or phase == Phase.PLACEMENT:
 		return -1
 	for i in shopping_order():
 		if not _shopping_done.get(i, false):
@@ -599,6 +728,9 @@ func _reshuffle_market_discard() -> void:
 func end_turn() -> void:
 	if phase == Phase.CHOOSING:
 		push_error("end_turn(): choices are still pending; answer them and call resolve_turn()")
+		return
+	if phase == Phase.PLACEMENT:
+		push_error("end_turn(): Flagships are still being placed; see place_ship()")
 		return
 	for p in alive_players():
 		# Port buoy: uncontested Flagship on or next to it repairs 2.

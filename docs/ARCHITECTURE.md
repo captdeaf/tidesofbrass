@@ -29,7 +29,12 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 
 ```gdscript
 var m = Match.create(player_count, "map1", seed)   # 2..6 players; maps: blank, map1, map2, map3
-m.place(i, Vector2i(q, r), facing)                  # optional; setup auto-places on home edges
+                                                    # ships auto-placed on home edges, ready to plan
+var m = Match.create(player_count, "map1", seed, null, true)  # manual placement (Phase.PLACEMENT)
+while m.current_placer() >= 0:                      # clockwise from Red = player 0, 1, ...
+    var i = m.current_placer()
+    m.place_ship(i, cell, facing)                   # cell in m.placement_cells(i); returns "" or an error
+m.place(i, Vector2i(q, r), facing)                  # UNCHECKED helper for tests / scripted scenarios
 
 m.start_turn()                                      # draws 5 for every living player
 m.submit_plan(i, ["card_id", "", "card_id"])        # "" = drift; returns "" or an error string
@@ -49,7 +54,20 @@ m.is_over(); m.winners()
 
 State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
-Determinism: given the same `create()` arguments and the same sequence of `place`, `submit_plan`, `answer_choice`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
+## Placement
+
+`Match.create(n, map, seed)` auto-places every Flagship (a middle hex of its home edge, one row in, facing the centre) and starts in `PLANNING`; this is unchanged and is what tests, `sim.gd`, the debug viewer and `RandomBot` use. `Match.create(n, map, seed, card_db, true)` (`manual_placement`) leaves the ships unplaced and starts in `Phase.PLACEMENT` (appended to the enum, so earlier values keep their numbers). Players place one at a time in `placement_order()`, clockwise from Red; since `board.seats_for(n)` lists the seat colours clockwise from Red and player i sits in seat i, the order is simply `0..n-1` (2 players: Red, Blue; 3: Red, Yellow, Green). After the last placement `first_buyer` is that player (always `n - 1`, the same as auto placement) and the phase becomes `PLANNING`, ready for `start_turn()`.
+
+| method | returns |
+|---|---|
+| `current_placer()` | index of the player who must place now, or -1 when not in `PLACEMENT` |
+| `placement_order()` | player indices in placement order (`0..n-1`) |
+| `placement_cells(i)` | `Array[Vector2i]`: player i's home-edge hexes (`board.home_cells[color]`) that are not islands and hold no placed ship; `[]` outside `PLACEMENT` or once i has placed. Callable for a player who is still waiting (preview). |
+| `place_ship(i, pos, facing)` | `""` or an error (`"Not the placement phase"`, `"No such player"`, `"Not your turn to place"`, `"Bad position"`, `"Facing must be 0 to 5"`, `"Not a hex of your home edge"`, `"Can't place on an island"`, `"Hex is occupied"`); an invalid call changes nothing. `pos` is a `Vector2i` or `[q, r]`, `i`/`facing` ints; whole floats from JSON are accepted. Any facing 0..5 is legal. |
+
+While in `PLACEMENT`: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_error` (`resolve_turn()` returns `[]`), `submit_plan()` returns an error, `buy()` / `finish_shopping()` return "Not the market phase" and `current_shopper()` is -1. Placement is public (no `private_to`) and uses no randomness: setup consumes `m.rng` identically with or without manual placement, so placing the same hexes and facings as `auto_place()` gives exactly the auto game. Each placement is recorded in `m.history` as `{"type": "place", "player", "pos": [q, r], "facing"}` (ints); feeding `player`, `pos`, `facing` back to `place_ship()` replays it. Auto placement records nothing.
+
+Determinism: given the same `create()` arguments and the same sequence of `place_ship` (or `place`), `submit_plan`, `answer_choice`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
 
 ## Player choices
 
@@ -106,6 +124,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `replan` | tick, player, slot, card, private_to | **private to `player`**: Change Orders put `card` in `slot` |
 | `scrap` | tick, player, card, private_to | **private to `player`** (rules v0.20: the scrapped card is secret): Refit removed `card` from the game |
 | `game_over` | winners, turn_limit (only when true) | match ended; with `m.use_turn_limit`, `end_turn()` of turn 15 appends one to history (not returned by `resolve_turn`), so check `m.is_over()` after `end_turn()` |
+| `place` (history only) | player, pos [q, r], facing | a Flagship was placed with `place_ship()` (manual placement only; public) |
 | `buy` (history only) | turn, player, card | a market purchase |
 | `market_reshuffle` (history only) | turn, cards | the market deck ran out during a refill and the market discard (`cards` = its size) was shuffled into a new market deck |
 

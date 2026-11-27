@@ -11,7 +11,7 @@ A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans 
 ## Setup
 1. Place a preset map, or build one: put the port buoy in the center, then take turns placing islands, reefs, currents and trade buoys, one per player per type.
 2. **Choose home edges** by player count, so players start spread out. 2 players: Red and Blue (opposite edges). 3 players: Red, Yellow and Green (every other edge). 4 players: Red, Orange, Blue and Green. 5 players: all but Purple. 6 players: all six.
-3. Going clockwise from Red, each player places their Flagship in any hex of their home edge, facing any direction. Give the First Buyer token to the last player who placed.
+3. Going clockwise from Red, each player places their Flagship in any hex of their home edge, facing any direction. Your home edge is the 9 hexes in your colour (the outer two rows on your side). Any of them except an island may be used; placing is not movement, so a reef, current or buoy there has no effect at setup. Give the First Buyer token to the last player who placed.
 4. Put your hull cube on 12 on your command mat's hull track.
 5. Shuffle your 10 starter cards as your deck. The starter deck has only maneuvers: buy attack cards from the market to fight. Shuffle the market deck and deal 5 face up as the market row.
 
