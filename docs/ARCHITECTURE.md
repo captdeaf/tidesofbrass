@@ -23,7 +23,7 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 | `board.gd` | Loads `data/board.json` + `data/maps/<name>.json`; terrain queries, home edges, seat sets |
 | `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, coin, status effects |
 | `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules |
-| `match.gd` | Setup, turn flow, market, end of turn, victory; owns RNG, mines, market deck/row, history |
+| `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history |
 
 ## Match API (the integration contract)
 
@@ -34,22 +34,59 @@ m.place(i, Vector2i(q, r), facing)                  # optional; setup auto-place
 m.start_turn()                                      # draws 5 for every living player
 m.submit_plan(i, ["card_id", "", "card_id"])        # "" = drift; returns "" or an error string
 var events = m.resolve_turn()                       # 3 ticks; returns events for playback
+while m.is_choosing():                              # paused: Spy / Re-plan / Scrap choices
+    for c in m.pending_choices():                   # copies; see "Player choices" below
+        m.answer_choice(c["player"], answer)        # returns "" or an error string
+    events.append_array(m.resolve_turn())           # applies all answers, continues the turn
 # market phase
 m.shopping_order()      # clockwise from m.first_buyer
 m.current_shopper()     # index or -1 when all done
 m.buy(i, row_index)     # returns "" or an error string
-m.finish_shopping(i)
+m.finish_shopping(i)    # returns "" or an error (market phase only)
 m.end_turn()            # port repair, discard hand, pass First Buyer
 m.is_over(); m.winners()
 ```
 
-State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
+State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
-Determinism: given the same `create()` arguments and the same sequence of `place`, `submit_plan`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
+Determinism: given the same `create()` arguments and the same sequence of `place`, `submit_plan`, `answer_choice`, `buy` and `finish_shopping` calls, a match replays exactly. Async play, replays and AI lookahead all rely on this.
+
+## Player choices
+
+Intercepted Signals (`spy`), Change Orders (`replan`) and Refit (`scrap`) open a choice after the Act step of their tick (rules: `docs/RULES.md`, "Choices"). `resolve_turn()` then stops after that tick, returns the events so far and sets the phase to `CHOOSING` (`m.is_choosing()`). Each player answers with `answer_choice()`; answers are held, not applied, so the order in which players answer never matters. When no choice is left unanswered, the next `resolve_turn()` applies every answer at once (in player order), emits the choice events and continues with the next tick (or goes to the market after tick 3). Calling `resolve_turn()` while a choice is unanswered returns `[]` and changes nothing. While choosing, `submit_plan()`, `buy()` and `finish_shopping()` return errors, `current_shopper()` is -1, and `start_turn()` / `end_turn()` refuse with `push_error`.
+
+A choice only opens if the card can do something: no choice for Spy or Change Orders in tick 3, Spy with no living enemy, Change Orders or Refit with no free hand card, or a ship that sank that tick.
+
+| method | returns |
+|---|---|
+| `is_choosing()` | true while the turn is paused for choices |
+| `pending_choices()` | Array of copies of the choices still waiting for an answer, ordered by player, **without** the private `seen` and `answer` fields (safe to show to everyone) |
+| `choice_for(i)` | player i's choice in this pause, answered or not (`{}` if none), including the private `seen` and `answer`. **Send it only to player i.** |
+| `answer_choice(i, answer)` | `""` or an error string; an invalid answer changes nothing; a completed answer cannot be changed |
+
+Choice fields: `player, tick, kind, card` (the card that opened it), `answered`, `answer` (so far), plus
+- `spy`: `stage` (`"look"` then `"swap"`), `targets` (living enemy indices), `swap_slots` (`[[a, b]]` in tick 1, else `[]`), `seen` (`{}` until the look, then `{target, card, drift}`; `card` is `""` for an empty slot). **`seen` and `answer` are private to that player** (only in `choice_for(i)`).
+- `replan`: `slots` (later slot indices), `cards` (hand cards not face down in a later slot)
+- `scrap`: `cards` (same as above)
+
+Answers are JSON-safe Dictionaries (slots and ticks are 0-based; whole floats are accepted for numbers, so answers parsed from JSON work):
+
+| kind | answer | effect |
+|---|---|---|
+| any | `{}` | decline (for Spy before the look: no look and no swap) |
+| `spy` | `{"look": j}` | look at enemy j's next card; if `swap_slots` is not empty, a second answer `{"swap": [a, b]}`, `{"swap": []}` or `{}` completes it |
+| `spy` | `{"look": j, "swap": [a, b]}` | look and swap in one answer (used for replays and bots) |
+| `spy` | `{"look": j, "swap": []}` | look and decline the swap in one answer (`"swap": null` also means no swap) |
+| `replan` | `{"slot": s, "card": id}` | put `id` from hand into later slot s; the card that was there stays in hand |
+| `scrap` | `{"card": id}` | remove `id` from hand and the game (to `m.scrapped`) |
+
+**Replays:** every completed choice is recorded in `m.history` as a `choice` event whose `answer` is the full, normalised answer (Spy look and swap combined; when a swap was possible the record always has `"swap"`, `[]` if declined), so each record completes its choice in exactly one `answer_choice()` call. To replay a turn, call `resolve_turn()`, then while `is_choosing()`, feed the recorded `choice` answers (they appear in player order per pause, matching `pending_choices()` order) to `answer_choice(player, answer)` and call `resolve_turn()` again. A future `from_actions(seed, actions)` can use the `choice` records directly as its answer actions. Choices use no randomness.
 
 ## Events
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
+
+**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, it may send others a redacted copy without `card`, so they see that a slot changed). The local debug viewer (`scripts/ui/main.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
 
 | type | fields | meaning |
 |---|---|---|
@@ -62,8 +99,13 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `sink` | tick, player | a Flagship sank |
 | `mine_placed` | tick, cell | a mine was laid (arms next tick) |
 | `steal` | player, from, card | Boarding Party took a card |
-| `needs_choice` | tick, player, kind ("spy", "replan", "scrap") | a card needs a decision; not implemented yet (ROADMAP M1) |
-| `game_over` | winners | match ended |
+| `needs_choice` | tick, player, kind ("spy", "replan", "scrap"), card | emitted by `Match` (not `TickResolver`) when a choice opens after this tick; `resolve_turn()` returns right after it |
+| `choice` | turn, tick, player, kind, answer, private_to | **private to `player`**: a completed choice, recorded for replays (first events of the continued `resolve_turn()`) |
+| `spy_look` | tick, player, target, card, drift, private_to | **private to `player`**: the enemy's planned card for the next tick (`""` / drift for an empty slot) |
+| `swap` | tick, player, slots [a, b] | Spy swapped two of the player's later slots (public; the cards stay hidden) |
+| `replan` | tick, player, slot, card, private_to | **private to `player`**: Change Orders put `card` in `slot` |
+| `scrap` | tick, player, card, private_to | **private to `player`** (rules v0.20: the scrapped card is secret): Refit removed `card` from the game |
+| `game_over` | winners, turn_limit (only when true) | match ended; with `m.use_turn_limit`, `end_turn()` of turn 15 appends one to history (not returned by `resolve_turn`), so check `m.is_over()` after `end_turn()` |
 | `buy` (history only) | turn, player, card | a market purchase |
 | `market_reshuffle` (history only) | turn, cards | the market deck ran out during a refill and the market discard (`cards` = its size) was shuffled into a new market deck |
 

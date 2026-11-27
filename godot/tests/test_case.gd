@@ -39,3 +39,21 @@ func run_tick(m, cards: Array, tick: int = 0) -> Array:
 		plan[tick] = cards[i]
 		m.players[i].plan = plan
 	return TickResolver.resolve_tick(m, tick)
+
+
+## A random legal answer to a pending choice (see Match.answer_choice()),
+## declining about a quarter of the time. Deterministic for a seeded rng.
+func random_answer(c: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	if rng.randi_range(0, 3) == 0:
+		return {}
+	match c["kind"]:
+		"spy":
+			if c["stage"] == "look":
+				return {"look": c["targets"][rng.randi_range(0, c["targets"].size() - 1)]}
+			return {"swap": c["swap_slots"][0]}
+		"replan":
+			return {"slot": c["slots"][rng.randi_range(0, c["slots"].size() - 1)],
+				"card": c["cards"][rng.randi_range(0, c["cards"].size() - 1)]}
+		"scrap":
+			return {"card": c["cards"][rng.randi_range(0, c["cards"].size() - 1)]}
+	return {}

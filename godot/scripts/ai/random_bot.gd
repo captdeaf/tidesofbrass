@@ -32,3 +32,42 @@ static func shop(m, player_index: int, rng: RandomNumberGenerator) -> void:
 		if m.buy(player_index, pick) != "":
 			break
 	m.finish_shopping(player_index)
+
+
+## A random legal answer to a pending choice `c` (an entry of
+## m.pending_choices()). Declines about one time in four. Uses only `rng`.
+## Reads only the choice itself (its own hand cards and slots), never hidden
+## enemy state. Callers should check answer_choice()'s return value and fall
+## back to {} on error.
+static func answer(_m, c: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	if rng.randi_range(0, 3) == 0:
+		return {}
+	match str(c.get("kind", "")):
+		"spy":
+			var swaps: Array = c.get("swap_slots", [])
+			var swap := []
+			if not swaps.is_empty() and rng.randi_range(0, 1) == 0:
+				swap = swaps[rng.randi_range(0, swaps.size() - 1)]
+			if str(c.get("stage", "look")) == "look":
+				var targets: Array = c.get("targets", [])
+				if targets.is_empty():
+					return {}
+				var out := {"look": targets[rng.randi_range(0, targets.size() - 1)]}
+				if not swap.is_empty():
+					out["swap"] = swap
+				return out
+			# Already looked: a swap or decline completes the choice.
+			return {"swap": swap} if not swap.is_empty() else {}
+		"replan":
+			var slots: Array = c.get("slots", [])
+			var cards: Array = c.get("cards", [])
+			if slots.is_empty() or cards.is_empty():
+				return {}
+			return {"slot": slots[rng.randi_range(0, slots.size() - 1)],
+				"card": cards[rng.randi_range(0, cards.size() - 1)]}
+		"scrap":
+			var cards: Array = c.get("cards", [])
+			if cards.is_empty():
+				return {}
+			return {"card": cards[rng.randi_range(0, cards.size() - 1)]}
+	return {}

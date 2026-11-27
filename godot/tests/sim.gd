@@ -19,6 +19,10 @@ func _init() -> void:
 	var buys := {}
 	var lengths := []
 	var unfinished := 0
+	var draws := 0
+	var choices := {}
+	var answer_errors := 0
+	var stuck := 0
 	for g in range(int(opts["games"])):
 		var s := int(opts["seed"]) + g
 		var m = Match.create(int(opts["players"]), str(opts["map"]), s)
@@ -30,20 +34,42 @@ func _init() -> void:
 			m.start_turn()
 			for p in m.alive_players():
 				m.submit_plan(p.index, RandomBot.plan(m, p.index, rng))
-			m.resolve_turn()
+			var events: Array = m.resolve_turn()
+			var guard := 0
+			while m.is_choosing():
+				guard += 1
+				if guard > 20:
+					stuck += 1
+					break
+				for c in m.pending_choices():
+					if m.answer_choice(c["player"], RandomBot.answer(m, c, rng)) != "":
+						answer_errors += 1
+						m.answer_choice(c["player"], {})
+				events.append_array(m.resolve_turn())
+			if m.is_choosing():
+				break
 			if m.is_over():
 				break
 			while m.current_shopper() != -1:
 				RandomBot.shop(m, m.current_shopper(), rng)
 			m.end_turn()
-		if not m.is_over():
-			unfinished += 1
 		lengths.append(m.turn)
-		for w in m.winners():
-			var color: String = m.players[w].color
-			wins[color] = int(wins.get(color, 0)) + 1
+		if m.is_over():
+			# Only finished games award wins; a shared win is a draw.
+			var ws: Array = m.winners()
+			if ws.size() > 1:
+				draws += 1
+			for w in ws:
+				var color: String = m.players[w].color
+				wins[color] = int(wins.get(color, 0)) + 1
+		else:
+			unfinished += 1
 		for e in m.history:
-			if e["type"] == "buy":
+			if e["type"] == "choice":
+				# One completed choice per event (a two-stage Spy counts once).
+				var k: String = str(e["kind"])
+				choices[k] = int(choices.get(k, 0)) + 1
+			elif e["type"] == "buy":
 				var name: String = m.db.get_card(e["card"])["name"]
 				buys[name] = int(buys.get(name, 0)) + 1
 	var total := 0
@@ -52,7 +78,9 @@ func _init() -> void:
 	var summary := {
 		"games": opts["games"], "players": opts["players"], "map": opts["map"],
 		"avg_turns": float(total) / max(1, lengths.size()),
-		"unfinished_at_turn_limit": unfinished,
+		"unfinished_at_turn_limit": unfinished, "draws": draws,
+		"choice_answers_by_kind": choices, "choice_answer_errors": answer_errors,
+		"stuck_in_choice": stuck,
 		"wins_by_seat": wins, "buys_by_card": buys,
 	}
 	print(JSON.stringify(summary, "  "))

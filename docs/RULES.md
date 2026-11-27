@@ -1,4 +1,4 @@
-# Tides of Brass: Prototype Rules v0.19
+# Tides of Brass: Prototype Rules v0.20
 
 A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans in secret, then every move and shot happens at the same time. Be the last Flagship afloat.
 
@@ -29,18 +29,27 @@ A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans 
 4. **Apply damage** together. A ship at 0 hull sinks.
 5. **Delayed effects** start: mines placed this tick arm, Chain Shot slowdowns begin.
 
+## Choices
+Intercepted Signals, Change Orders and Refit ask you to decide something. All choices are made after the Act step of the tick the card is played (after damage, so a ship that sank this tick makes no choice). Everyone with a choice decides in secret without seeing anyone else's decision, then all decisions take effect together; nothing changes until the next tick is revealed. Every choice may be declined. Decisions are applied clockwise from Red; each one only changes its own player's cards, so the order never changes the result.
+- **Intercepted Signals:** pick any living enemy and look at their face-down card for the next tick (an empty slot shows a drift). Only you see it, and you see it as planned before this round of choices, so that enemy may still change it with their own choice. Then you may swap your two later face-down cards (moving a card into an empty slot counts). Played in tick 2 you still look, but there is nothing to swap; in tick 3 it does nothing. If you decline the look, you don't swap either.
+- **Change Orders:** you may put a card from your hand into one of your later slots. A card already in that slot goes back to your hand; you may also fill an empty later slot. You can't replace a card with a drift (empty a slot). Cards face down in later slots are not in your hand. In tick 3 it does nothing.
+- **Refit:** you may remove one card in your hand (not one face down in a later slot) from the game for good. Scrap it face down: other players don't see which card you scrapped. A scrapped market card does not go to the market discard and never returns to the market.
+
 ## Movement
 - Each card shows a start ghost and an end ship. Forward means toward the bow; port is left and starboard is right.
-- **Currents:** a ship that ends its movement in a current hex is pushed 1 hex the way the arrow points, keeping its facing.
+- **Currents:** a ship that ends any movement in a current hex (a Slingshot ride or a Head of Steam hex included) is pushed 1 hex the way the arrow points, keeping its facing. A push happens once per tick, so a ship pushed onto another current stays there.
 - **Collisions:** if two or more ships would end in the same hex or pass through each other, each of them takes 1 damage and stops in its previous hex.
 - **Islands** can't be entered: stop before and take 1 damage. **Reefs** can be entered, but deal 1 damage each time. **Mines** deal 3 damage to the ship that enters, then are removed.
 - **Board edge:** a ship that would leave the board stops at the edge and takes 1 damage.
+- **Chain Shot:** a ship that is hit has its later maneuvers this turn become Straight 1 (drifts are Straight 1 anyway). It only shortens moves: a Hold card still doesn't move.
+- **Head of Steam:** the next card you play this turn moves 1 extra hex forward after its maneuver, even if Chain Shot has made that maneuver Straight 1. Empty slots (drifts) are skipped: the bonus waits for your next card. If that card is another Head of Steam, it gets the extra hex, then gives a fresh +1 to the card after it. If that card is a Hold card, the bonus is lost and the ship does not move (slowed or not). An unused bonus is lost at the end of the turn.
 
 ## Firing
 - **Broadside arcs.** The port arc is 5 hexes: the port bow and port quarter hexes next to the ship, plus the 3 hexes just beyond them (the next hex along each of those lines and the hex between them, straight out to port). Starboard is the same on the right. Every attack card shows its arc in red, measured from where the ship ends its move. Hexes directly ahead and astern are never in an arc.
 - Nothing blocks a shot: there is no line of sight. Islands and reefs only affect movement.
 - **Damage:** every enemy Flagship in the arc takes the damage printed on the card. Every other player is an enemy.
 - **Brace:** the ship takes half damage this tick, rounded down.
+- **Evade and Smoke:** each attack (broadside or boarding) that hits the ship deals 1 less damage. Evasive Zigzag protects this tick; Smoke Screen protects this tick and the next, and Smoke played in tick 3 also protects tick 1 of the next turn. They stack: with both active, each hit deals 2 less. They only reduce attacks, never collisions (Ramming Speed included), reefs, islands, mines or the board edge.
 - Track all damage on the hull track of your command mat.
 
 ## Doctrines
@@ -52,4 +61,4 @@ In the market phase, your coin = the coin value of every card you played this tu
 **Port buoy:** a Flagship that ends the turn on or next to an uncontested port buoy repairs 2 hull.
 
 ## Victory
-Be the last Flagship afloat. A sunk player is out, and the cards in their deck, hand and discard pile leave the game for good, including market cards they bought; those never return to the market. A market card played in the tick the Flagship sinks has already resolved, so it goes to the market discard as usual. If the last Flagships all sink in the same tick, they share the win. Optional limit: after turn 15, the Flagship with the most hull wins.
+Be the last Flagship afloat. A sunk player is out, and the cards in their deck, hand and discard pile leave the game for good, including market cards they bought; those never return to the market. A market card played in the tick the Flagship sinks has already resolved, so it goes to the market discard as usual. If the last Flagships all sink in the same tick, they share the win. Optional limit: after turn 15 (after that turn's port buoy repair, which counts), the Flagship with the most hull wins; tied Flagships share the win.

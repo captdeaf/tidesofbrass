@@ -16,14 +16,15 @@ The starter code was written and checked outside Godot (GDScript parser plus a P
 
 ## M1 — Rules complete
 
-| Task | Owner | Done when |
-|---|---|---|
-| Player choices: implement `spy`, `replan`, `scrap` via a pending-choice API on Match (e.g. `pending_choices()`, `answer_choice()`), keeping determinism | rules-engine | Tests for Intercepted Signals, Change Orders, Refit |
-| Tests for Head of Steam, Slingshot, Smoke (2 ticks), Evasive Zigzag path | rules-engine | Tests pass |
-| Placement phase: clockwise from Red on the home edge, any facing | rules-engine | API + test; auto_place stays as default |
-| Optional turn-15 limit (most hull wins) | rules-engine | Test |
-| Serialization: `to_dict()` / `from_actions(seed, actions)` replay | rules-engine (with netcode) | Replay test reproduces final state |
-| Rules audit | rules-reviewer | `/rules-check` table all ok |
+| Task | Owner | Done when | Status |
+|---|---|---|---|
+| Player choices: implement `spy`, `replan`, `scrap` via a pending-choice API on Match (e.g. `pending_choices()`, `answer_choice()`), keeping determinism | rules-engine | Tests for Intercepted Signals, Change Orders, Refit | Done |
+| Bots, sim and debug viewer answer choices | ai-opponent, godot-ui | Sims finish with no stuck games | Done |
+| Tests for Head of Steam, Slingshot, Smoke (2 ticks), Evasive Zigzag path | rules-engine | Tests pass | Done |
+| Placement phase: clockwise from Red on the home edge, any facing | rules-engine | API + test; auto_place stays as default | |
+| Optional turn-15 limit (most hull wins) | rules-engine | Test | Done |
+| Serialization: `to_dict()` / `from_actions(seed, actions)` replay | rules-engine (with netcode) | Replay test reproduces final state | |
+| Rules audit | rules-reviewer | `/rules-check` table all ok | |
 
 ## M2 — Hotseat playable
 

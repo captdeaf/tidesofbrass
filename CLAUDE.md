@@ -2,7 +2,7 @@
 
 Simultaneous-turn naval deckbuilder for 2–6 players, built in **Godot 4.7+ with GDScript**. Each player commands one Flagship, plans 3 face-down cards per turn, and every ship moves and fires at the same time. The last Flagship afloat wins.
 
-- Rules (source of truth for gameplay): `docs/RULES.md` (v0.19)
+- Rules (source of truth for gameplay): `docs/RULES.md` (v0.20)
 - Design intent, pillars, risks: `docs/GDD.md`
 - What was cut and why (do not reintroduce without asking): `docs/DECISIONS.md`
 - Code structure and the core API: `docs/ARCHITECTURE.md`
@@ -76,7 +76,6 @@ The Python tools need Pillow (`pip install pillow`) and DejaVu fonts; set `FONT_
 - `JSON.parse_string` returns floats for numbers; `CardDB` converts the fields the rules use to `int`. Do the same for any new numeric field.
 - Played market cards go to the shared **market discard** (`Match.market_discard`), not the player's discard pile. When the market deck is empty and the row needs a card, the market discard is shuffled (with `Match.rng`) into a new market deck.
 - Card ids look like `raking_pass_port__gp` (name + maneuver code); paired port/starboard copies have different ids, and true duplicates get `_2`.
-- `TickResolver` emits `needs_choice` events for Spy, Re-plan and Scrap: those cards are not implemented yet (ROADMAP M1).
 
 ## Agent team
 

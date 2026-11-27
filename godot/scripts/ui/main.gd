@@ -23,6 +23,9 @@ var bot_rng := RandomNumberGenerator.new()
 var busy := false
 var hud: Label
 var board_sprite: Sprite2D
+## Recent playback log lines (choices, swaps, scraps...). Debug viewer: all info is shown.
+var log_lines: Array[String] = []
+const LOG_MAX := 8
 
 
 func _ready() -> void:
@@ -44,6 +47,7 @@ func _new_match() -> void:
 	ships.clear()
 	if board_sprite:
 		board_sprite.queue_free()
+	log_lines.clear()
 	m = Match.create(player_count, map_name, match_seed)
 	bot_rng.seed = match_seed
 	board_sprite = Sprite2D.new()
@@ -84,11 +88,22 @@ func _play_turn() -> void:
 	for p in m.alive_players():
 		m.submit_plan(p.index, RandomBot.plan(m, p.index, bot_rng))
 	var events: Array = m.resolve_turn()
+	while m.is_choosing():
+		for c in m.pending_choices():
+			var err: String = m.answer_choice(c["player"], RandomBot.answer(m, c, bot_rng))
+			if err != "":
+				push_warning("bot answer rejected (%s): %s" % [c["kind"], err])
+				m.answer_choice(c["player"], {})
+		events.append_array(m.resolve_turn())
 	await _playback(events)
 	if not m.is_over():
 		while m.current_shopper() != -1:
 			RandomBot.shop(m, m.current_shopper(), bot_rng)
+		var hist_start: int = m.history.size()
 		m.end_turn()
+		# end_turn() can append history-only events (market_reshuffle, game_over on turn limit).
+		for i in range(hist_start, m.history.size()):
+			_log_event(m.history[i])
 	_update_hud()
 	busy = false
 
@@ -111,6 +126,44 @@ func _playback(events: Array) -> void:
 				await flash.finished
 			"sink":
 				ships[e["player"]].modulate = Color(1, 1, 1, 0.25)
+				_log_event(e)
+			_:
+				_log_event(e)
+
+
+func _pname(i) -> String:
+	return m.players[int(i)].color
+
+
+## Adds a HUD log line for events worth reading; ignores the rest.
+func _log_event(e: Dictionary) -> void:
+	var line := ""
+	match e.get("type", ""):
+		"needs_choice":
+			line = "%s must choose (%s, %s)" % [_pname(e["player"]), e["kind"], e["card"]]
+		"choice":
+			line = "%s chose %s: %s" % [_pname(e["player"]), e["kind"], JSON.stringify(e["answer"])]
+		"spy_look":
+			var seen: String = e["card"] if e["card"] != "" else "empty (drift %s)" % str(e.get("drift", ""))
+			line = "%s spied on %s: %s" % [_pname(e["player"]), _pname(e["target"]), seen]
+		"swap":
+			line = "%s swapped slots %s" % [_pname(e["player"]), str(e["slots"])]
+		"replan":
+			line = "%s re-planned slot %d: %s" % [_pname(e["player"]), int(e["slot"]), e["card"]]
+		"scrap":
+			line = "%s scrapped %s" % [_pname(e["player"]), e["card"]]
+		"market_reshuffle":
+			line = "Market discard (%d) reshuffled into market deck" % int(e["cards"])
+		"sink":
+			line = "%s sank" % _pname(e["player"])
+		"game_over":
+			line = "Game over%s" % (" (turn limit)" if e.get("turn_limit", false) else "")
+	if line == "":
+		return
+	log_lines.append(line)
+	while log_lines.size() > LOG_MAX:
+		log_lines.pop_front()
+	_update_hud()
 
 
 func _update_hud() -> void:
@@ -122,4 +175,7 @@ func _update_hud() -> void:
 		for w in m.winners():
 			names.append(m.players[w].color)
 		lines.append("Game over. Winner: %s" % ", ".join(PackedStringArray(names)))
+	if not log_lines.is_empty():
+		lines.append("")
+		lines.append_array(log_lines)
 	hud.text = "\n".join(PackedStringArray(lines))

@@ -5,6 +5,7 @@ const RandomBot = preload("res://scripts/ai/random_bot.gd")
 
 func total_cards(m) -> int:
 	var n: int = m.market_deck.size() + m.market_row.size() + m.market_discard.size()
+	n += m.scrapped.size()  # removed from the game by Refit
 	for p in m.players:
 		n += p.deck.size() + p.hand.size() + p.discard.size()
 	return n
@@ -142,6 +143,10 @@ func test_random_games_keep_invariants() -> bool:
 				for p in m.alive_players():
 					check_eq(m.submit_plan(p.index, RandomBot.plan(m, p.index, bot_rng)), "", "bot plan legal")
 				m.resolve_turn()
+				while m.is_choosing():
+					for c in m.pending_choices():
+						check_eq(m.answer_choice(c["player"], random_answer(c, bot_rng)), "", "random answer legal")
+					m.resolve_turn()
 				if m.is_over():
 					break
 				while m.current_shopper() != -1:
@@ -222,4 +227,136 @@ func test_sunk_players_market_cards_never_return_to_market() -> bool:
 	m.end_turn()
 	m.start_turn()
 	check(p1.hand.has(in_hand) and p1.deck.has(in_deck), "sunk player draws nothing")
+	return true
+
+
+## Plays drift-only turns (no shopping) until the game ends or max_turns pass.
+## Each turn the ships are put back where they started with the hull they
+## started with, so drifting into the board edge never changes the result.
+func _drift_turns(m, max_turns: int) -> void:
+	var saved := {}
+	for p in m.players:
+		saved[p.index] = [p.pos, p.facing, p.hull]
+	for _i in range(max_turns):
+		if m.is_over():
+			return
+		for p in m.alive_players():
+			m.place(p.index, saved[p.index][0], saved[p.index][1])
+			p.hull = saved[p.index][2]
+		m.start_turn()
+		for p in m.alive_players():
+			m.submit_plan(p.index, ["", "", ""])
+		m.resolve_turn()
+		if m.is_over():
+			return
+		for i in m.shopping_order():
+			m.finish_shopping(i)
+		for p in m.alive_players():
+			p.hull = saved[p.index][2]
+		m.end_turn()
+
+
+func _limit_match(player_count: int):
+	var m = Match.create(player_count, "blank", 9)
+	m.place(0, Vector2i(-5, 0), 0)
+	m.place(1, Vector2i(5, 0), 0)
+	if player_count > 2:
+		m.place(2, Vector2i(0, 5), 0)
+	return m
+
+
+func test_turn_limit_off_game_continues_past_15() -> bool:
+	var m = _limit_match(2)
+	check(not m.use_turn_limit, "limit is off by default")
+	_drift_turns(m, 20)
+	check(not m.is_over(), "game still going")
+	check_eq(m.turn, 20, "played 20 turns")
+	return true
+
+
+func test_turn_limit_ends_after_turn_15_most_hull_wins() -> bool:
+	var m = _limit_match(2)
+	m.use_turn_limit = true
+	m.players[0].hull = 9
+	_drift_turns(m, 14)
+	check(not m.is_over(), "not over after turn 14")
+	_drift_turns(m, 1)
+	check(m.is_over(), "over after turn 15")
+	check_eq(m.turn, 15, "ended on turn 15")
+	check_eq(m.winners(), [1], "most hull wins")
+	var last: Dictionary = m.history[m.history.size() - 1]
+	check_eq(last["type"], "game_over", "game_over recorded in history")
+	check_eq(last.get("winners"), [1], "event lists the winner")
+	check_eq(last.get("turn_limit"), true, "event marks the turn limit")
+	_drift_turns(m, 5)
+	check_eq(m.turn, 15, "no turns after the game ends")
+	return true
+
+
+func test_turn_limit_tie_shares_win() -> bool:
+	var m = _limit_match(3)
+	m.use_turn_limit = true
+	m.players[0].hull = 8
+	m.players[1].hull = 8
+	m.players[2].hull = 5
+	_drift_turns(m, 15)
+	check(m.is_over(), "over after turn 15")
+	check_eq(m.winners(), [0, 1], "tied highest hull share the win")
+	return true
+
+
+func test_turn_limit_sunk_players_never_win() -> bool:
+	var m = _limit_match(3)
+	m.use_turn_limit = true
+	# Player 2 sank earlier with the most hull it ever had; it is out.
+	m.players[2].hull = 12
+	m.players[2].alive = false
+	m.players[0].hull = 4
+	m.players[1].hull = 6
+	_drift_turns(m, 15)
+	check(m.is_over(), "over after turn 15")
+	check_eq(m.winners(), [1], "only living Flagships can win")
+	return true
+
+
+func test_sinking_before_limit_is_unaffected() -> bool:
+	var m = _sink_player_one_while_playing_market_card()
+	# Make it a duel: player 2 is already out, so player 1 sinking ends the game.
+	m.players[2].alive = false
+	m.use_turn_limit = true
+	m.resolve_turn()
+	check(m.is_over(), "game ended by sinking on turn 1")
+	check_eq(m.turn, 1, "turn 1")
+	check_eq(m.winners(), [0], "last Flagship afloat wins")
+	var count := 0
+	for e in m.history:
+		if e["type"] == "game_over":
+			count += 1
+			check(not e.has("turn_limit"), "not a turn-limit ending")
+	check_eq(count, 1, "exactly one game_over")
+	return true
+
+
+## The limit is checked after the end-of-turn port buoy repair, so a repair
+## on turn 15 counts toward the final hull.
+func test_turn_limit_counts_turn_15_port_repair() -> bool:
+	var m = _limit_match(2)
+	m.use_turn_limit = true
+	_drift_turns(m, 14)
+	check(not m.is_over(), "not over after turn 14")
+	m.start_turn()
+	for p in m.alive_players():
+		m.submit_plan(p.index, ["", "", ""])
+	m.resolve_turn()
+	for i in m.shopping_order():
+		m.finish_shopping(i)
+	m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
+	m.place(0, Vector2i(0, 1), 0)    # next to the port buoy, uncontested
+	m.place(1, Vector2i(5, 0), 0)
+	m.players[0].hull = 9
+	m.players[1].hull = 10
+	m.end_turn()
+	check(m.is_over(), "over after turn 15")
+	check_eq(m.players[0].hull, 11, "turn-15 port repair applied")
+	check_eq(m.winners(), [0], "repaired Flagship has the most hull")
 	return true

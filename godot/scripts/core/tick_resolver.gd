@@ -12,6 +12,7 @@ const Hex = preload("res://scripts/core/hex.gd")
 const PlayerState = preload("res://scripts/core/player_state.gd")
 
 const DRIFT_MANEUVER := "S1"
+const HOLD_MANEUVER := "HOLD"
 const COLLISION_DAMAGE := 1
 const TERRAIN_DAMAGE := 1
 
@@ -39,11 +40,18 @@ static func resolve_tick(m, tick: int) -> Array:
 			action = card["action"]
 			man = card["maneuver"]
 			p.coin_earned += int(card["coin"])
-		if p.status.get("slowed", false):
+		# Chain Shot only shortens moves: a slowed ship's moving maneuver becomes
+		# Straight 1, but a Hold card still never moves.
+		if p.status.get("slowed", false) and str(man) != HOLD_MANEUVER:
 			man = DRIFT_MANEUVER
+		# Head of Steam: the next card played this turn (drifts are skipped)
+		# uses up the bonus, even another Head of Steam (which then stores a
+		# fresh bonus in its Act step). A Hold card wastes it: a holding ship
+		# never moves.
 		var extra := 0
-		if card_id != "" and p.status.has("head_of_steam") and action["type"] != "head_of_steam":
-			extra = int(p.status["head_of_steam"])
+		if card_id != "" and p.status.has("head_of_steam"):
+			if str(card["maneuver"]) != HOLD_MANEUVER:
+				extra = int(p.status["head_of_steam"])
 			p.status.erase("head_of_steam")
 		orders[p.index] = {"card_id": card_id, "action": action, "maneuver": man, "extra": extra}
 		events.append({"type": "reveal", "tick": tick, "player": p.index, "card": card_id, "drift": card_id == ""})
@@ -135,9 +143,9 @@ static func resolve_tick(m, tick: int) -> Array:
 			"head_of_steam":
 				p.status["head_of_steam"] = int(a["extra"])
 			"spy", "replan", "scrap":
-				# These need a player decision. The Match/UI layer answers them.
-				# TODO(rules-engine): implement via Match.pending_choices (see docs/ROADMAP.md).
-				events.append({"type": "needs_choice", "tick": tick, "player": p.index, "kind": a["type"]})
+				# Player choices: nothing happens during Act. Match opens a
+				# pending choice after the tick (see Match.pending_choices()).
+				pass
 			_:
 				pass
 
