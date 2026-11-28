@@ -22,6 +22,12 @@ extends Control
 ## whenever the slots change (and once when the panel opens, with the empty
 ## plan); `plan_closed(player)` when the panel closes. `plan` is a copy of the
 ## 3 slots (card id or "" = drift), ready for m.preview_plan(player, plan).
+##
+## "Your deck (N)" / "Your discard (N)" (RULES "What players can see") open a
+## card browser: the deck's contents SORTED by card name (never draw order,
+## from player_view(i).me.deck_cards) and the whole discard pile in order
+## (player_view(i).me.discard, top card last). Esc or the button closes it.
+## Like the hand, it exists only while this player's plan request is open.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
@@ -65,6 +71,14 @@ var _normal_row: HBoxContainer
 var _big: TextureRect
 var _hand_slots: Array = []
 var _tick_slots: Array = []
+var _deck_btn: Button
+var _discard_btn: Button
+var _pile_box: PanelContainer
+var _pile_title: Label
+var _pile_grid: GridContainer
+## Pile browser: "" (closed), "deck" or "discard", and the ids shown (private).
+var pile_shown := ""
+var pile_cards: Array = []
 
 
 func setup(ctrl, bv) -> void:
@@ -112,6 +126,18 @@ func _ready() -> void:
 	_fleet.add_theme_color_override("font_color", Color(0.8, 0.82, 0.86))
 	_fleet.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(_fleet)
+	_deck_btn = Button.new()
+	_deck_btn.name = "DeckButton"
+	_deck_btn.tooltip_text = "What is left in your deck, sorted by name (not in draw order)"
+	_deck_btn.pressed.connect(func(): toggle_pile("deck"))
+	ButtonStyle.apply(_deck_btn)
+	top.add_child(_deck_btn)
+	_discard_btn = Button.new()
+	_discard_btn.name = "DiscardButton"
+	_discard_btn.tooltip_text = "Every card in your discard pile"
+	_discard_btn.pressed.connect(func(): toggle_pile("discard"))
+	ButtonStyle.apply(_discard_btn)
+	top.add_child(_discard_btn)
 	_collapse = Button.new()
 	_collapse.name = "Collapse"
 	_collapse.text = "Hide cards"
@@ -235,6 +261,8 @@ func _ready() -> void:
 	ButtonStyle.apply(no)
 	_confirm_row.add_child(no)
 
+	_build_pile_box()
+
 	_big = CardView.make("", BIG_W)
 	_big.name = "BigCard"
 	_big.size = _big.custom_minimum_size
@@ -282,6 +310,9 @@ func _on_closed(kind: String, i: int) -> void:
 	_status.text = ""
 	_info.text = ""
 	_fleet.text = ""
+	_deck_btn.text = ""
+	_discard_btn.text = ""
+	close_pile()
 	_update_inset()
 	if was >= 0 or i >= 0:
 		plan_closed.emit(was if was >= 0 else i)
@@ -307,6 +338,8 @@ func _refresh_info() -> void:
 	var view: Dictionary = controller.m.player_view(player)
 	var me: Dictionary = view["players"][player]
 	_info.text = "Hull %d   Deck %d   Discard %d" % [int(me["hull"]), int(me["deck_size"]), int(me["discard_size"])]
+	_deck_btn.text = "Your deck (%d)" % int(me["deck_size"])
+	_discard_btn.text = "Your discard (%d)" % int(me["discard_size"])
 	# Other players: whether each slot holds a card (field may not exist yet).
 	var parts := []
 	for p in view["players"]:
@@ -401,6 +434,8 @@ func _set_collapsed(c: bool) -> void:
 	_normal_row.visible = not c and not _confirm_row.visible
 	_collapse.text = "Show cards" if c else "Hide cards"
 	_big.visible = false
+	if c:
+		close_pile()
 	_update_inset.call_deferred()
 
 
@@ -509,6 +544,114 @@ func _submit() -> void:
 	var err: String = controller.submit_plan(player, slots.duplicate())
 	if err != "" and player >= 0:
 		_status.text = err
+
+
+# ---------------------------------------------------------------- deck / discard
+
+func _build_pile_box() -> void:
+	_pile_box = UiTheme.panel()
+	_pile_box.name = "PileBrowser"
+	_pile_box.anchor_left = 0.5
+	_pile_box.anchor_right = 0.5
+	_pile_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_pile_box.offset_top = 150   # below the market toasts
+	_pile_box.visible = false
+	add_child(_pile_box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	_pile_box.add_child(v)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
+	v.add_child(head)
+	_pile_title = Label.new()
+	_pile_title.add_theme_font_size_override("font_size", 24)
+	_pile_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_pile_title)
+	var close := Button.new()
+	close.name = "ClosePile"
+	close.text = "Close (Esc)"
+	close.pressed.connect(close_pile)
+	ButtonStyle.apply(close)
+	head.add_child(close)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(8 * 112 + 7 * 8 + 24, 2 * 160 + 8)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	_pile_grid = GridContainer.new()
+	_pile_grid.columns = 8
+	_pile_grid.add_theme_constant_override("h_separation", 8)
+	_pile_grid.add_theme_constant_override("v_separation", 8)
+	scroll.add_child(_pile_grid)
+
+
+## Open (or close, if already open) the browser for "deck" or "discard".
+## Reads only m.player_view(player).me, and only while the plan is open.
+func toggle_pile(which: String) -> void:
+	if player < 0 or controller == null or controller.waiting_kind != "plan" 			or controller.waiting_player != player:
+		close_pile()
+		return
+	if pile_shown == which:
+		close_pile()
+		return
+	var me: Dictionary = controller.m.player_view(player).get("me", {})
+	var ids: Array = []
+	var title := ""
+	if which == "deck":
+		ids = sort_by_name(me.get("deck_cards", []))
+		title = "Your deck: %d cards (sorted by name, not in draw order)" % ids.size()
+	elif which == "discard":
+		ids = me.get("discard", []).duplicate()
+		title = "Your discard: %d cards (oldest first, top card last)" % ids.size()
+	else:
+		close_pile()
+		return
+	_clear_children(_pile_grid)
+	pile_shown = which
+	pile_cards = ids
+	_pile_title.text = title
+	for id in ids:
+		var c: TextureRect = CardView.make(str(id), 112.0)
+		c.mouse_filter = Control.MOUSE_FILTER_STOP
+		c.tooltip_text = _card_name(str(id))
+		_pile_grid.add_child(c)
+	if ids.is_empty():
+		var l := Label.new()
+		l.text = "(empty)"
+		_pile_grid.add_child(l)
+	_pile_box.visible = true
+
+
+func close_pile() -> void:
+	pile_shown = ""
+	pile_cards = []
+	if _pile_box == null:
+		return
+	_pile_box.visible = false
+	_pile_title.text = ""
+	_clear_children(_pile_grid)
+
+
+## Card ids sorted by card name (then id), so the order says nothing about the deck.
+func sort_by_name(ids: Array) -> Array:
+	var out: Array = ids.duplicate()
+	out.sort_custom(func(a, b):
+		var na := _card_name(str(a))
+		var nb := _card_name(str(b))
+		return na < nb if na != nb else str(a) < str(b))
+	return out
+
+
+func _card_name(id: String) -> String:
+	if controller != null and controller.m.db.has_card(id):
+		return str(controller.m.db.get_card(id).get("name", id))
+	return id
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k and k.pressed and not k.echo and k.keycode == KEY_ESCAPE and pile_shown != "":
+		close_pile()
+		get_viewport().set_input_as_handled()
 
 
 func _clear_children(n: Node) -> void:

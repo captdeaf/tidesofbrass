@@ -10,7 +10,8 @@ extends Node
 ##   reveal       card pop-up over each ship (card art; "Drift" for a drift)
 ##   move         ships follow the exact `path` hex by hex and turn to face
 ##                their new heading; a current push (`pushed`: the last hex
-##                of the path) is a separate blue slide
+##                of the path) is a separate blue slide; `push_blocked`
+##                ("island" / "edge"): a blue shake + "Current: island"
 ##   collision    bump + shake + "Collision" marker ("Current collision" for push)
 ##   mine_hit     explosion when the ship reaches the mine
 ##   fire         the firing arc hexes flash red (Hex.arc_cells from the core,
@@ -21,6 +22,7 @@ extends Node
 ##   repair       floating green "+N" (cards in a tick; port buoy repairs at
 ##                clean-up come as their own short segment with no tick)
 ##   replan_slot  "Changed orders: slot N" over the ship (never the card)
+##   scrapped     "Scrapped a card" over the ship (never the card)
 ##   sink         ship sinks (fades, tilts, ripples) + "Sunk!"
 ##   mine_placed  mine fades in (unarmed, half transparent); mines arm with a
 ##                pulse at the start of the next tick
@@ -31,8 +33,9 @@ extends Node
 ## the HUD tick the hull down in step (it draws controller.playback_view).
 ##
 ## Controls (bar at the bottom while playing): speed 1x / 2x / Instant,
-## "Pause each tick" (wait for Continue between ticks; ignored when no human
-## is playing, so all-bot games never block), Continue, Skip turn.
+## "Pause each tick" (wait for Continue between ticks; ignored unless a
+## human seat is still afloat, so bot-only games never block), Continue,
+## Skip turn.
 ## Keys while playing: Space = Continue, Enter = Skip turn, 1 / 2 / 3 = speed,
 ## P = toggle pause each tick.
 ## Settings are static so they survive scene changes (set them from tests or
@@ -110,6 +113,34 @@ func setup(ctrl, bv) -> void:
 		controller.turn_started.connect(func(_t): _take_snapshot())
 	_ensure_nodes()
 	_take_snapshot()
+	board_view.hover_state = hover_state
+
+
+## What the board's hover label may say about ships and mines (no spoilers):
+## while a segment plays, the state being animated; while the controller
+## holds a playback_view without a playback running, that view; else {}
+## (the board view then reads the match).
+func hover_state() -> Dictionary:
+	if playing:
+		var ships := {}
+		for i in _pos:
+			ships[i] = {"pos": _pos[i], "alive": _alive.get(i, true)}
+		var mines := {}
+		for c in _mines:
+			mines[c] = bool(_mines[c])
+		return {"ships": ships, "mines": mines}
+	var view: Dictionary = controller.playback_view if controller != null else {}
+	if view.is_empty() and not (controller != null and controller.waiting_kind == "playback"):
+		return {}
+	if view.is_empty():
+		return {"ships": {}, "mines": {}}
+	var ships2 := {}
+	for p in view.get("players", []):
+		ships2[int(p["index"])] = {"pos": _cell(p["pos"]), "alive": bool(p["alive"])}
+	var mines2 := {}
+	for mn in view.get("mines", []):
+		mines2[_cell(mn["cell"])] = bool(mn.get("armed", false))
+	return {"ships": ships2, "mines": mines2}
 
 
 func _ready() -> void:
@@ -312,14 +343,30 @@ func _play_group(g: Dictionary) -> void:
 			_float_text_ship(int(e["player"]), "Changed orders: slot %d" % (int(e.get("slot", 0)) + 1),
 				Color(0.75, 0.85, 1.0), 24, 0.9)
 		await _sleep(1.3)
+	if by.has("scrapped"):
+		# Public: that a card was scrapped, never which one.
+		for e in by["scrapped"]:
+			_float_text_ship(int(e["player"]), "Scrapped a card", Color(0.95, 0.8, 0.55), 24, 0.9)
+		await _sleep(1.3)
 	for e in by.get("game_over", []):
 		await _show_banner(_game_over_text(e), 2.0)
 
 	_clear_popups()
 
 
+## True while at least one human seat's Flagship is still afloat (in the
+## state being shown), so "Pause each tick" never blocks a bot-only table.
+func _human_afloat() -> bool:
+	if controller == null or not controller.has_method("is_human"):
+		return false
+	for p in m.players:
+		if controller.is_human(p.index) and _alive.get(p.index, p.alive):
+			return true
+	return false
+
+
 func _between_ticks() -> void:
-	if step_mode and controller.has_method("human_count") and controller.human_count() > 0:
+	if step_mode and _human_afloat():
 		_continue = false
 		_waiting_continue = true
 		_refresh_bar()
@@ -373,8 +420,9 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		var natural: Array = path.slice(0, path.size() - 1) if pushed else path
 		if pushed:
 			pushes.append([i, path[path.size() - 2], path[path.size() - 1]])
-		elif m.board.current_dir(path[path.size() - 1]) >= 0 and not push_coll.has(i):
-			blocked_push.append(i)  # pushed into an island or the edge
+		var pb := str(e.get("push_blocked", ""))
+		if pb != "":
+			blocked_push.append([i, pb])  # the current pushed it into an island / the edge
 		var tw: Tween = null
 		var cur_f: int = _facing.get(i, final_f)
 		var ang := s.rotation
@@ -442,15 +490,17 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 			tw.tween_property(s, "modulate", Color.WHITE, _d(0.1))
 		tw.tween_callback(_collision_marker.bind(c, labelled))
 		tweens.append(tw)
-	for i in blocked_push:
+	for bp in blocked_push:
+		var i: int = bp[0]
 		var s: Sprite2D = board_view.ship_sprite(i)
-		var here: Vector2i = _pos[i]
-		var to: Vector2i = here + Hex.dir(m.board.current_dir(here))
+		if s == null:
+			continue
 		var tw := _new_tween()
 		tw.tween_property(s, "modulate", CURRENT_TINT, _d(0.1))
-		_append_bump(tw, s, here, to)
+		_append_shake(tw, s)
 		tw.tween_property(s, "modulate", Color.WHITE, _d(0.1))
 		tweens.append(tw)
+		_float_text_ship(i, "Current: %s" % ("edge" if bp[1] == "edge" else "island"), CURRENT_TINT, 22)
 	await _await_tweens(tweens)
 	if _skip:
 		return

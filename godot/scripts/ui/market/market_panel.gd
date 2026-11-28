@@ -548,7 +548,9 @@ func _fill_row() -> void:
 			continue
 		var id: String = m.market_row[k]
 		var cost := int(m.db.get_card(id).get("cost", 0))
-		var afford := coin >= cost
+		# Whether it can be bought now comes from the core (m.buy_error).
+		var why: String = m.buy_error(shopper, k) if shopper >= 0 else "Not the market phase"
+		var afford := why == ""
 		var card = CardView.make(id, card_w)
 		card.name = "Card"
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -574,11 +576,18 @@ func _fill_row() -> void:
 			b.text = "Buy: %d coin" % cost
 			b.tooltip_text = "Buy %s for %d coin (goes to your discard pile)" % [_card_name(id), cost]
 		else:
-			b.text = "Need %d more" % (cost - coin)
-			b.tooltip_text = "Costs %d coin; %s has %d" % [cost, controller.player_name(shopper), coin]
+			b.text = _buy_error_text(why, cost, coin)
+			b.tooltip_text = "%s (costs %d coin; %s has %d)" % [why, cost, controller.player_name(shopper), coin]
 			b.disabled = true
 		b.pressed.connect(_try_buy.bind(k))
 		col.add_child(b)
+
+
+## Short button text for a buy_error() reason.
+func _buy_error_text(why: String, cost: int, coin: int) -> String:
+	if why == "Not enough coin":
+		return "Need %d more" % maxi(1, cost - coin)
+	return why
 
 
 func _empty_slot(sz: Vector2) -> Control:
@@ -822,6 +831,8 @@ func _show_toast(events: Array) -> void:
 	_toast.reset_size()
 	_toast_gen += 1
 	var gen := _toast_gen
+	if not is_inside_tree():
+		return   # leaving the game (or a headless test): nothing to time
 	await get_tree().create_timer(TOAST_SECONDS).timeout
 	if gen == _toast_gen and is_instance_valid(_toast):
 		_toast.visible = false

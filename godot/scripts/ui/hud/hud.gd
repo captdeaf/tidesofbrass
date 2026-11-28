@@ -62,6 +62,8 @@ func setup(ctrl, bv) -> void:
 	controller.game_over.connect(_on_game_over)
 	if controller.has_signal("playback_shown"):
 		controller.playback_shown.connect(_on_playback_shown)
+	if controller.has_signal("game_aborted"):
+		controller.game_aborted.connect(func(_msg): queue_refresh())
 	queue_refresh()
 
 
@@ -197,6 +199,15 @@ func _refresh() -> void:
 		_turn.text = "Turn %d" % turn
 		_turn.tooltip_text = ""
 	_phase.text = _phase_text(v, k, wi)
+	# Scrapped cards: how many is public (RULES), which ones never.
+	var scrapped := int(v.get("scrapped_count", 0))
+	if scrapped > 0:
+		_phase.text += "
+Cards scrapped (Refit): %d" % scrapped
+	var aborted: String = str(controller.get("aborted")) if controller.get("aborted") != null else ""
+	if aborted != "":
+		_phase.text = "Game stopped: %s" % aborted
+		_phase.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
 
 	var players: Array = v.get("players", [])
 	for i in range(mini(players.size(), _strips.size())):

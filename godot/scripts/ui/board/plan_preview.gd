@@ -241,13 +241,10 @@ class _Draw extends Node2D:
 				draw_dashed_line(a, b, Color(0, 0, 0, 0.5), 14.0 * k, 22.0)
 				draw_dashed_line(a, b, PUSH_COLOR, 8.0 * k, 22.0)
 				_arrow(a, b, PUSH_COLOR, k)
-			# Head of Steam hexes: the last `steam_extra` hexes entered
-			# (the bonus Fs are the end of the step string; not walked if stopped).
-			var extra := int(e.get("steam_extra", 0))
-			if extra > 0 and str(e.get("blocked", "")) == "":
-				for k2 in range(maxi(1, nat.size() - extra), nat.size()):
-					draw_circle(_w(nat[k2]) + off, 18.0 * k, Color(0, 0, 0, 0.6))
-					draw_circle(_w(nat[k2]) + off, 13.0 * k, STEAM_COLOR)
+			# Head of Steam hexes: exactly the core's `steam_cells`.
+			for sc in e.get("steam_cells", []):
+				draw_circle(_w(sc) + off, 18.0 * k, Color(0, 0, 0, 0.6))
+				draw_circle(_w(sc) + off, 13.0 * k, STEAM_COLOR)
 			# Mine to be laid.
 			if e.get("mine_cell") != null:
 				var mc := _w(e["mine_cell"])
@@ -285,8 +282,8 @@ class _Draw extends Node2D:
 				if what in ["island", "edge"]:
 					what = "%s stop" % what
 				_text(font, _w(h["cell"]), "-%d %s" % [int(h["amount"]), what], HAZARD_COLOR, labels, h["cell"], k)
-			if int(e.get("steam_extra", 0)) > 0:
-				_text(font, end, "+%d steam" % int(e["steam_extra"]), STEAM_COLOR, labels, e["end_pos"], k)
+			if not e.get("steam_cells", []).is_empty():
+				_text(font, end, "+%d steam" % e["steam_cells"].size(), STEAM_COLOR, labels, e["end_pos"], k)
 			if int(e.get("steam_lost", 0)) > 0:
 				_text(font, end, "steam lost", STEAM_COLOR, labels, e["end_pos"], k)
 			if e.get("mine_cell") != null:

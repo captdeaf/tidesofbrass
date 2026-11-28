@@ -42,6 +42,11 @@ var hovered := Vector2i(999, 999)
 var hover_valid := false
 ## Shows the hover label (axial coords + terrain). Panels may turn it off.
 var show_hover_label := true
+## No spoilers: while set and returning a non-empty Dictionary, the hover
+## label describes ships and mines from it instead of the (already resolved)
+## match: {"ships": {i: {"pos": Vector2i, "alive": bool}}, "mines": {Vector2i: armed}}.
+## The playback sets it to the state it is showing.
+var hover_state: Callable = Callable()
 
 var _mine_root: Node2D
 var _ship_root: Node2D
@@ -243,6 +248,17 @@ func describe_cell(c: Vector2i) -> String:
 	var home: String = m.board.home_of(c)
 	if home != "":
 		parts.append("%s home edge" % home)
+	var shown: Dictionary = hover_state.call() if hover_state.is_valid() else {}
+	if not shown.is_empty():
+		var mines: Dictionary = shown.get("mines", {})
+		if mines.has(c):
+			parts.append("mine%s" % ("" if mines[c] else " (unarmed)"))
+		var ships_at: Dictionary = shown.get("ships", {})
+		for p in m.players:
+			var st: Dictionary = ships_at.get(p.index, {})
+			if not st.is_empty() and st.get("pos") == c:
+				parts.append("%s Flagship%s" % [p.color, "" if st.get("alive", true) else " (sunk)"])
+		return "  ".join(PackedStringArray(parts))
 	if m.mines.has(c):
 		parts.append("mine%s" % ("" if m.mines[c].get("armed", false) else " (unarmed)"))
 	var placed := placed_players()

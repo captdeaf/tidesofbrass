@@ -46,7 +46,8 @@ must stay last (no panel calls `move_to_front()`).
 |---|---|
 | Board (any time) | right / middle drag or WASD / arrows pan, wheel zooms toward the cursor, F or Home resets the view |
 | Placement | click a highlighted hex, Q / E (or wheel over a legal hex, or the compass) turn, Enter confirms |
-| Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards |
+| Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards, "Your deck (N)" / "Your discard (N)" (Esc closes the browser) |
+| Spy result | "Got it" (ignores clicks in the first 0.6 s, so a double-click on "Look" can't skip the result) |
 | Playback (while it plays) | 1 / 2 / 3 = speed 1x / 2x / Instant, P = pause each tick on/off, Space = Continue (next tick), Enter = skip the rest of the turn |
 | Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
 | Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
@@ -60,7 +61,7 @@ inside the signal handler is fine.
 
 | Request signal | Answer with | Notes |
 |---|---|---|
-| `placement_requested(i)` | `submit_placement(i, cell, facing) -> ""/error` | legal hexes: `m.placement_cells(i)`; `bot_placement(i)` returns a default `[cell, facing]` |
+| `placement_requested(i)` | `submit_placement(i, cell, facing) -> ""/error` | legal hexes: `m.placement_cells(i)`; `bot_placement(i)` returns a default `[cell, facing]`, or `[]` when i has no legal hex (never an illegal default) |
 | `handoff_requested(i, reason)` | `handoff_done(i)` | pass-the-device cover before `"plan"` / `"choice"`; only when 2+ humans (`needs_handoff()`) |
 | `plan_requested(i)` | `submit_plan(i, [id, id, id]) -> ""/error` | `""` = drift. The hand (`m.players[i].hand`) is private: show it only while this request is open |
 | `choice_requested(i, choice)` | `submit_choice(i, answer) -> ""/error` | `choice` = `m.choice_for(i)` (holds private `seen`). Re-emitted for a Spy's second step (`stage == "swap"`) |
@@ -79,10 +80,11 @@ Other signals:
 | `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, port buoy `repair`, turn-limit `game_over`) |
 | `turn_started(turn)` | after `m.start_turn()` |
 | `game_over(winners)` | the loop ended (`m.is_over()`) |
+| `game_aborted(message)` | the loop cannot go on (a player has no legal placement hex): `finished` is true, `aborted` holds the message, `push_error` was called; the HUD shows "Game stopped: ..." |
 
 Readable state: `controller.m` (the Match: **read only**, never call its mutators from a
 panel), `seats` (`"human"` / `"bot"`), `is_human(i)`, `player_name(i)`,
-`waiting_kind`, `waiting_player`, `finished`, and `playback_view`.
+`waiting_kind`, `waiting_player`, `finished`, `aborted`, and `playback_view`.
 
 **No spoilers during playback.** `controller.playback_view` is the public view
 (`m.player_view(-1)`) taken **before** the events being played; it is set while a
@@ -98,7 +100,8 @@ Spy result acknowledgement) → `resolve_turn` → playback … → market
 (`current_shopper()` order) → `end_turn` → playback of port buoy repairs (a short
 segment of history-only `repair` events with no `tick`) → repeat.
 
-Privacy: only `EventFilter.public()` events reach playback and the log. A panel may
+Privacy: only public events (`m.events_for(-1, events)`, through the thin
+wrapper `EventFilter.public(m, events)`) reach playback and the log. A panel may
 show private data (hand, plan, `choice.seen`, the plan preview) only between the
 handoff for player i and `request_closed(kind, i)`.
 
@@ -116,6 +119,13 @@ slot to target it, click a hand card to fill the target (or the first empty
 slot), click / right-click a planned card to take it back. Hover shows the card
 large. "Lock in" asks to confirm if a slot is empty (drift Straight 1); the
 `submit_plan` error, if any, is shown in red. "Hide cards" folds the tray.
+"Your deck (N)" opens a card browser with the deck's contents **sorted by card
+name** (`player_view(i).me.deck_cards`, never draw order); "Your discard (N)"
+shows the whole discard pile in order (`me.discard`, top card last). Both read
+only `m.player_view(player)`, open only while that player's plan request is
+open (`toggle_pile()` refuses otherwise), and are closed and freed on
+`request_closed("plan")` and when the tray is folded. Readable for tests:
+`pile_shown` (`""` / `"deck"` / `"discard"`), `pile_cards`.
 
 **Placement** (`placement/placement_panel.gd`, bottom-right box). Legal hexes
 highlighted; hovering one shows the ghost; left-click picks it. Facing: Q / E,
@@ -128,7 +138,12 @@ uses `controller.bot_placement(i)`.
 shows their card (or "Drift") and your two later orders: "Swap them" (or drag
 one onto the other) then Confirm, or "Keep order". Spy in tick 2 (nothing to
 swap): the controller's acknowledgement request (`answered == true`) shows the
-card seen and "Got it" (`choice_acknowledged`). Change Orders: drag a hand card
+card seen and a separate "Got it" button (Confirm is hidden) that calls
+`choice_acknowledged` via `acknowledge_result()`; it ignores clicks for
+`hold_seconds` (0.6 s, like the handoff cover) after the result appears.
+The "plan after this answer" sent to the preview comes from
+`m.plan_after_answer(i, answer)`. On close every card node is freed and the
+title, status, big card and selections are cleared. Change Orders: drag a hand card
 onto a later slot (or click card, then slot), Confirm. Refit: click a hand card,
 Confirm. Decline is always there (not on the Spy result).
 
@@ -165,7 +180,7 @@ blue hop for a current push, red fire-arc hexes (outlined in the tick colour)
 for ticks that fire, orange boarding reach and the hex where a mine would drop,
 a red outline on an island / edge stop hex, "-N reef / mine / island stop / edge
 stop" labels from `hazards`, orange dots on Head of Steam hexes and "+N steam" /
-"steam lost". Line widths and text grow when zoomed out (`view_scale()`).
+"steam lost" (the steam hexes are exactly the preview's `steam_cells`). Line widths and text grow when zoomed out (`view_scale()`).
 It is a solo preview: other ships are ignored.
 
 It draws only while the controller waits for that player's `plan` or `choice`,
@@ -178,11 +193,16 @@ and on any `waiting_changed` to another request or player. Readable for tests:
 Animates each public segment tick by tick (reveal pop-ups, moves along `path`
 with `pushed` current hops, collisions, mines, arcs, shots, steals, `-N` damage,
 `+N` repairs from `repair` events, "Changed orders: slot N" from `replan_slot`,
-sinks, banners), then calls `board_view.sync()` and `controller.playback_done()`.
+"Scrapped a card" from the public `scrapped` event (never the card), a blue
+shake + "Current: island / edge" from `move.push_blocked`, sinks, banners),
+then calls `board_view.sync()` and `controller.playback_done()`.
 Port buoy repairs (history only, after `end_turn()`) are their own short segment.
 Bar at the bottom while playing: speed, "Pause each tick", Continue, Skip turn.
 Settings are static (`PlaybackPlayer.speed`, `PlaybackPlayer.step_mode`) and set
-from the setup menu.
+from the setup menu. "Pause each tick" only waits while a human seat's Flagship
+is still afloat (bot-only tables never block). While it plays, the board's hover
+label describes ships and mines from the state being animated (`hover_state()`),
+never the already resolved match.
 
 ## HUD (`hud/`, U6)
 
@@ -191,14 +211,17 @@ from the setup menu.
 leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
 per player (hull pips, coin and card counts, status chips, First Buyer, activity,
 which slots hold a card). Top-right: `event_log.gd` (public events incl.
-`replan_slot` "Red changed orders: slot 3" and card / port buoy repairs).
+`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card",
+card / port buoy repairs). Under the phase line: "Cards scrapped (Refit): N"
+(`scrapped_count`) once any card was scrapped.
 `end_screen.gd`: results, Rematch, Main menu.
 
 ## Market (`market/market_panel.gd`, U5)
 
 Bottom drawer while a human shops (M folds it), "Market (M)" tab to browse at any
 time, market discard browser (Esc closes), toasts for bot purchases and
-reshuffles. Answers with `buy` / `finish_shopping`.
+reshuffles. Answers with `buy` / `finish_shopping`. Whether a row card can be
+bought (enabled or dimmed) and the reason shown come from `m.buy_error(i, row)`.
 
 ## Board view and camera (`board/`)
 
@@ -207,7 +230,9 @@ reshuffles. Answers with `buy` / `finish_shopping`.
 the match's mine tokens while it animates its own), `ship_sprite(i)`,
 `cell_to_world(c)` / `world_to_cell(p)` (`Hex.to_pixel(c, 112)`),
 `set_highlight(cells, color)` / `clear_highlight()`, `set_ghost(i, cell, facing)` /
-`clear_ghost()`, `describe_cell(c)`, `show_hover_label`, `overlay_root` (Node2D
+`clear_ghost()`, `describe_cell(c)`, `show_hover_label`, `hover_state` (a
+Callable; when it returns a non-empty `{"ships", "mines"}` the hover label uses
+it instead of the match: the playback sets it so hovering can't spoil a turn), `overlay_root` (Node2D
 overlays: above the board, below the tokens; use `z_index` to draw above them),
 `camera`. Signals: `cell_hovered(cell, valid)`, `cell_clicked(cell, button)` (not
 emitted when the mouse is over a GUI control).
@@ -226,4 +251,18 @@ once.
   `CardView.texture_for(id)` (cached), `CardView.back_texture()`.
 - `ui_theme.gd`: `UiTheme.get_theme()`, `UiTheme.panel()`, `UiTheme.seat_color(board, "Red")`.
 - `scene_router.gd`: scene switching.
-- `game/event_filter.gd`: `EventFilter.public(events)` / `for_viewer(events, i)`.
+- `game/event_filter.gd`: `EventFilter.public(m, events)` / `for_viewer(m, events, i)`,
+  thin wrappers over `m.events_for()` (the one privacy filter, in the core).
+
+## Tests
+
+`godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
+drives `GameController` with the real HUD, planning, choice, market and handoff
+panels and the plan preview, outside the scene tree (a stub board view). It
+checks the request order (handoff, plan, Spy look / swap / result and its
+acknowledgement), that panels drop private data on close, that no event with
+`private_to` reaches `events_logged` / `playback_requested`, the HUD's
+pre-playback hulls, game over in tick 2, the placement abort, the deck /
+discard browser, and full hot-seat games (2, 3 and 6 seats, mixed and
+all-human) to game over with a replay check. The placement abort test prints
+one expected `push_error`.

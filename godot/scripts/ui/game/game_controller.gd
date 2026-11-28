@@ -63,6 +63,9 @@ signal waiting_changed(kind: String, player: int)
 signal request_closed(kind: String, player: int)
 signal turn_started(turn: int)
 signal game_over(winners: Array)
+## The game cannot go on (e.g. no legal placement hex): the loop has stopped
+## (`finished` is true, `aborted` holds the message). The HUD shows it.
+signal game_aborted(message: String)
 
 var m = null                     # the Match (read-only for panels!)
 var config: Dictionary = {}
@@ -72,6 +75,8 @@ var waiting_kind: String = ""
 var waiting_player: int = -1
 var running := false
 var finished := false
+## Why the loop stopped early ("" = it did not).
+var aborted := ""
 ## While a playback segment is pending or playing: the public view
 ## (m.player_view(-1)) from BEFORE the events being played. {} otherwise.
 var playback_view: Dictionary = {}
@@ -206,7 +211,10 @@ func finish_shopping(i: int) -> String:
 
 func _run() -> void:
 	state_changed.emit()
-	await _placement_phase()
+	var placed_err: String = await _placement_phase()
+	if placed_err != "":
+		_abort(placed_err)
+		return
 	while not m.is_over():
 		m.start_turn()
 		turn_started.emit(m.turn)
@@ -232,19 +240,33 @@ func _run() -> void:
 	game_over.emit(m.winners())
 
 
-func _placement_phase() -> void:
+## Returns "" when every ship is placed, else why placement cannot finish.
+func _placement_phase() -> String:
 	while m.current_placer() >= 0:
 		var i: int = m.current_placer()
+		if m.placement_cells(i).is_empty():
+			return "%s has no legal hex to place on" % m.players[i].color
 		if is_human(i):
 			await _request("placement", i, func(): placement_requested.emit(i))
 		else:
 			var pick := bot_placement(i)
-			var err: String = m.place_ship(i, pick[0], pick[1])
+			var err: String = m.place_ship(i, pick[0], pick[1]) if not pick.is_empty() else "no legal hex"
 			if err != "":
-				push_error("bot placement failed: " + err)
-				return
+				return "%s placement failed: %s" % [m.players[i].color, err]
 		_log_new_history()
 		state_changed.emit()
+	return ""
+
+
+## Stop the loop for good and tell the UI (visible message + push_error).
+func _abort(message: String) -> void:
+	push_error("Game stopped: " + message)
+	aborted = message
+	_set_waiting("", -1)
+	finished = true
+	running = false
+	state_changed.emit()
+	game_aborted.emit(message)
 
 
 func _planning_phase() -> void:
@@ -316,7 +338,7 @@ func _market_phase() -> void:
 ## `before` is the public view from before the events: shown by the HUD (as
 ## `playback_view`) until the playback ends, so it can't spoil the result.
 func _play(events: Array, before: Dictionary = {}) -> void:
-	var pub := EventFilter.public(events)
+	var pub := EventFilter.public(m, events)
 	if not pub.is_empty() and playback_requested.get_connections().size() > 0:
 		playback_view = before
 		await _request("playback", -1, func(): playback_requested.emit(pub))
@@ -360,18 +382,19 @@ func _log_new_history() -> void:
 		return
 	var fresh: Array = m.history.slice(_history_seen)
 	_history_seen = m.history.size()
-	var pub := EventFilter.public(fresh)
+	var pub := EventFilter.public(m, fresh)
 	if not pub.is_empty():
 		events_logged.emit(pub)
 
 
 ## A legal default placement for player i: the home hex nearest the board's
 ## centre line of its edge, facing the neighbour closest to the centre.
-## This only picks an input; m.place_ship() checks it.
+## This only picks an input; m.place_ship() checks it. [] when player i has
+## no legal hex.
 func bot_placement(i: int) -> Array:
 	var cells: Array = m.placement_cells(i)
 	if cells.is_empty():
-		return [Vector2i.ZERO, 0]
+		return []
 	var best: Vector2i = cells[0]
 	var best_d := INF
 	var centroid := Vector2.ZERO

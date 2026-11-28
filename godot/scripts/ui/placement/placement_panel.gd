@@ -232,6 +232,9 @@ func _on_auto() -> void:
 	if player < 0:
 		return
 	var pick: Array = controller.bot_placement(player)
+	if pick.is_empty():
+		_set_status("No legal hex left on your home edge.", true)
+		return
 	var err: String = controller.submit_placement(player, pick[0], pick[1])
 	if err != "" and player >= 0:
 		_set_status(err, true)

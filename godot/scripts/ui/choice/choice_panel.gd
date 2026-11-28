@@ -26,6 +26,9 @@ extends Control
 ## `answered == true` and `seen` filled. The panel shows the card seen and a
 ## "Got it" button that calls controller.choice_acknowledged(i). The request
 ## stays open until then, so the next handoff cannot cover it too early.
+## "Got it" is its own button (Confirm is hidden) and ignores clicks for
+## `hold_seconds` after the result appears, so a double-click on "Look at
+## X's order" can't skip the result.
 ##
 ## While open, the box reserves its height at the bottom of the board view
 ## (BoardCamera view inset, key "choice").
@@ -44,6 +47,9 @@ const CARD := Vector2(120, 172)
 const BIG_W := 300.0
 const NL := "\n"
 const KIND_NAMES := {"spy": "Intercepted Signals", "replan": "Change Orders", "scrap": "Refit"}
+## Like the handoff cover: clicks on "Got it" this soon after the Spy result
+## appears are ignored.
+const HOLD_SECONDS := 0.6
 
 signal plan_changed(player: int, plan: Array)
 signal plan_closed(player: int)
@@ -59,6 +65,8 @@ var sel_target := -1
 var swap_on := false
 var sel_slot := -1
 var sel_card := ""
+## Seconds "Got it" ignores clicks after the Spy result appears (tests may set 0).
+var hold_seconds := HOLD_SECONDS
 
 var _box: PanelContainer
 var _card_view: TextureRect
@@ -69,6 +77,8 @@ var _body: VBoxContainer
 var _status: Label
 var _decline: Button
 var _confirm: Button
+var _got_it: Button
+var _result_shown_at := 0.0
 var _big: TextureRect
 
 
@@ -150,6 +160,14 @@ func _ready() -> void:
 	_confirm.pressed.connect(_on_confirm)
 	ButtonStyle.apply(_confirm, ButtonStyle.PRIMARY)
 	foot.add_child(_confirm)
+	_got_it = Button.new()
+	_got_it.name = "GotIt"
+	_got_it.text = "Got it"
+	_got_it.custom_minimum_size = Vector2(280, 52)
+	_got_it.pressed.connect(acknowledge_result)
+	_got_it.visible = false
+	ButtonStyle.apply(_got_it, ButtonStyle.PRIMARY)
+	foot.add_child(_got_it)
 
 	_big = CardView.make("", BIG_W)
 	_big.size = _big.custom_minimum_size
@@ -181,6 +199,8 @@ func _on_requested(i: int, c: Dictionary) -> void:
 	_card_view.card_id = card_id
 	_rule.text = _card_text(card_id)
 	_status.text = ""
+	if is_result():
+		_result_shown_at = _now()
 	_rebuild()
 	_box.visible = true
 	visible = true
@@ -214,7 +234,13 @@ func _drop() -> void:
 	sel_slot = -1
 	sel_card = ""
 	_card_view.card_id = ""
+	_big.card_id = ""
+	_title.text = ""
+	_sub.text = ""
 	_rule.text = ""
+	_status.text = ""
+	_confirm.text = ""
+	_got_it.visible = false
 	_clear_children(_body)
 	board_view.clear_highlight()
 	_update_inset()
@@ -481,20 +507,16 @@ func _build_scrap() -> void:
 		hrow.add_child(s)
 
 
-## The player's plan as it would be after the answer being built.
+## The player's plan as it would be after the answer being built, from the
+## core (m.plan_after_answer): no plan rules are applied here.
 func _plan_after() -> Array:
-	var plan := my_plan.duplicate()
-	match choice.get("kind", ""):
-		"spy":
-			if swap_on and not choice.get("swap_slots", []).is_empty():
-				var pair: Array = choice["swap_slots"][0]
-				var x = plan[pair[0]]
-				plan[pair[0]] = plan[pair[1]]
-				plan[pair[1]] = x
-		"replan":
-			if sel_slot >= 0 and sel_card != "":
-				plan[sel_slot] = sel_card
-	return plan
+	if player < 0:
+		return my_plan.duplicate()
+	var answer := build_answer()
+	if choice.get("kind", "") == "spy" and choice.get("stage", "look") != "swap":
+		answer = {}   # a look changes no order
+	var plan: Array = controller.m.plan_after_answer(player, answer)
+	return plan if plan.size() == 3 else my_plan.duplicate()
 
 
 func _emit_plan() -> void:
@@ -506,10 +528,11 @@ func _update_buttons() -> void:
 	var kind: String = choice.get("kind", "")
 	_decline.text = "Decline"
 	_decline.visible = not is_result()
+	_confirm.visible = not is_result()
+	_got_it.visible = is_result()
 	_confirm.disabled = true
 	if is_result():
-		_confirm.text = "Got it"
-		_confirm.disabled = false
+		_got_it.disabled = _now() - _result_shown_at < hold_seconds
 		return
 	match kind:
 		"spy":
@@ -605,15 +628,30 @@ func build_answer() -> Dictionary:
 
 
 func _on_confirm() -> void:
-	if player < 0:
-		return
-	if is_result():
-		controller.choice_acknowledged(player)
+	if player < 0 or is_result():
 		return
 	var answer := build_answer()
 	if answer.is_empty():
 		return
 	_send(answer)
+
+
+## "Got it" on a Spy result: ignored during the first `hold_seconds`.
+func acknowledge_result() -> void:
+	if player < 0 or not is_result():
+		return
+	if _now() - _result_shown_at < hold_seconds:
+		return
+	controller.choice_acknowledged(player)
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+func _process(_delta: float) -> void:
+	if _got_it != null and _got_it.visible and _got_it.disabled and is_result() 			and _now() - _result_shown_at >= hold_seconds:
+		_got_it.disabled = false
 
 
 func _on_decline() -> void:

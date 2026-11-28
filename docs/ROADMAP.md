@@ -39,7 +39,7 @@ Designer decisions: hotseat on one PC with "pass the device" cover screens befor
 | U4: Resolution playback: tick-by-tick, card pop-ups over ships, collisions, pushes, hit flashes, mines, sink; pauses for choices | godot-ui | Plays every event type from `resolve_turn()` | Done |
 | U5: Market screen: row of 5, coin, shopping order, First Buyer token, market discard | godot-ui | Buying works in clockwise order | Done |
 | U6: HUD: hull tracks, coin, turn, deck/discard counts, end screen, rematch | godot-ui | Manual check | Done |
-| Q: Review (no rules in UI, no private-info leaks) and scripted full hotseat games | rules-reviewer + main session | No leaks; full games play through | |
+| Q: Review (no rules in UI, no private-info leaks) and scripted full hotseat games | rules-reviewer + main session | No leaks; full games play through | Done |
 
 ## M3 — AI opponent
 
