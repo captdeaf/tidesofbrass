@@ -19,3 +19,6 @@ Thumbs.db
 
 # Locally downloaded fonts for tools/asset_gen (set FONT_DIR=tools/fonts/dejavu)
 tools/fonts/
+
+# Agent worktrees (Claude Code isolation)
+.claude/worktrees/
