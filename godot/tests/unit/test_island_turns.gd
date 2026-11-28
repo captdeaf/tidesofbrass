@@ -2,7 +2,8 @@ extends "res://tests/test_case.gd"
 ## Rules v0.22: a ship stopped by an island or the board edge stays in the hex
 ## it was in, takes 1 damage, skips its remaining forward / back steps (a Head
 ## of Steam extra hex included) but still makes the card's remaining turns in
-## order. Ship-to-ship collisions still skip everything, turns included.
+## order. Since v0.23 a ship stopped by a collision does the same (see
+## test_stopped_turns.gd).
 
 const FAR := Vector2i(5, 0)
 
@@ -135,28 +136,29 @@ func test_preview_matches_island_turns() -> bool:
 	return true
 
 
-## Collisions are unchanged: a ship stopped by another ship skips its
-## remaining turns (here it bumps into a holding ship, then would turn).
-func test_ship_collision_still_skips_turns() -> bool:
+## v0.23: a ship stopped by another ship also makes its remaining turns
+## (here it bumps into a holding ship, then turns starboard).
+func test_ship_collision_also_makes_turns() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -2), 0)
-	run_tick(m, ["sweeping_turn__ws", "heave_to__hold"])  # F, F into p1, R skipped
+	run_tick(m, ["sweeping_turn__ws", "heave_to__hold"])  # F, F into p1, R
 	check_eq(m.players[0].pos, Vector2i(0, -1), "stopped before p1")
-	check_eq(m.players[0].facing, 0, "starboard turn skipped")
+	check_eq(m.players[0].facing, 1, "starboard turn made")
 	check_eq(m.players[0].hull, 11, "collision 1")
 	return true
 
 
-## Ambiguity pick: a ship stopped by an island at step k while another ship
-## enters its hex at that same step: the collision wins, its remaining turns
-## are skipped (it still takes the island damage: it reached its hex).
-func test_island_stop_and_collision_same_step_skips_turns() -> bool:
+## v0.23 (replaces the v0.22 "collision wins" pick): a ship stopped by an
+## island at step k while another ship enters its hex at that same step still
+## makes its remaining turns. It takes the island damage (it reached its hex)
+## and the collision damage.
+func test_island_stop_and_collision_same_step_still_turns() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, 1), 0)
 	_island(m, Vector2i(0, -2))
 	# p0 Sweeping Starboard: (0,-1) at step 1, island at step 2, then R.
 	# p1 Full Ahead: (0,0) at step 1, (0,-1) at step 2 -> into p0.
 	run_tick(m, ["sweeping_turn__ws", "full_ahead__s2"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "p0 made its first hex")
-	check_eq(m.players[0].facing, 0, "collision wins: p0's starboard turn skipped")
+	check_eq(m.players[0].facing, 1, "p0's starboard turn is made")
 	check_eq(m.players[0].hull, 10, "p0 island 1 + collision 1")
 	check_eq(m.players[1].pos, Vector2i.ZERO, "p1 stopped behind p0")
 	check_eq(m.players[1].hull, 11, "p1 collision 1")

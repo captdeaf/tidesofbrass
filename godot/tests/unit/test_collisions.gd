@@ -109,21 +109,21 @@ func test_ships_meeting_mid_path_collide() -> bool:
 	return true
 
 
-## Ruling A2: a ship stopped by a collision skips the rest of its maneuver,
-## turns included. Since v0.22 that differs from an island, which keeps the
-## remaining turns.
-func test_collision_skips_remaining_turns() -> bool:
+## Rules v0.23: a ship stopped by a collision skips the rest of its moves but
+## still makes the card's remaining turns, exactly like an island stop.
+func test_collision_still_makes_remaining_turns() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -1), 0)
-	var ev := run_tick(m, ["bear_to_port__gp", "heave_to__hold"])  # F (blocked) then L (skipped)
+	var ev := run_tick(m, ["bear_to_port__gp", "heave_to__hold"])  # F (blocked) then L
 	check_eq(m.players[0].pos, Vector2i.ZERO, "stopped at start")
-	check_eq(m.players[0].facing, 0, "the port turn after the blocked step is skipped")
+	check_eq(m.players[0].facing, 5, "the port turn after the blocked step is made")
 	for e in ev:
 		if e["type"] == "move" and e["player"] == 0:
-			check_eq(e["facing"], 0, "move event facing")
+			check_eq(e["facing"], 5, "move event facing")
+			check_eq(e["path"], [Vector2i.ZERO], "move event path: no hex entered")
 	var m2 = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
 	m2.board.terrain[Vector2i(0, -1)] = {"kind": "island", "dir": 0}
 	run_tick(m2, ["bear_to_port__gp", "heave_to__hold"])
-	check_eq(m2.players[0].facing, 5, "an island stop still makes the port turn (v0.22)")
+	check_eq(m2.players[0].facing, 5, "an island stop makes the same port turn")
 	return true
 
 

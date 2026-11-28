@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.22 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22). RULES.md is the authority on exact rules; this doc explains intent.
+v0.23 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 

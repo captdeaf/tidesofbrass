@@ -419,13 +419,13 @@ static func steam_cells_of(mv: Dictionary, extra: int) -> Array[Vector2i]:
 ## here: the caller applies island/edge damage after collisions, and only if
 ## the ship still reaches the hex before the obstacle.
 ## step_facing[i] (i >= 1) is the facing the ship had when it moved into
-## path[i]: a ship stopped by a collision before reaching path[i] ends with
-## that facing (the rest of its maneuver, turns included, is skipped).
-## Islands and the board edge (rules v0.22): the ship stays in the hex it was
-## in (1 damage, dealt by the caller), skips every remaining forward / back
-## step (a Head of Steam extra hex included) but still makes the remaining
-## turns, in order. blocked_facing is its facing when it was stopped (before
-## those turns); facing is its facing after them.
+## path[i]. facing is the facing after every turn of the maneuver: turns
+## always take effect (rules v0.23), so it stays the final facing even if a
+## collision later cuts the path short.
+## Islands and the board edge: the ship stays in the hex it was in (1 damage,
+## dealt by the caller), skips every remaining forward / back step (a Head of
+## Steam extra hex included) but still makes the remaining turns, in order.
+## blocked_facing is its facing when it was stopped (before those turns).
 static func _walk(board, start: Vector2i, facing: int, steps: String) -> Dictionary:
 	var cur := start
 	var blocked := ""
@@ -463,7 +463,10 @@ static func _walk(board, start: Vector2i, facing: int, steps: String) -> Diction
 ## other). Ships in conflict at that step form collision groups (connected
 ## sets of conflicting ships); each member takes collision damage once for its
 ## group and stops in the hex it held before that step, skipping the rest of
-## its maneuver. Stopping can cause new conflicts, so this repeats.
+## its moves but still making the card's remaining turns (rules v0.23: turns
+## always take effect, so its final facing is the one _walk() computed).
+## Turns take no time and never cause or avoid a collision (only positions
+## matter here). Stopping can cause new conflicts, so this repeats.
 static func _resolve_collisions(live: Array, orders: Dictionary, moves: Dictionary, dmg: Dictionary,
 		events: Array, tick: int, ram_self_paid: Dictionary) -> void:
 	for _guard in range(64):
@@ -491,16 +494,13 @@ static func _resolve_collisions(live: Array, orders: Dictionary, moves: Dictiona
 			for idx in group:
 				var mv: Dictionary = moves[idx]
 				var path: Array = mv["path"]
+				# Stopped before entering path[k]: the rest of its moves are
+				# skipped (a Head of Steam extra hex included), but its
+				# turns all still happen (rules v0.23), so mv["facing"],
+				# the facing after every turn of the card, is kept as is.
 				if path.size() > k:
-					mv["facing"] = mv["step_facing"][k]
 					path.resize(k)
 					mv["step_facing"].resize(k)
-				elif mv["blocked"] != "" and path.size() == int(mv["walked"]) and k == int(mv["walked"]):
-					# Stopped by an island / the edge at this very step (it
-					# tried to move on while another ship entered its hex):
-					# the collision wins, so the turns it would make after
-					# the island stop are skipped too (rules v0.22).
-					mv["facing"] = mv["blocked_facing"]
 	push_error("TickResolver: collision resolution did not settle")
 
 

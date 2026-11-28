@@ -314,6 +314,18 @@ func test_damage_event_hull_never_below_zero() -> bool:
 	return true
 
 
+## Rules v0.23 (made explicit): damage and repair in a tick are added to the
+## true total; the hull does not stop at 0 before the repair. 1 - 4 + 2 = -1.
+func test_damage_below_zero_then_repair_still_sinks() -> bool:
+	var m = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
+	m.players[0].hull = 1
+	var ev := run_tick(m, ["damage_control__hold", "heavy_broadside__hold"])  # takes 4, repairs 2
+	check(not m.players[0].alive, "1 - 4 + 2 = -1: sinks")
+	check_eq(m.players[0].hull, 0, "stored hull 0")
+	check_eq(_of(ev, "sink", 0).size(), 1, "sink event")
+	return true
+
+
 ## Card repairs emit a repair event with the hull actually restored.
 func test_repair_event_reports_actual_amount() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
