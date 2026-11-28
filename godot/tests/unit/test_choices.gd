@@ -369,7 +369,7 @@ func test_scrap_in_tick_3_works() -> bool:
 	check(m.current_shopper() == -1, "no shopping while choosing")
 	check_eq(m.answer_choice(0, {"card": E}), "", "scrap")
 	var ev: Array = m.resolve_turn()
-	check_eq(_types(ev), ["choice", "scrap"], "only the choice events remain")
+	check_eq(_types(ev), ["choice", "scrap", "scrapped"], "only the choice events remain")
 	check_eq(m.phase, Match.Phase.MARKET, "market phase")
 	check_eq(m.players[0].coin, 4, "coin counted after the pause (1+2+1)")
 	check_eq(m.scrapped, [E], "scrapped")
@@ -685,7 +685,7 @@ func test_two_pauses_in_one_turn() -> bool:
 	ev = m.resolve_turn()
 	check(not m.is_choosing(), "turn finished")
 	check_eq(m.phase, Match.Phase.MARKET, "market")
-	check_eq(_types(ev).slice(0, 2), ["choice", "scrap"], "scrap applied before tick 3")
+	check_eq(_types(ev).slice(0, 3), ["choice", "scrap", "scrapped"], "scrap applied before tick 3")
 	check_eq(_reveal(ev, 2, 0), A, "tick 3 played")
 	check_eq(m.scrapped, [C], "scrapped")
 	var recs := 0

@@ -47,6 +47,7 @@ while m.is_choosing():                              # paused: Spy / Re-plan / Sc
 m.shopping_order()      # clockwise from m.first_buyer
 m.current_shopper()     # index or -1 when all done
 m.buy(i, row_index)     # returns "" or an error string
+m.buy_error(i, row_index)  # "" if buy() would succeed now, else buy()'s error; no side effects, not logged
 m.finish_shopping(i)    # returns "" or an error (market phase only)
 m.end_turn()            # clean-up: port repair, played cards + hand to discards, pass First Buyer
 m.is_over(); m.winners()
@@ -55,6 +56,7 @@ m.is_over(); m.winners()
 m.preview_plan(i, ["id", "", "id"])   # solo ghost path, facing, arcs per tick (see "Plan preview")
 m.player_view(i)                        # JSON-safe state as player i may see it (i = -1: spectator)
 m.events_for(i, events)                 # drop events private to other players
+m.plan_after_answer(i, answer)          # player i's plan as it would be after this choice answer (see "Player choices")
 
 # saving, replays, async play (see "Action log")
 m.actions                                   # JSON-safe input log, entry 0 = config
@@ -97,6 +99,7 @@ One entry per previewed tick:
 | `hazards` | Array of `{cause ("island", "edge", "reef", "mine"), cell, amount}` for this tick |
 | `damage` | total hazard damage this tick, halved if the card is Brace (Feint): what the `damage` event would say with no enemy around |
 | `slowed`, `hold`, `slingshot` | Chain Shot applied; a Hold maneuver; the Slingshot rode the current |
+| `steam_cells` | `Array[Vector2i]`: the Head of Steam extra hexes actually entered this tick (the hexes entered by the last `steam_extra` forward steps, in order; always the end of the walk, before any current push hex). `[]` with no bonus, when it was wasted on a Hold, or when an island / the edge stopped the ship before them (the bonus is lost) |
 | `steam_extra`, `steam_lost`, `steam_next` | Head of Steam hexes added to `steps` this tick (not walked if `blocked` stopped the ship first: the bonus is then lost, v0.22); a bonus wasted by a Hold card; the bonus stored for the next card after this tick |
 | `fire_sides`, `arcs` | sides that fire (`[]` if the card doesn't fire) and `{"port": [...], "starboard": [...]}`: `Hex.arc_cells()` from `end_pos` / `facing_after` for the firing sides, `[]` for the others |
 | `board_cells` | Boarding Party: the on-board hexes next to `end_pos` (else `[]`) |
@@ -108,7 +111,7 @@ Example (blank map, ship at (0, 0) facing north, plan `["raking_pass_port__gp", 
 {"tick": 0, "card": "raking_pass_port__gp", "drift": false, "action": "fire", "maneuver": "GP", "steps": "FL",
  "start": Vector2i(0, 0), "path": [Vector2i(0, 0), Vector2i(0, -1)], "end_pos": Vector2i(0, -1), "facing_after": 5,
  "blocked": "", "pushed_to": null, "push_blocked": "", "hazards": [], "damage": 0,
- "slowed": false, "hold": false, "slingshot": false, "steam_extra": 0, "steam_lost": 0, "steam_next": 0,
+ "slowed": false, "hold": false, "slingshot": false, "steam_cells": [], "steam_extra": 0, "steam_lost": 0, "steam_next": 0,
  "fire_sides": ["port"],
  "arcs": {"port": [Vector2i(-1, 0), Vector2i(-2, 1), Vector2i(0, 0), Vector2i(0, 1), Vector2i(-1, 1)], "starboard": []},
  "board_cells": [], "mine_cell": null}
@@ -165,6 +168,7 @@ A choice only opens if the card can do something: no choice for Spy or Change Or
 | `pending_choices()` | Array of copies of the choices still waiting for an answer, ordered by player, **without** the private `seen` and `answer` fields. Not fully public: `replan` / `scrap` `cards` list that player's free hand cards, so show other players `player_view(i)["choices"]` instead |
 | `choice_for(i)` | player i's choice in this pause, answered or not (`{}` if none), including the private `seen` and `answer`. **Send it only to player i.** |
 | `answer_choice(i, answer)` | `""` or an error string; an invalid answer changes nothing; a completed answer cannot be changed |
+| `plan_after_answer(i, answer)` | **pure**: a new Array of 3 slots, player i's plan as it will be once `answer` is applied (Spy swap, Change Orders), for previews (feed it to `preview_plan()`). Validates `answer` exactly like `answer_choice()` (on a copy of the choice, so it respects the Spy stage: after a look only `{"swap": ...}` is valid) and changes the plan with the same helper `resolve_turn()` uses to apply answers. Returns a copy of the current plan for a decline, an invalid answer, an answer that leaves the plan alone (Spy look only, Refit), an already answered choice, or when i has no open choice (any phase); `[]` for a bad player index. Changes nothing, logs nothing |
 
 Choice fields: `player, tick, kind, card` (the card that opened it), `answered`, `answer` (so far), plus
 - `spy`: `stage` (`"look"` then `"swap"`), `targets` (living enemy indices), `swap_slots` (`[[a, b]]` in tick 1, else `[]`), `seen` (`{}` until the look, then `{target, card, drift}`; `card` is `""` for an empty slot). **`seen` and `answer` are private to that player** (only in `choice_for(i)`).
@@ -259,12 +263,12 @@ Consequences for netcode (M4): only the authority (server or host) can hold and 
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
 
-**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, the public `replan_slot` event already tells others which slot changed). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
+**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, the public `replan_slot` event already tells others which slot changed; for `scrap`, the public `scrapped` event tells them a card was scrapped). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
 
 | type | fields | meaning |
 |---|---|---|
 | `reveal` | tick, player, card, drift | a card (or a drift) is revealed |
-| `move` | tick, player, path (Array of Vector2i), facing, pushed | the hexes the ship moved through, ending where it stops; a successful current push is the last hex of the path (a blocked push adds nothing). `pushed` (bool, always present since v0.22): true only when the last hex of `path` is a current push. `facing` is the final facing: a ship stopped by an island or the edge still makes the card's remaining turns (rules v0.22), a ship stopped by a collision does not |
+| `move` | tick, player, path (Array of Vector2i), facing, pushed, push_blocked | the hexes the ship moved through, ending where it stops; a successful current push is the last hex of the path (a blocked push adds nothing). `pushed` (bool, always present since v0.22): true only when the last hex of `path` is a current push. `facing` is the final facing: a ship stopped by an island or the edge still makes the card's remaining turns (rules v0.22), a ship stopped by a collision does not. `push_blocked` (String, always present): `"island"` / `"edge"` when the ship ended its move on a current whose push was stopped by an island / the board edge (it stays and takes 1 for it), else `""` (no current, a completed push, or a push stopped only by a ship, which is a `collision` with `push: true`). If another ship is pushed into the hex of a ship whose own push is stopped by an island, that ship still reports `"island"` (it takes the island 1 and the collision 1) |
 | `collision` | tick, players (sorted, 2 or more), cell, push | ships collided (damage arrives in `damage`). `push: false`: during movement; all `players` stopped short and `cell` is where the first of them tried to go. `push: true`: a current push was blocked by a ship or another push (v0.21); the pushed ships stay where they ended their move, and `cell` is the hex the first pushed ship was pushed toward. In a push collision a Ramming ship only deals ram damage to a ship in the hex ahead of its bow that it meets head-on (it is pushed bow-first into it, or that ship is pushed into it from there); others take 1. A Ramming ship that deals no ram damage in a collision takes the normal 1 (its once-per-tick self-damage only covers collisions where it rams). Chained pushes (A into B, B into C) form one collision |
 | `hit` | tick, source, target, amount, side ("port", "starboard", "board") | an attack landed (before brace/evade) |
 | `mine_hit` | tick, player, cell | a ship hit an armed mine (while moving or when pushed into it) |
@@ -280,6 +284,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `replan` | tick, player, slot, card, private_to | **private to `player`**: Change Orders put `card` in `slot` |
 | `replan_slot` | tick, player, slot | **public** (rules v0.22): Change Orders put a card into `slot` (emitted right after `replan` whenever an answer is applied, not when declined; never holds the card) |
 | `scrap` | tick, player, card, private_to | **private to `player`** (rules v0.20: the scrapped card is secret): Refit removed `card` from the game |
+| `scrapped` | tick, player | **public** (RULES "What players can see": everyone sees that a card was scrapped, not which): emitted right after `scrap` whenever a Refit answer scraps a card, not when declined; never holds the card |
 | `game_over` | winners, turn_limit (only when true) | match ended; with `m.use_turn_limit`, `end_turn()` of turn 15 appends one to history (not returned by `resolve_turn`), so check `m.is_over()` after `end_turn()` |
 | `place` (history only) | player, pos [q, r], facing | a Flagship was placed with `place_ship()` (manual placement only; public) |
 | `buy` (history only) | turn, player, card | a market purchase |

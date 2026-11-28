@@ -439,7 +439,8 @@ func _check_game_over(events: Array) -> bool:
 #              ([] if declined), so each record replays in a single call.
 # Events from choices (choice, spy_look, replan, scrap) carry "private_to":
 # the player who may see them. They stay in history for replays. The public
-# swap and replan_slot events (rules v0.22) show others which slots changed.
+# swap and replan_slot events (rules v0.22) show others which slots changed;
+# the public scrapped event shows that a card was scrapped (never which).
 #   "replan":  {"slot": s, "card": id}         put card id from hand in later
 #                                              slot s (its card returns to hand)
 #   "scrap":   {"card": id}                    remove card id from the game
@@ -496,14 +497,7 @@ func answer_choice(player_index: int, answer: Dictionary) -> String:
 	if c["answered"]:
 		return "Choice already answered"
 	var before: Dictionary = c["answer"].duplicate(true)
-	var err := "Unknown choice"
-	match c["kind"]:
-		"spy":
-			err = _answer_spy(c, answer)
-		"replan":
-			err = _answer_replan(c, answer)
-		"scrap":
-			err = _answer_scrap(c, answer)
+	var err := _answer_by_kind(c, answer)
 	if err == "":
 		# Log what this call added, normalised (ints, sorted swap, "swap": []
 		# for a declined swap). For a one-call answer this is exactly the
@@ -515,6 +509,55 @@ func answer_choice(player_index: int, answer: Dictionary) -> String:
 		actions.append({"type": "choice", "turn": turn, "tick": c["tick"], "player": c["player"],
 			"kind": c["kind"], "answer": added, "private_to": c["player"]})
 	return err
+
+
+## Validate `answer` and record it in choice c (c is changed only on success).
+func _answer_by_kind(c: Dictionary, answer: Dictionary) -> String:
+	match c["kind"]:
+		"spy":
+			return _answer_spy(c, answer)
+		"replan":
+			return _answer_replan(c, answer)
+		"scrap":
+			return _answer_scrap(c, answer)
+	return "Unknown choice"
+
+
+## Pure: player i's plan (a new Array of 3 slots) as it would be once `answer`
+## to their open choice is applied (Spy swap, Change Orders), without changing
+## anything (not logged, the choice stays open). Uses the same validation and
+## plan update as answer_choice() / resolve_turn(). Returns a copy of the
+## current plan for a decline, an invalid answer, an answer that doesn't
+## change the plan (Spy look only, Refit), an already answered choice, or when
+## no choice is open for i; [] for a bad player index.
+func plan_after_answer(player_index: int, answer: Dictionary) -> Array:
+	if player_index < 0 or player_index >= players.size():
+		return []
+	var plan: Array = players[player_index].plan.duplicate()
+	if phase != Phase.CHOOSING or not _choices.has(player_index):
+		return plan
+	var c: Dictionary = _choices[player_index].duplicate(true)
+	if c["answered"] or _answer_by_kind(c, answer) != "":
+		return plan
+	_apply_answer_to_plan(plan, c["kind"], c["answer"])
+	return plan
+
+
+## The plan change of a choice answer `a` (normalised, as stored in the
+## choice), applied to `plan` in place. Shared by _apply_choices() and
+## plan_after_answer(). Only Spy swaps and Change Orders touch the plan.
+static func _apply_answer_to_plan(plan: Array, kind: String, a: Dictionary) -> void:
+	match kind:
+		"spy":
+			if a.has("swap") and not a["swap"].is_empty():
+				var s0: int = a["swap"][0]
+				var s1: int = a["swap"][1]
+				var tmp: String = plan[s0]
+				plan[s0] = plan[s1]
+				plan[s1] = tmp
+		"replan":
+			if a.has("slot"):
+				plan[a["slot"]] = a["card"]
 
 
 func _answer_spy(c: Dictionary, answer: Dictionary) -> String:
@@ -700,21 +743,16 @@ func _apply_choices(events: Array) -> void:
 		# out for everyone else). Replays need it, so it stays in history.
 		var out: Array = [{"type": "choice", "turn": turn, "tick": t, "player": i, "kind": c["kind"],
 			"answer": a.duplicate(true), "private_to": i}]
+		_apply_answer_to_plan(p.plan, c["kind"], a)
 		match c["kind"]:
 			"spy":
 				if a.has("look"):
 					out.append({"type": "spy_look", "tick": t, "player": i, "target": a["look"],
 						"card": c["seen"]["card"], "drift": c["seen"]["drift"], "private_to": i})
 				if a.has("swap") and not a["swap"].is_empty():
-					var s0: int = a["swap"][0]
-					var s1: int = a["swap"][1]
-					var tmp: String = p.plan[s0]
-					p.plan[s0] = p.plan[s1]
-					p.plan[s1] = tmp
 					out.append({"type": "swap", "tick": t, "player": i, "slots": a["swap"].duplicate()})
 			"replan":
 				if a.has("slot"):
-					p.plan[a["slot"]] = a["card"]
 					out.append({"type": "replan", "tick": t, "player": i, "slot": a["slot"], "card": a["card"],
 						"private_to": i})
 					# Public (rules v0.22): everyone sees that Change Orders
@@ -726,6 +764,9 @@ func _apply_choices(events: Array) -> void:
 					scrapped.append(a["card"])
 					# Private: rules v0.20 say the scrapped card is secret.
 					out.append({"type": "scrap", "tick": t, "player": i, "card": a["card"], "private_to": i})
+					# Public (rules "What players can see"): everyone sees that
+					# a card was scrapped, never which one.
+					out.append({"type": "scrapped", "tick": t, "player": i})
 		events.append_array(out)
 		history.append_array(out)
 	_choices.clear()
@@ -774,20 +815,28 @@ func current_shopper() -> int:
 	return -1
 
 
-## Buy the card at market_row[row_index]. Returns "" or an error.
-func buy(player_index: int, row_index: int) -> String:
+## "" if buy(player_index, row_index) would succeed now, otherwise the error
+## buy() would return. No side effects, nothing logged (for the market UI).
+func buy_error(player_index: int, row_index: int) -> String:
 	if phase != Phase.MARKET:
 		return "Not the market phase"
 	if current_shopper() != player_index:
 		return "Not your turn to shop"
 	if row_index < 0 or row_index >= market_row.size():
 		return "No card there"
-	var id: String = market_row[row_index]
-	var cost := int(db.get_card(id)["cost"])
-	var p = players[player_index]
-	if p.coin < cost:
+	if players[player_index].coin < int(db.get_card(market_row[row_index])["cost"]):
 		return "Not enough coin"
-	p.coin -= cost
+	return ""
+
+
+## Buy the card at market_row[row_index]. Returns "" or an error (buy_error()).
+func buy(player_index: int, row_index: int) -> String:
+	var err := buy_error(player_index, row_index)
+	if err != "":
+		return err
+	var id: String = market_row[row_index]
+	var p = players[player_index]
+	p.coin -= int(db.get_card(id)["cost"])
 	p.discard.append(id)
 	market_row.remove_at(row_index)
 	_refill_row()

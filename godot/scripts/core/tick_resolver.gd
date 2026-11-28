@@ -91,7 +91,7 @@ static func resolve_tick(m, tick: int) -> Array:
 		p.pos = path[path.size() - 1]
 		p.facing = mv["facing"]
 		events.append({"type": "move", "tick": tick, "player": p.index, "path": path.duplicate(), "facing": p.facing,
-			"pushed": bool(mv.get("pushed", false))})
+			"pushed": bool(mv.get("pushed", false)), "push_blocked": str(mv.get("push_blocked", ""))})
 
 	# ---------- 3. Act ----------
 	var repairs := {}
@@ -335,6 +335,7 @@ static func preview_solo(m, p, plan: Array, from_tick: int) -> Array:
 				hazards.append({"cause": "mine", "cell": path[i], "amount": mines[path[i]]})
 				mines.erase(path[i])
 		var end: Vector2i = path[path.size() - 1]
+		var steam_cells := steam_cells_of(mv, int(o["extra"]))
 		var pushed_to = null
 		var push_blocked := ""
 		var pt := push_target(board, end)
@@ -387,10 +388,28 @@ static func preview_solo(m, p, plan: Array, from_tick: int) -> Array:
 			"hazards": hazards, "damage": total,
 			"slowed": bool(o["slowed"]), "hold": str(o["maneuver"]) == HOLD_MANEUVER,
 			"slingshot": bool(mv["slingshot"]),
-			"steam_extra": int(o["extra"]), "steam_lost": steam_lost,
+			"steam_extra": int(o["extra"]), "steam_lost": steam_lost, "steam_cells": steam_cells,
 			"steam_next": int(status.get("head_of_steam", 0)),
 			"fire_sides": fire_sides, "arcs": arcs, "board_cells": board_cells, "mine_cell": mine_cell,
 		})
+	return out
+
+
+## The Head of Steam hexes actually entered in a walk_order() result mv
+## (before any current push): the hexes entered by its last `extra` forward
+## steps. Empty if extra is 0 or terrain stopped the ship before them.
+static func steam_cells_of(mv: Dictionary, extra: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if extra <= 0:
+		return out
+	var moving := 0
+	for ch in str(mv["steps"]):
+		if ch == "F" or ch == "B":
+			moving += 1
+	var base := moving - extra   # hexes the card's own maneuver tries to enter
+	var path: Array = mv["path"]
+	for k in range(1 + base, int(mv["walked"])):
+		out.append(path[k])
 	return out
 
 
@@ -507,7 +526,10 @@ static func _resolve_pushes(m, live: Array, orders: Dictionary, moves: Dictionar
 		if pt.is_empty():
 			continue
 		if pt["blocked"] != "":
+			# Stopped by an island / the edge (1 damage). This stands even if
+			# another ship is pushed into this hex (that adds a collision).
 			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": pt["blocked"]})
+			moves[p.index]["push_blocked"] = pt["blocked"]
 		else:
 			targets[p.index] = pt["to"]
 	var parent := {}

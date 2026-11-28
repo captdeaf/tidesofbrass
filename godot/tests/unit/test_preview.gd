@@ -149,6 +149,13 @@ func test_preview_matches_resolution_for_a_lone_ship_on_every_map() -> bool:
 				var e: Dictionary = pv[t]
 				check_eq(e["path"], mv["path"], label + " tick %d path" % t)
 				check_eq(e["facing_after"], mv["facing"], label + " tick %d facing" % t)
+				check_eq(e["push_blocked"], mv["push_blocked"], label + " tick %d push_blocked" % t)
+				var sc: Array = e["steam_cells"]
+				check(sc.size() <= int(e["steam_extra"]), label + " tick %d steam_cells <= steam_extra" % t)
+				if not sc.is_empty():
+					var walked: int = e["path"].size() - (1 if e["pushed_to"] != null else 0)
+					check_eq(sc, e["path"].slice(walked - sc.size(), walked), label + " tick %d steam_cells end the walk" % t)
+					seen["steam_cells"] = true
 				var dmg := _find(events, "damage", t, 0)
 				check_eq(e["damage"], int(dmg.get("amount", 0)), label + " tick %d damage" % t)
 				var mines := 0
@@ -189,7 +196,7 @@ func test_preview_matches_resolution_for_a_lone_ship_on_every_map() -> bool:
 					seen["hazard_" + h["cause"]] = true
 				if e["action"] == "fire" and in_arc: seen["fire_hit"] = true
 	check(compared > 1200, "compared enough ticks (%d)" % compared)
-	for key in ["slingshot", "steam", "steam_slowed", "steam_wasted_on_hold", "steam_chain", "hold",
+	for key in ["slingshot", "steam", "steam_cells", "steam_slowed", "steam_wasted_on_hold", "steam_chain", "hold",
 			"slowed", "push", "push_blocked", "island", "edge", "wheel_over", "feint", "lay_mine",
 			"hazard_reef", "hazard_mine", "hazard_island", "hazard_edge", "fire_hit"]:
 		check(seen.has(key), "fuzz covered " + key)
