@@ -76,7 +76,7 @@ Match.to_json_safe(events)                  # Vector2i -> [q, r] etc., for sendi
 
 Refusals: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_error` and change nothing while placing, while choosing (`resolve_turn()` while answers are missing just returns `[]`, no error) and after the game is over; `resolve_turn()` also refuses in the market phase (the turn is already resolved). `submit_plan()` returns an error after the game is over, for a bad player index or for a slot that is not a String; `finish_shopping()` returns an error for a bad player index.
 
-State worth reading: `m.scrapped_by` (parallel to `m.scrapped`: who scrapped each card; secret, like `scrapped`), `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `played`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
+State worth reading: `m.scrapped_by` (parallel to `m.scrapped`: who scrapped each card; secret, like `scrapped`), `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `played`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; rules v0.25: reshuffled into `market_deck` with `m.rng` as soon as the deck is empty, see "Market settling" under Events), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases, market reshuffles and clean-up refills, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
 **Played cards (v0.21).** When a tick resolves, each living player's card for that tick leaves `hand` and is appended to `players[i].played` (the command mat), in tick order. They stay there through the market phase. `end_turn()` (clean-up) then, for every player in seat order (sunk players included), moves `played` in order: starters to that player's `discard`, market cards to `m.market_discard`; after that the hand is discarded (so the discard gets played starters first, then the hand). Consequences: Boarding Party can never steal a card played this turn; this turn's played market cards are not in `m.market_discard` during shopping (a reshuffle while shopping doesn't include them); a sunk player's played market cards reach the market discard at the next clean-up, its played starters go to its out-of-game discard. If the game ends mid-turn, `played` is left as is. `winners()` returns sorted player indices.
 
@@ -258,7 +258,7 @@ Entry 0 is always the config (the seed lives inside the log, so the roadmap's `f
 
 | type | fields | recorded by |
 |---|---|---|
-| `config` | `log_version` (1), `player_count`, `map`, `seed`, `manual_placement`, `use_turn_limit`, `cards_version` | `create()` / `setup()`; `use_turn_limit` follows `m.use_turn_limit` until the first input |
+| `config` | `log_version` (2; v0.25), `player_count`, `map`, `seed`, `manual_placement`, `use_turn_limit`, `cards_version` | `create()` / `setup()`; `use_turn_limit` follows `m.use_turn_limit` until the first input |
 | `place` | `player`, `pos` [q, r], `facing` | `place_ship()` |
 | `start_turn` | `turn` (the turn it starts) | `start_turn()` |
 | `plan` | `turn`, `player`, `plan` [id, id, id], `private_to` | `submit_plan()` (a re-submitted plan is logged again; the last one counts) |
@@ -272,6 +272,7 @@ Rules of the log:
 - **Only successful calls are recorded.** A call that returns an error, a `push_error` refusal, and `resolve_turn()` while answers are missing (a no-op) record nothing. Entries are only ever appended, never edited, so the log can be streamed.
 - **Turn flow is explicit.** `start_turn`, `resolve_turn` and `end_turn` are entries, not implied: plans can be re-submitted, a player may never submit (three drifts), and `end_turn()` does not require everyone to finish shopping, so inferring them would be ambiguous.
 - **Choice entries are per call.** Each successful `answer_choice()` logs the normalised part it added (ints; Spy swap sorted; a declined swap after a look is `{"swap": []}`). A one-call answer is exactly the `answer` of the history `choice` record. A two-step Spy logs `{"look": j}` and then `{"swap": [a, b]}` or `{"swap": []}`, so a game saved between the two steps resumes with the look already made (the player can't look again at someone else). The entries of one choice merged together equal its history record.
+- **Log version.** `log_version` 2 (rules v0.25) changed no field, only the market rules a log replays under: clean-up can now reshuffle the market discard and refill the row, which consumes `m.rng`. Logs with `log_version` 1 (rules v0.24 and older) are refused (`"unsupported log_version 1"`) rather than replayed into a different game. There are no stored saves yet, so nothing is migrated.
 - **Config is fixed.** `m.use_turn_limit` can only change before the first logged input (later changes are refused with `push_error`). Seeds with absolute value 2^53 or more are stored as a decimal String so they survive JSON exactly; `from_actions` accepts an int, a whole float or a String of digits. `cards_version` must match the card database used for the replay.
 - **Checks on replay.** Numbers may be whole floats (JSON). `turn` (and for `choice`: `tick` and `kind`; for `buy`: `card`) are compared with the match, so a log from another game, with a missing or reordered entry, or with a different seed fails at the first entry that doesn't fit. Extra fields (`private_to`) are ignored.
 
@@ -279,7 +280,7 @@ Example (2 players, map1, manual placement; card ids and hexes are illustrative)
 
 ```json
 [
-  {"type": "config", "log_version": 1, "player_count": 2, "map": "map1", "seed": 42,
+  {"type": "config", "log_version": 2, "player_count": 2, "map": "map1", "seed": 42,
    "manual_placement": true, "use_turn_limit": false, "cards_version": "0.18"},
   {"type": "place", "player": 0, "pos": [-2, 7], "facing": 0},
   {"type": "place", "player": 1, "pos": [2, -7], "facing": 3},
@@ -325,6 +326,8 @@ Consequences for netcode (M4): only the authority (server or host) can hold and 
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
 
+**Market settling (v0.25).** `Match._settle_market()` runs after setup, after every `buy()` and in `end_turn()` right after the played cards leave the mats (sunk players' included), before hands are discarded. In order: if `market_deck` is empty and `market_discard` is not, reshuffle once (`market_reshuffle`); fill `market_row` to 5 from the top of the deck, appending (the row stays packed, so this is left to right), reshuffling again if the deck runs out part-way; finally reshuffle if the deck is empty and the discard is not. Cards already in the row are never moved or swept. Invariants outside clean-up: an empty market deck means an empty market discard, and a row of fewer than 5 cards means both are empty. So `clone_for()` (market deck reshuffled with the bot's rng) and `simulate_turn()` (stops in MARKET, never cleans up) need no change; a clone's `end_turn()` settles with the clone's own rng.
+
 v0.24: the `repair` event (added in v0.22) is gone. No card repairs and there is no port buoy, so the engine never emits it, in `resolve_turn()` events or in `history`; hull only ever goes down. `PlayerState.MAX_HULL` is 8 and the catch-up coin threshold is `Match.CATCH_UP_HULL` (4, a fixed number, not `MAX_HULL / 2`).
 
 **Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, the public `replan_slot` event already tells others which slot changed; for `scrap`, the public `scrapped` event tells them a card was scrapped). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
@@ -351,7 +354,8 @@ v0.24: the `repair` event (added in v0.22) is gone. No card repairs and there is
 | `game_over` | winners, turn_limit (only when true) | match ended; with `m.use_turn_limit`, `end_turn()` of turn 15 appends one to history (not returned by `resolve_turn`), so check `m.is_over()` after `end_turn()` |
 | `place` (history only) | player, pos [q, r], facing | a Flagship was placed with `place_ship()` (manual placement only; public) |
 | `buy` (history only) | turn, player, card | a market purchase |
-| `market_reshuffle` (history only) | turn, cards | the market deck ran out during a refill and the market discard (`cards` = its size) was shuffled into a new market deck |
+| `market_reshuffle` (history only) | turn, cards | the market deck was empty and the market discard (`cards` = its size) was shuffled into a new market deck. Since v0.25 this happens as soon as the deck is empty: during a purchase's refill, or at clean-up (`end_turn()`), even with a full row |
+| `market_refill` (history only, v0.25) | turn, slots, cards | clean-up (`end_turn()`) filled empty row slots: `slots` are the `market_row` indices filled, ascending (left to right), `cards` the ids now in them (parallel). Not emitted for a purchase's refill (implied by `buy`) or the setup deal. Comes after that clean-up's `market_reshuffle`, if any, and before a turn-limit `game_over` |
 
 ## Data files (`godot/data/`, generated)
 
@@ -385,5 +389,6 @@ Generated by `tools/asset_gen` and identical to the Tabletop Simulator kit:
 - `unit/test_currents.gd`: simultaneous current pushes, push collisions and terrain in the pushed-into hex.
 - `unit/test_preview.gd`: `preview_plan()` fuzzed against real resolution on every map (random positions, plans, mines, terrain, slowed and Head of Steam states), targeted preview cases, `player_view()` leaks and `events_for()`.
 - `unit/test_clone.gd`: `clone()`, `public_holdings()`, `clone_for()` and `simulate_turn()` (search support).
+- `unit/test_market_refill.gd`: rules v0.25 market settling (clean-up reshuffle and refill, 6-player buy-out, empty market, full row kept, determinism, clone, replay, old log versions refused).
 - `unit/test_replay.gd`: random 2/3/6-player games (auto and manual placement, turn limit) replayed from their JSON round-tripped action log, mid-game resume, tampered logs, `to_dict()` JSON safety.
 - `sim.gd`: bot-vs-bot simulator printing JSON stats.

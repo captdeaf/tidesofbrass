@@ -57,7 +57,7 @@ signal choice_requested(player: int, choice: Dictionary)
 signal playback_requested(events: Array)
 signal shopping_requested(player: int)
 ## Public events for logs: everything played back plus history-only events
-## (place, buy, market_reshuffle, game_over from the turn limit).
+## (place, buy, market_reshuffle, market_refill, game_over from the turn limit).
 signal events_logged(events: Array)
 ## Something in the match changed (hull, coin, positions, market, phase...).
 ## Not emitted between resolve_turn() / end_turn() and the end of the

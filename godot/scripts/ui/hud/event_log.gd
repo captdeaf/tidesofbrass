@@ -130,6 +130,14 @@ func describe(e: Dictionary) -> String:
 			return "%s buys %s" % [_pn(e["player"]), _card(e["card"])]
 		"market_reshuffle":
 			return "Market discard reshuffled into the deck (%d cards)" % int(e.get("cards", 0))
+		"market_refill":
+			# Rules v0.25: empty row slots refill at clean-up.
+			var names := []
+			for id in e.get("cards", []):
+				names.append(_card(id))
+			if names.is_empty():
+				return ""
+			return "Market refills: %s" % ", ".join(PackedStringArray(names))
 		"game_over":
 			var names := []
 			for w in e.get("winners", []):

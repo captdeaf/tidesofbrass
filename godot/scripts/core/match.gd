@@ -24,7 +24,7 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
 const MARKET_ROW_SIZE := 5
-const LOG_VERSION := 1           # format of the `actions` log (see "Action log")
+const LOG_VERSION := 2           # format and rules of the `actions` log (see "Action log"); 2 = rules v0.25 market
 const MAX_JSON_INT := 9007199254740992  # 2^53: larger ints don't survive a JSON round trip
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
 const CATCH_UP_HULL := 4  # +1 coin at income while hull <= this (rules "Income")
@@ -40,7 +40,7 @@ var rng := RandomNumberGenerator.new()
 var players: Array = []
 var market_deck: Array = []   # top = last element
 var market_row: Array = []
-var market_discard: Array = [] # played market cards; reshuffled into market_deck when it runs out
+var market_discard: Array = [] # played market cards; reshuffled into market_deck as soon as it is empty
 var scrapped: Array = []      # cards removed from the game by Refit (scrap)
 var scrapped_by: Array = []   # parallel to scrapped: the player who scrapped each card
 var mines: Dictionary = {}    # Vector2i -> {armed: bool, damage: int}
@@ -119,7 +119,7 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 	market_deck = db.market_deck()
 	PlayerState.shuffle(market_deck, rng)
 	market_row.clear()
-	_refill_row()
+	_settle_market()
 	# Rules: Flagships are placed clockwise from Red; the last to place is First Buyer.
 	# placement_order() is seat order, so this is the last player who placed.
 	# (Manual placement sets it again when the last ship is placed.)
@@ -845,7 +845,7 @@ func buy(player_index: int, row_index: int) -> String:
 	p.coin -= int(db.get_card(id)["cost"])
 	p.discard_add(id)
 	market_row.remove_at(row_index)
-	_refill_row()
+	_settle_market()
 	history.append({"type": "buy", "turn": turn, "player": player_index, "card": id})
 	actions.append({"type": "buy", "turn": turn, "player": player_index, "row": row_index, "card": id})
 	return ""
@@ -863,16 +863,36 @@ func finish_shopping(player_index: int) -> String:
 	return ""
 
 
-## Refill the row to MARKET_ROW_SIZE. When the market deck runs out, the
-## market discard is shuffled (with Match.rng) to become the new market deck.
-## If both are empty, the remaining slots stay empty.
-func _refill_row() -> void:
+## Settle the market (rules v0.25), after every step that changes it: setup,
+## a purchase and clean-up. Deterministic:
+## 1. If the market deck is empty and the market discard is not, the discard
+##    is shuffled once (Match.rng) to become the new market deck (logged as
+##    `market_reshuffle`), even when the row is full.
+## 2. Empty row slots are filled from the top of the deck, left to right
+##    (the row is kept packed, so new cards are appended at the end). If the
+##    deck runs out part-way, step 1 runs again; when the deck and the discard
+##    are both empty, the remaining slots stay empty.
+## Full slots are never swept. log_refill = true records the filled slots as
+## a `market_refill` history event (clean-up); a purchase's refill is implied
+## by its `buy` event and setup's deal is not logged.
+func _settle_market(log_refill: bool = false) -> void:
+	if market_deck.is_empty() and not market_discard.is_empty():
+		_reshuffle_market_discard()
+	var slots := []
+	var cards := []
 	while market_row.size() < MARKET_ROW_SIZE:
 		if market_deck.is_empty():
 			if market_discard.is_empty():
-				return
+				break
 			_reshuffle_market_discard()
-		market_row.append(market_deck.pop_back())
+		var id: String = market_deck.pop_back()
+		slots.append(market_row.size())
+		cards.append(id)
+		market_row.append(id)
+	if market_deck.is_empty() and not market_discard.is_empty():
+		_reshuffle_market_discard()
+	if log_refill and not slots.is_empty():
+		history.append({"type": "market_refill", "turn": turn, "slots": slots, "cards": cards})
 
 
 func _reshuffle_market_discard() -> void:
@@ -889,7 +909,10 @@ func _reshuffle_market_discard() -> void:
 ## (starters to their discard, market cards to the market discard), then
 ## their hand. A sunk player's played market cards still go to the market
 ## discard (they resolved); their starters go to their out-of-game discard.
-## Players are cleaned up in seat order. Refused
+## Players are cleaned up in seat order. Then the market settles (rules
+## v0.25, _settle_market()): an empty market deck takes the reshuffled market
+## discard and empty row slots refill (history: `market_reshuffle`,
+## `market_refill`). Refused
 ## (push_error, nothing changes) while placing, choosing or after game over.
 func end_turn() -> void:
 	var err := _end_turn_error()
@@ -902,6 +925,10 @@ func end_turn() -> void:
 		# Clean-up empties every command mat, so no slot holds a card until
 		# the next plan (player_view "slots_filled" is all false).
 		p.plan = ["", "", ""]
+	# Rules v0.25: played market cards (sunk players' too) are now in the
+	# market discard: reshuffle it if the market deck is empty, then refill
+	# any empty row slots.
+	_settle_market(true)
 	for p in alive_players():
 		# The hand is discarded face up (rules v0.24: every discard is public).
 		p.discard.append_array(p.hand)

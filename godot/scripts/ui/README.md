@@ -78,7 +78,7 @@ Other signals:
 | `request_closed(kind, i)` | a request was answered: panels hide on this (and must drop private info) |
 | `state_changed` | anything in the match may have changed: redraw HUD / board. **Not** emitted between `resolve_turn()` / `end_turn()` and the end of the playback of their events |
 | `playback_shown(event)` | the playback has just shown this public `damage` or `sink` (the playback calls `controller.report_shown(e)`) |
-| `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, turn-limit `game_over`) |
+| `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, `market_refill` (v0.25 clean-up), turn-limit `game_over`) |
 | `turn_started(turn)` | after `m.start_turn()` |
 | `game_over(winners)` | the loop ended (`m.is_over()`) |
 | `game_aborted(message)` | the loop cannot go on (a player has no legal placement hex): `finished` is true, `aborted` holds the message, `push_error` was called; the HUD shows "Game stopped: ..." |

@@ -13,7 +13,7 @@ You are the UI owner for Tides of Brass (Godot 4, GDScript, 2D).
 
 ## How the UI talks to the game
 - Drive matches only through `scripts/core/match.gd`: `start_turn()`, `submit_plan()`, `resolve_turn()`, `buy()`, `finish_shopping()`, `end_turn()`.
-- Animate from the event list `resolve_turn()` returns (`reveal`, `move`, `collision`, `hit`, `damage`, `sink`, `mine_placed`, `mine_hit`, `steal`, `needs_choice`, `choice`, `spy_look`, `swap`, `replan`, `scrap`, `market_reshuffle`, `game_over`). See `docs/ARCHITECTURE.md`.
+- Animate from the event list `resolve_turn()` returns (`reveal`, `move`, `collision`, `hit`, `damage`, `sink`, `mine_placed`, `mine_hit`, `steal`, `needs_choice`, `choice`, `spy_look`, `swap`, `replan`, `scrap`, `market_reshuffle`, `game_over`; history after `end_turn()` may also hold `market_reshuffle` and `market_refill`). See `docs/ARCHITECTURE.md`.
 - `resolve_turn()` can pause with `m.is_choosing()`: show the local player `m.choice_for(i)`, send `m.answer_choice(i, answer)`, then call `resolve_turn()` again. Events with a `private_to` field must only be shown to that player.
 - Never compute rules in UI code. To preview a plan (ghost path, fire arcs), call the core helpers (`Hex.arc_cells`, maneuver steps from `CardDB`) or ask `rules-engine` for a preview function. Do not duplicate movement logic.
 

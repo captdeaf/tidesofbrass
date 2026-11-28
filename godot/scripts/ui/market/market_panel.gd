@@ -62,7 +62,11 @@ var browsing := false
 var collapsed := false
 var card_w := CARD_W_MAX
 
-var _turn_buys: Array = []     # public buy / market_reshuffle events this turn
+var _turn_buys: Array = []     # public buy / market_reshuffle / market_refill events this turn
+## Clean-up's market_reshuffle / market_refill (rules v0.25), tagged
+## "cleanup": they arrive after end_turn(), so they are carried into the
+## next turn's "This turn" list instead of being cleared with the old one.
+var _cleanup_events: Array = []
 var _flying := 0               # cards in flight (pile updates when they land)
 var _flights: Array = []       # their tweens
 var _feedback_text := ""
@@ -106,7 +110,7 @@ func setup(ctrl, bv) -> void:
 	controller.state_changed.connect(_refresh)
 	controller.waiting_changed.connect(func(_k, _i): _refresh())
 	controller.events_logged.connect(_on_events)
-	controller.turn_started.connect(func(_t): _turn_buys.clear())
+	controller.turn_started.connect(_on_turn_started)
 	controller.game_over.connect(func(_w): _on_game_over())
 	_refresh()
 
@@ -370,8 +374,17 @@ func _on_game_over() -> void:
 	_refresh()
 
 
+func _on_turn_started(_t: int) -> void:
+	_turn_buys = _cleanup_events
+	_cleanup_events = []
+	_refresh()
+
+
 func _on_events(events: Array) -> void:
 	var lines := []
+	# Buys (and their reshuffles) happen in the market phase; any other
+	# market event comes from clean-up (end_turn(), rules v0.25).
+	var cleanup: bool = controller.m.phase != Match.Phase.MARKET
 	for e in events:
 		match str(e.get("type", "")):
 			"buy":
@@ -379,9 +392,14 @@ func _on_events(events: Array) -> void:
 				# The open human shopper sees their own buy fly to the pile.
 				if int(e["player"]) != shopper:
 					lines.append(e)
-			"market_reshuffle":
-				_turn_buys.append(e)
-				lines.append(e)
+			"market_reshuffle", "market_refill":
+				var ev: Dictionary = e.duplicate()
+				if cleanup:
+					ev["cleanup"] = true
+					_cleanup_events.append(ev)
+				else:
+					_turn_buys.append(ev)
+				lines.append(ev)
 	if not lines.is_empty():
 		_show_toast(lines)
 	_refresh()
@@ -612,11 +630,11 @@ func _empty_slot(sz: Vector2) -> Control:
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", 16)
 	l.add_theme_color_override("font_color", COL_MUTED)
-	var m = controller.m
-	if m.market_deck.is_empty() and m.market_discard.is_empty():
-		l.text = "Empty slot\n\nMarket deck and discard are both empty"
-	else:
-		l.text = "Empty slot\n\nRefills after the next purchase"
+	# Rules v0.25: the market settles after every purchase, so a slot is only
+	# empty here when the market deck and discard are both empty. Market
+	# cards played this turn reach the market discard at clean-up, which
+	# then refills the row.
+	l.text = "Empty slot\n\nRefills at clean-up if market cards are played"
 	p.add_child(l)
 	return p
 
@@ -866,7 +884,14 @@ func _event_text(e: Dictionary) -> String:
 			return "%s bought %s (%d)" % [controller.player_name(int(e["player"])), _card_name(id),
 				int(controller.m.db.get_card(id).get("cost", 0))]
 		"market_reshuffle":
-			return "Market discard (%d) shuffled into a new market deck" % int(e.get("cards", 0))
+			return "%sMarket discard (%d) shuffled into a new market deck" % [
+				"Clean-up: " if e.get("cleanup", false) else "", int(e.get("cards", 0))]
+		"market_refill":
+			var names := []
+			for id in e.get("cards", []):
+				names.append(_card_name(str(id)))
+			return "%sMarket refills: %s" % ["Clean-up: " if e.get("cleanup", false) else "",
+				", ".join(PackedStringArray(names))]
 	return ""
 
 

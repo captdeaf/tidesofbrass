@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.24 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24). RULES.md is the authority on exact rules; this doc explains intent.
+v0.25 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -27,7 +27,7 @@ Each player commands a single Flagship. Each turn has three ticks, and every tic
 2. **Plan.** Place up to one card face down in each of 3 tick slots. An empty slot means your Flagship drifts that tick.
 3. **Resolve** ticks 1, 2 and 3 in order (see below).
 4. **Market.** Coin from the cards you played, plus buoy income, pays for new cards from the shared market. Players shop one after another clockwise, starting with whoever holds the First Buyer token, which passes clockwise each turn.
-5. **Clean up.** Discard your hand and played starter cards; played market cards go to the market discard. Unplayed cards earn nothing.
+5. **Clean up.** Discard your hand and played starter cards; played market cards go to the market discard, which becomes the new market deck if the deck is empty, and empty row slots refill. Unplayed cards earn nothing.
 
 **Resolving a tick**
 
@@ -84,7 +84,7 @@ The starter deck is maneuvers only, with no actions. Every attack has to be boug
 
 ## Market and economy
 
-Market cards are single-shot power plays: after a market card is revealed and resolved, it earns its coin and goes to a shared market discard pile, not back to your deck. When the market deck runs out, the market discard is shuffled to form a new market deck, so the market never runs dry. Your starter deck of maneuvers is the permanent core; the market is ammunition you spend, and spent ammunition returns to the market for anyone to buy.
+Market cards are single-shot power plays: after a market card is revealed and resolved, it earns its coin and goes to a shared market discard pile, not back to your deck. Whenever the market deck is empty, the market discard is shuffled at once to form a new market deck, and any empty row slot is filled at once (after a purchase, or at clean-up when that turn's played cards reach the market discard), so the market never runs dry and a bought-out row comes back next turn. A full row of cards nobody wants is never swept: buying is the only way to turn it over. Your starter deck of maneuvers is the permanent core; the market is ammunition you spend, and spent ammunition returns to the market for anyone to buy.
 
 **Income**
 
@@ -171,7 +171,7 @@ Simultaneous turns let the game run both live and async, which protects against 
 | Too shallow with one ship | Watch whether 3 cards a turn gives enough decisions; escorts can return as a fleet mode |
 | Confusing playback | Card pop-up over each ship as its tick resolves; slow-motion near misses |
 | Runaway leader | Income from buoys, not damage; catch-up coin for a Flagship at 4 hull or less. There is no repair (cut in v0.24), so a wounded Flagship cannot heal; catch-up coin is the only help it gets |
-| Market runs dry | Addressed in v0.19: played market cards recycle through the market discard (random-bot 6-player sims had sold out the market every game) |
+| Market runs dry | Addressed in v0.19: played market cards recycle through the market discard (random-bot 6-player sims had sold out the market every game). v0.25: the row also refills at clean-up, so a row bought down to 0 cards no longer stays empty for good |
 
 **Tuning levers to test**
 

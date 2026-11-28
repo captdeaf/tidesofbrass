@@ -102,7 +102,8 @@ func _play_turn() -> void:
 			RandomBot.shop(m, m.current_shopper(), bot_rng)
 		var hist_start: int = m.history.size()
 		m.end_turn()
-		# end_turn() can append history-only events (market_reshuffle, game_over on turn limit).
+		# end_turn() can append history-only events (market_reshuffle, market_refill,
+		# game_over on turn limit).
 		for i in range(hist_start, m.history.size()):
 			_log_event(m.history[i])
 	_update_hud()
@@ -155,6 +156,11 @@ func _log_event(e: Dictionary) -> void:
 			line = "%s scrapped %s" % [_pname(e["player"]), e["card"]]
 		"market_reshuffle":
 			line = "Market discard (%d) reshuffled into market deck" % int(e["cards"])
+		"market_refill":
+			var names := []
+			for id in e.get("cards", []):
+				names.append(str(m.db.get_card(str(id)).get("name", id)) if m.db.has_card(str(id)) else str(id))
+			line = "Market refills: %s" % ", ".join(PackedStringArray(names))
 		"sink":
 			line = "%s sank" % _pname(e["player"])
 		"game_over":

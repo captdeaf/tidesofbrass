@@ -668,3 +668,103 @@ func test_ui_big_market_discard_and_new_cards() -> bool:
 	pp.close_pile()
 	r.free_all()
 	return true
+
+
+# ---------------------------------------------------------------- market refill (v0.25)
+
+## Rules v0.25: an empty row slot refills at clean-up. Player 0 plays a
+## market card in turn 1; the First Buyer buys the market deck out and one
+## more card, so a slot stays empty through the market. At clean-up the
+## played card is reshuffled into the market deck and refills that slot. The
+## HUD log and the market drawer's "This turn" list name the refill, and the
+## drawer shows the match's new row on turn 2.
+func test_ui_market_refill_at_clean_up_shows_in_log_and_drawer() -> bool:
+	var hands := {}
+	var picked := [""]
+	var pick := func(m) -> void:
+		for k in range(m.market_deck.size() - 1, -1, -1):
+			var id: String = m.market_deck[k]
+			if not str(m.db.get_card(id)["action"]["type"]) in Match.CHOICE_KINDS:
+				picked[0] = id
+				break
+		hands[1] = {0: [picked[0], A, B, C, D, E]}
+	var r := _rig(_base_cfg(["human", "human"]), hands, pick)
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	var mkt: String = picked[0]
+	check(mkt != "", "found a market card without a choice")
+	var mp = r.panels["MarketPanel"]
+	var hud = r.panels["Hud"]
+	ctrl.start()
+	var empty_seen := false
+	var steps := 0
+	while m.turn < 2 and not ctrl.finished and steps < 200:
+		steps += 1
+		var k: String = ctrl.waiting_kind
+		var i: int = ctrl.waiting_player
+		match k:
+			"handoff":
+				ctrl.handoff_done(i)
+			"plan":
+				_plan_via_panel(r, i, [mkt, "", ""] if i == 0 else ["", "", ""])
+			"shopping":
+				if i == m.shopping_order()[0]:
+					m.players[i].coin = 999   # unlogged test edit
+					while not m.market_deck.is_empty():
+						check_eq(ctrl.buy(i, 0), "", "buy the deck out")
+					check_eq(ctrl.buy(i, 0), "", "one more: the slot can't refill now")
+					check_eq(m.market_row.size(), 4, "a slot stays empty in the market")
+					check(m.market_deck.is_empty() and m.market_discard.is_empty(),
+						"deck and discard empty while shopping")
+					mp.browsing = true
+					mp._refresh()
+					var slot4: Node = mp._row.get_child(4)
+					var txt := ""
+					for n in slot4.find_children("*", "Label", true, false):
+						txt += n.text + " "
+					check(txt.contains("Refills at clean-up"), "empty slot explains the clean-up refill: " + txt)
+					check(not txt.contains("next purchase"), "no stale purchase text")
+					empty_seen = true
+				ctrl.finish_shopping(i)
+			_:
+				check(false, "stuck waiting for '%s'" % k)
+				break
+	check(empty_seen, "the market had an empty slot")
+	check_eq(m.turn, 2, "reached turn 2")
+	# The match refilled the slot with the played card.
+	var refills := []
+	var reshuffles := []
+	for e in m.history:
+		if e["type"] == "market_refill":
+			refills.append(e)
+		elif e["type"] == "market_reshuffle":
+			reshuffles.append(e)
+	check_eq(refills.size(), 1, "one clean-up refill")
+	check_eq(reshuffles.size(), 1, "one clean-up reshuffle")
+	check_eq(m.market_row.size(), 5, "row full again")
+	check_eq(m.market_row[4], mkt, "refilled with the played market card")
+	# Both reached the shared log (public events).
+	var logged := []
+	for e in r.public_events:
+		logged.append(str(e["type"]))
+	check(logged.has("market_refill"), "market_refill sent to events_logged")
+	check(logged.has("market_reshuffle"), "market_reshuffle sent to events_logged")
+	var name := str(m.db.get_card(mkt)["name"])
+	var log_text: String = hud.log_text()
+	check(log_text.contains("Market refills: " + name), "HUD log names the refill: " + name)
+	check(log_text.contains("Market discard reshuffled into the deck (1 cards)"), "HUD log has the reshuffle")
+	check_eq(hud._log.describe({"type": "market_refill", "turn": 1, "slots": [4], "cards": [mkt]}),
+		"Market refills: [i]%s[/i]" % name, "describe() line")
+	# The drawer (view only) on turn 2 shows the match's row, every slot filled.
+	mp.browsing = true
+	mp._refresh()
+	check_eq(mp._slot_cards.size(), 5, "five slots")
+	for s in range(5):
+		var cv = mp._slot_cards[s]
+		check(cv != null, "slot %d filled" % s)
+		if cv != null:
+			check_eq(cv.card_id, m.market_row[s], "slot %d shows the match's card" % s)
+	check(mp._recent_label.text.contains("Clean-up: Market refills: " + name),
+		"drawer lists the clean-up refill this turn: " + mp._recent_label.text)
+	r.free_all()
+	return true
