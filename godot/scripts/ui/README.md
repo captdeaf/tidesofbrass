@@ -78,6 +78,64 @@ show private data (hand, plan, `choice.seen`) only between the handoff for playe
 and `request_closed(kind, i)`. When the core's `m.events_for(i, events)` /
 `m.player_view(i)` land, switch `game/event_filter.gd` to use them.
 
+## Private panels (U2): planning, placement, choices, handoff
+
+All four are built in code (their `.tscn` is a full-rect Control with the script).
+Shared widgets: `planning/card_slot.gd` (`CardSlot`: a card place with drag and
+drop, click, hover; used by planning and choice panels) and
+`planning/button_style.gd` (button looks).
+
+**Planning** (`planning/planning_panel.gd`, bottom tray). Hand on the left, tick
+slots 1-3 on the right. Drag hand -> slot (the card already there returns to
+hand), slot -> slot (swap), slot -> hand (unplan). Click fallback: click an empty
+slot to target it, click a hand card to fill the target (or the first empty
+slot), click / right-click a planned card to take it back. Hover shows the card
+large. "Lock in" asks to confirm if a slot is empty (drift Straight 1); the
+`submit_plan` error, if any, is shown in red. "Hide cards" folds the tray.
+
+Plan preview hook (for U3):
+
+| Node | Signal | When |
+|---|---|---|
+| `UI/Root/PlanningPanel` | `plan_changed(player, plan)` | every slot change, and once on open (`["", "", ""]`) |
+| `UI/Root/PlanningPanel` | `plan_closed(player)` | the panel closed (`request_closed("plan")`): clear the preview |
+| `UI/Root/ChoicePanel` | `plan_changed(player, plan)` | Change Orders / Spy swap: the plan as it would be after the answer being built |
+| `UI/Root/ChoicePanel` | `plan_closed(player)` | the choice closed |
+
+`plan` is a copy of the 3 slots (`""` = drift), ready for `m.preview_plan(player, plan)`
+(while choosing it only previews ticks after the paused one). `PlanningPanel.current_plan()`
+returns the same (`[]` when closed). Both are private to `player`: only draw them
+while that panel is open.
+
+**Placement** (`placement/placement_panel.gd`, bottom-right box). Legal hexes
+highlighted; hovering one shows the ghost; left-click picks it. Facing: Q / E,
+mouse wheel over a legal hex (elsewhere the wheel still zooms), or the six-way
+compass (`placement/facing_picker.gd`). Confirm / Enter places; Auto-place
+uses `controller.bot_placement(i)`.
+
+**Choices** (`choice/choice_panel.gd`, bottom box). Spy: pick a living enemy
+(buttons or click their ship), Look; with a swap possible the second request
+shows their card (or "Drift") and your two later orders: "Swap them" (or drag
+one onto the other) then Confirm, or "Keep order". Change Orders: drag a hand
+card onto a later slot (or click card, then slot), Confirm. Refit: click a hand
+card, Confirm. Decline is always there.
+
+Spy look that completes the choice (Spy in tick 2: nothing to swap): the card
+seen only exists after the answer and the controller moves on at once, so on
+`request_closed("choice", i)` the panel reads `m.choice_for(i)["seen"]` (the turn
+has not resumed yet) and shows it on a cover (opaque when 2+ humans share the
+screen) until "Got it". While that cover is up the panel is in the group
+`handoff_blockers`; the handoff screen waits for any node of that group whose
+`is_blocking()` is true to emit `unblocked` before covering the screen.
+
+**Handoff** (`handoff/handoff_screen.gd`). Opaque full-screen "Pass the device
+to <colour>", click anywhere or the button. Clicks in the first 0.6 s are
+ignored (a double-click on "Lock in" can't skip it). It also hides on
+`request_closed("handoff", i)`, so calling `controller.handoff_done(i)` from
+elsewhere (tests, a future auto-skip) takes the cover down too. Shows no private data;
+the planning and choice panels free their card nodes and drop their data on
+`request_closed`, before the next handoff is requested.
+
 ## Board view (`board/board_view.gd`)
 
 `setup(m)`, `sync()` (snap tokens and mines to the match), `sync_mines()`,
@@ -102,11 +160,9 @@ Camera: right / middle drag or WASD / arrows pan, wheel zooms toward the cursor
 
 | Task | Replace / add | Keep |
 |---|---|---|
-| U2 planning | `planning/`, `choice/`, `handoff/` and their scenes | answer via `submit_plan`, `submit_choice`, `handoff_done` |
-| U3 preview | new overlay node(s) under `board_view.overlay_root`, driven from the planning panel | use core preview helpers, never re-implement movement |
+| U2 planning (done) | `planning/`, `placement/`, `choice/`, `handoff/` and their scenes | answer via `submit_plan`, `submit_choice`, `handoff_done` |
+| U3 preview | new overlay node(s) under `board_view.overlay_root`, driven by `plan_changed` / `plan_closed` of the planning and choice panels | `m.preview_plan()`, never re-implement movement |
 | U4 playback | `playback/` and `scenes/game/playback.tscn` | call `playback_done()` when finished; end with `board_view.sync()` |
 | U5 market | `market/` and its scene | `buy` / `finish_shopping` |
 | U6 HUD | `hud/` and its scene (end screen included) | listen to `state_changed`, `waiting_changed`, `events_logged`, `game_over` |
 
-Placement (`placement/`) is a U1 placeholder too; whoever polishes it keeps
-`submit_placement`.
