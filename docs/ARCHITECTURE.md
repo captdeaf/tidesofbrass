@@ -190,6 +190,19 @@ For bots that search (M3). None of these read or advance the original's `m.rng`;
 
 Measured headless (Godot 4.7.2, this machine, mid-game turn 6 on map1, average of 500 calls): 2 players: `clone()` 0.03 ms, `clone_for()` 0.11 ms, `simulate_turn()` 0.33 ms; 6 players (5 afloat): 0.06 ms, 0.31 ms, 0.78 ms. Tested in `tests/unit/test_clone.gd` (clone continues identically, independence, holdings, redeal consistency, `simulate_turn()` against the normal path on many seeds).
 
+## Bots (`godot/scripts/ai/`)
+
+`bots.gd` is the only entry point the UI and `sim.gd` use: `Bots.make(kind, seed)` with `kind` in `KINDS = ["random", "easy", "normal", "hard"]` (default seat `"normal"`; unknown kinds give `"random"`). Every bot has its own seeded `rng` and:
+
+| Method | Does |
+|---|---|
+| `plan(m, i) -> Array` | 3 card ids from `i`'s hand or `""` (drift) |
+| `shop(m, i)` | calls `m.buy()` zero or more times when `i` is the current shopper; never `finish_shopping()` |
+| `answer(m, choice) -> Dictionary` | answer for `m.choice_for(i)`; Spy is two calls (`{"look": j}`, then `{"swap": [...]}` once `seen` is filled) |
+| `place(m, i) -> Array` | `[cell, facing]` from `m.placement_cells(i)`, or `[]` |
+
+Bots never change `m` (all search runs on `clone()` / `clone_for(i, bot.rng)`) and use public information only. `plan()` is safe on a WorkerThreadPool thread; the UI (`ui/game/bot_job.gd`) runs it on a copy of the match and submits plans in seat order, so results do not depend on timing. `heuristic_bot.gd` ranks candidate plans by a solo preview prefilter, then simulates them against sampled enemy plans; levels differ only in search size and enemy model (Easy 2 samples x 10 plans, Normal 6 x 40, Hard 12 x 90). `random_bot_adapter.gd` wraps `random_bot.gd` in the same API. Measured: Hard about 0.3-0.4 s per `plan()`, about 1.8 s for a 6-bot turn.
+
 ## Placement
 
 `Match.create(n, map, seed)` auto-places every Flagship (a middle hex of its home edge, one row in, facing the centre) and starts in `PLANNING`; this is unchanged and is what tests, `sim.gd`, the debug viewer and `RandomBot` use. `Match.create(n, map, seed, card_db, true)` (`manual_placement`) leaves the ships unplaced and starts in `Phase.PLACEMENT` (appended to the enum, so earlier values keep their numbers). Players place one at a time in `placement_order()`, clockwise from Red; since `board.seats_for(n)` lists the seat colours clockwise from Red and player i sits in seat i, the order is simply `0..n-1` (2 players: Red, Blue; 3: Red, Yellow, Green). After the last placement `first_buyer` is that player (always `n - 1`, the same as auto placement) and the phase becomes `PLANNING`, ready for `start_turn()`.

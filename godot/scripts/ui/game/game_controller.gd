@@ -7,7 +7,13 @@ extends Node
 ##
 ## Seams (see scripts/ui/README.md). For a HUMAN seat the controller emits a
 ## *_requested signal and waits until a panel answers through the matching
-## method below. Bot seats are answered here with RandomBot, no signal.
+## method below. Bot seats are answered here by one bot object per seat
+## (Bots.make(kind, bot_seed(seed, i))), no signal.
+##
+## Bots think on a CLONE of the match (m.clone(), no history) taken on the main
+## thread; in the scene tree that runs on a WorkerThreadPool task, so the UI
+## keeps drawing. The result is applied to the real match on the main thread,
+## in seat order. Nothing but this controller mutates the match.
 ##
 ##   signal                          answered by
 ##   handoff_requested(i, reason)    handoff_done(i)          (pass-the-device cover)
@@ -24,12 +30,17 @@ extends Node
 ## step is skipped.
 
 const Match = preload("res://scripts/core/match.gd")
-const RandomBot = preload("res://scripts/ai/random_bot.gd")
+const Bots = preload("res://scripts/ai/bots.gd")
+const BotJob = preload("res://scripts/ui/game/bot_job.gd")
 const Hex = preload("res://scripts/core/hex.gd")
 const EventFilter = preload("res://scripts/ui/game/event_filter.gd")
 
 const SEAT_HUMAN := "human"
+## Legacy seat value (configs before M3): read as DEFAULT_BOT.
 const SEAT_BOT := "bot"
+## Seat kinds in menu order.
+const SEAT_KINDS := ["human", "easy", "normal", "hard", "random"]
+const DEFAULT_BOT := "normal"
 
 ## A human must act: show the pass-the-device cover for player i.
 ## reason: "plan" | "choice".
@@ -66,11 +77,21 @@ signal game_over(winners: Array)
 ## The game cannot go on (e.g. no legal placement hex): the loop has stopped
 ## (`finished` is true, `aborted` holds the message). The HUD shows it.
 signal game_aborted(message: String)
+## A bot seat started (on = true) or stopped thinking. `thinking` holds the
+## players whose bot is thinking now (several at once while planning).
+signal thinking_changed(player: int, on: bool)
 
 var m = null                     # the Match (read-only for panels!)
 var config: Dictionary = {}
-var seats: Array = []            # SEAT_HUMAN / SEAT_BOT per player index
-var bot_rng := RandomNumberGenerator.new()
+var seats: Array = []            # one of SEAT_KINDS per player index
+var bots: Array = []             # bot object per player index (null for humans)
+## Think on WorkerThreadPool tasks (only while in the scene tree, or with
+## force_threads). Config key "threaded_bots" (default true).
+var threaded_bots := true
+## Tests: use threads outside the scene tree too (they pump poll_jobs()).
+var force_threads := false
+## Players whose bot is thinking now: player index -> true.
+var thinking: Dictionary = {}
 var waiting_kind: String = ""
 var waiting_player: int = -1
 var running := false
@@ -83,7 +104,10 @@ var playback_view: Dictionary = {}
 
 var _answered := false
 var _history_seen := 0
+var _jobs: Array = []            # BotJobs on the thread pool, not yet collected
+var _quitting := false
 signal _responded
+signal _job_finished
 
 
 ## config keys (all optional except seats):
@@ -92,22 +116,59 @@ signal _responded
 ##   seed: int (default random)
 ##   turn_limit: bool (default false)
 ##   manual_placement: bool (default true)
-##   seats: Array of "human" / "bot", one per player
+##   seats: Array of SEAT_KINDS ("human" / "easy" / "normal" / "hard" /
+##          "random"), one per player; legacy "bot" (and anything unknown)
+##          reads as "normal"; missing seats are "normal" bots
+##   threaded_bots: bool (default true): bots think on a worker thread
 func setup(cfg: Dictionary) -> void:
 	config = cfg.duplicate(true)
-	seats = config.get("seats", [SEAT_HUMAN, SEAT_BOT])
-	var n: int = int(config.get("player_count", seats.size()))
-	while seats.size() < n:
-		seats.append(SEAT_BOT)
-	seats = seats.slice(0, n)
+	var raw: Array = config.get("seats", [SEAT_HUMAN, DEFAULT_BOT])
+	var n: int = int(config.get("player_count", raw.size()))
+	seats = normalize_seats(raw, n)
+	config["seats"] = seats.duplicate()   # rematch keeps the kinds
+	threaded_bots = bool(config.get("threaded_bots", true))
 	if not config.has("seed"):
 		config["seed"] = randi()  # UI choice of a seed; the game itself stays deterministic
 	var match_seed := int(config["seed"])
 	m = Match.create(n, str(config.get("map", "map1")), match_seed, null,
 		bool(config.get("manual_placement", true)))
 	m.use_turn_limit = bool(config.get("turn_limit", false))
-	bot_rng.seed = match_seed
+	bots = []
+	for i in range(n):
+		bots.append(null if seats[i] == SEAT_HUMAN else Bots.make(seats[i], bot_seed(match_seed, i)))
 	_history_seen = 0
+
+
+## One seat value as a SEAT_KINDS entry ("bot" and unknown values -> "normal").
+static func normalize_seat(v) -> String:
+	var s := str(v).strip_edges().to_lower()
+	return s if s in SEAT_KINDS else DEFAULT_BOT
+
+
+## `raw` normalized and padded (with "normal" bots) or cut to n seats.
+static func normalize_seats(raw: Array, n: int) -> Array:
+	var out := []
+	for i in range(n):
+		out.append(normalize_seat(raw[i]) if i < raw.size() else DEFAULT_BOT)
+	return out
+
+
+## The bot seed for seat i: derived only from the match seed and the seat.
+static func bot_seed(match_seed: int, i: int) -> int:
+	return match_seed * 31 + i
+
+
+## "Human", "Easy bot", "Normal bot", "Hard bot", "Random bot".
+static func seat_label(kind: String) -> String:
+	return "Human" if kind == SEAT_HUMAN else "%s bot" % kind.capitalize()
+
+
+func seat_kind(i: int) -> String:
+	return seats[i] if i >= 0 and i < seats.size() else ""
+
+
+func is_thinking(i: int) -> bool:
+	return thinking.has(i)
 
 
 ## Start the game loop (call after the panels are connected).
@@ -115,6 +176,8 @@ func start() -> void:
 	if running or m == null:
 		return
 	running = true
+	if is_inside_tree():
+		BotJob.ensure_reaper(get_tree())
 	_run()
 
 
@@ -133,7 +196,7 @@ func needs_handoff() -> bool:
 
 
 func player_name(i: int) -> String:
-	return "%s%s" % [m.players[i].color, "" if is_human(i) else " (bot)"]
+	return "%s%s" % [m.players[i].color, "" if is_human(i) else " (%s)" % seat_label(seat_kind(i))]
 
 
 # ---------------------------------------------------------------- answers
@@ -249,8 +312,15 @@ func _placement_phase() -> String:
 		if is_human(i):
 			await _request("placement", i, func(): placement_requested.emit(i))
 		else:
-			var pick := bot_placement(i)
-			var err: String = m.place_ship(i, pick[0], pick[1]) if not pick.is_empty() else "no legal hex"
+			var pick = await _think(i, BotJob.PLACE)
+			var err := "no pick"
+			if pick is Array and pick.size() == 2:
+				err = m.place_ship(i, pick[0], pick[1])
+			if err != "":
+				# The bot's pick was refused: fall back to the default placement.
+				push_warning("bot placement rejected (%s): %s" % [m.players[i].color, err])
+				var d := bot_placement(i)
+				err = m.place_ship(i, d[0], d[1]) if not d.is_empty() else "no legal hex"
 			if err != "":
 				return "%s placement failed: %s" % [m.players[i].color, err]
 		_log_new_history()
@@ -269,16 +339,29 @@ func _abort(message: String) -> void:
 	game_aborted.emit(message)
 
 
+## Every bot starts thinking at once, each on a clone of the match taken
+## before anybody submits (so the result never depends on timing or on the
+## order of human input). Humans plan meanwhile (in seat order); then the
+## bots' plans are submitted in seat order.
 func _planning_phase() -> void:
-	for p in m.alive_players():
+	var alive: Array = m.alive_players()
+	var jobs := {}
+	for p in alive:
+		if not is_human(p.index):
+			jobs[p.index] = _start_job(p.index, BotJob.PLAN)
+	for p in alive:
 		var i: int = p.index
 		if is_human(i):
 			await _handoff(i, "plan")
 			await _request("plan", i, func(): plan_requested.emit(i))
-		else:
-			var err: String = m.submit_plan(i, RandomBot.plan(m, i, bot_rng))
+	for p in alive:
+		var i: int = p.index
+		if not is_human(i):
+			var plan = await _await_job(jobs[i])
+			var err: String = m.submit_plan(i, plan) if plan is Array else "no plan"
 			if err != "":
-				push_warning("bot plan rejected: " + err)
+				push_warning("bot plan rejected (%s): %s; drifting" % [m.players[i].color, err])
+				m.submit_plan(i, ["", "", ""])
 	state_changed.emit()
 
 
@@ -303,7 +386,7 @@ func _resolve_phase() -> void:
 				if not saw and done.get("kind", "") == "spy" and not done.get("seen", {}).is_empty():
 					await _request("choice", i, func(): choice_requested.emit(i, done))
 			else:
-				_bot_answer(c)
+				await _bot_answer(c)
 		before = m.player_view(-1)
 		events = m.resolve_turn()
 		await _play(events, before)
@@ -313,12 +396,14 @@ func _resolve_phase() -> void:
 func _bot_answer(c: Dictionary) -> void:
 	var i: int = int(c["player"])
 	var guard := 0
-	while not m.choice_for(i).get("answered", false) and guard < 4:
+	while not m.choice_for(i).is_empty() and not m.choice_for(i).get("answered", false) and guard < 4:
 		guard += 1
-		var err: String = m.answer_choice(i, RandomBot.answer(m, m.choice_for(i), bot_rng))
+		var a = await _think(i, BotJob.ANSWER)
+		var err: String = m.answer_choice(i, a) if a is Dictionary else "no answer"
 		if err != "":
 			push_warning("bot answer rejected (%s): %s" % [c["kind"], err])
-			m.answer_choice(i, {})
+			if m.answer_choice(i, {}) != "":
+				m.answer_choice(i, {"swap": []})
 
 
 func _market_phase() -> void:
@@ -327,9 +412,110 @@ func _market_phase() -> void:
 		if is_human(i):
 			await _request("shopping", i, func(): shopping_requested.emit(i))
 		else:
-			RandomBot.shop(m, i, bot_rng)
+			# The bot shops on a clone; its purchases (rows, in order) are
+			# made again on the real match, which gives the same cards.
+			var rows = await _think(i, BotJob.SHOP)
+			for row in (rows if rows is Array else []):
+				var err: String = m.buy(i, int(row))
+				if err != "":
+					push_warning("bot buy rejected (%s): %s" % [m.players[i].color, err])
+					break
+			m.finish_shopping(i)
 		_log_new_history()
 		state_changed.emit()
+
+
+# ---------------------------------------------------------------- bot thinking
+
+func _use_threads() -> bool:
+	return threaded_bots and not _quitting and (is_inside_tree() or force_threads)
+
+
+## Start bot i on `op` (BotJob.PLAN / ANSWER / SHOP / PLACE) against a clone
+## of the match made now, on this (the main) thread. With threads the job
+## runs on the WorkerThreadPool; otherwise it runs here at once.
+func _start_job(i: int, op: String) -> BotJob:
+	var job := BotJob.new(bots[i], m.clone(), i, op)
+	if _use_threads():
+		job.start()
+		_jobs.append(job)
+		_set_thinking(i, true)
+		set_process(true)
+	else:
+		job.run()
+	return job
+
+
+## The job's result, once it is done (awaits _job_finished while it runs).
+func _await_job(job: BotJob):
+	while job.task_id >= 0 and not job.is_done():
+		await _job_finished
+	if job.task_id >= 0:
+		job.collect()
+		_jobs.erase(job)
+	_set_thinking(job.player, false)
+	return job.result
+
+
+func _think(i: int, op: String):
+	return await _await_job(_start_job(i, op))
+
+
+func _set_thinking(i: int, on: bool) -> void:
+	if on == thinking.has(i):
+		return
+	if on:
+		thinking[i] = true
+	else:
+		thinking.erase(i)
+	thinking_changed.emit(i, on)
+
+
+func _process(_delta: float) -> void:
+	poll_jobs()
+
+
+## Notice finished jobs (called every frame; tests call it by hand).
+func poll_jobs() -> void:
+	if _jobs.is_empty():
+		set_process(false)
+		return
+	var any := false
+	for job in _jobs:
+		if not job.reported and job.is_done():
+			job.reported = true
+			any = true
+			_set_thinking(job.player, false)
+	if any:
+		_job_finished.emit()
+
+
+## True while a bot task is running or waits to be collected.
+func has_jobs() -> bool:
+	return not _jobs.is_empty()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			_quitting = true
+		NOTIFICATION_EXIT_TREE, NOTIFICATION_PREDELETE:
+			_release_jobs()
+
+
+## Leaving the game (menu, rematch, quit) while bots think: the loop is
+## abandoned (its await never resumes). Finished tasks are collected now;
+## running ones are handed to BotJob.adopt(): the session's reaper node
+## collects them on a later frame, or, when there will be no more frames
+## (quitting, not in a tree), they are waited for here.
+func _release_jobs() -> void:
+	for job in _jobs:
+		if job.is_done() or _quitting or not is_inside_tree():
+			job.collect()
+		else:
+			BotJob.adopt(job)
+	_jobs.clear()
+	thinking.clear()
 
 
 # ---------------------------------------------------------------- helpers

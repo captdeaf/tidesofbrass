@@ -47,11 +47,11 @@ Designer decisions: bots never cheat at any level (only public info; hidden card
 
 | Task | Owner | Done when | Status |
 |---|---|---|---|
-| R1: `Match.clone()`, `clone_for(viewer, rng)` (hidden cards redealt from public card tracking), fast unlogged turn simulation for search | rules-engine | Clone resolves identically; `clone_for` never exposes real hidden cards | |
-| A1: HeuristicBot (plan search vs sampled enemy plans, shop heuristic, choice answers); `sim.gd` bot type per seat + timing | ai-opponent | Beats RandomBot > 90% over 500 games | |
+| R1: `Match.clone()`, `clone_for(viewer, rng)` (hidden cards redealt from public card tracking), fast unlogged turn simulation for search | rules-engine | Clone resolves identically; `clone_for` never exposes real hidden cards | Done |
+| A1: HeuristicBot (plan search vs sampled enemy plans, shop heuristic, choice answers); `sim.gd` bot type per seat + timing | ai-opponent | Beats RandomBot > 90% over 500 games | Done |
 | A2: Difficulty levels Easy / Normal / Hard by search width and sampling | ai-opponent | 3 levels with measured win rates | |
 | A3: Balance report: seat win rates, game length, card buy and win-contribution rates, suggested changes | ai-opponent | `docs/balance/` report | |
-| U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | |
+| U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | Done |
 | Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings | |
 
 ## M4 — Online

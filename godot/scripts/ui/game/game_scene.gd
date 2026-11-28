@@ -6,7 +6,7 @@ extends Node
 ##
 ## `config` is set by SceneRouter.goto_game() before the node enters the tree
 ## (see GameController.setup() for its keys). Without one (scene run
-## directly from the editor) a Red human vs Blue bot game starts.
+## directly from the editor) a Red human vs Blue Normal bot game starts.
 
 @onready var controller = $GameController
 @onready var board_view = $BoardView
@@ -16,7 +16,7 @@ var config: Dictionary = {}
 
 func _ready() -> void:
 	if config.is_empty():
-		config = {"player_count": 2, "map": "map1", "seats": ["human", "bot"], "manual_placement": true}
+		config = {"player_count": 2, "map": "map1", "seats": ["human", "normal"], "manual_placement": true}
 	RenderingServer.set_default_clear_color(Color(0.1, 0.17, 0.24))
 	controller.setup(config)
 	board_view.setup(controller.m)

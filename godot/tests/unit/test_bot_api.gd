@@ -1,0 +1,241 @@
+extends "res://tests/test_case.gd"
+## Bots (M3 A1/A2): the bots.gd contract. Bots never change the match, only
+## plan cards from their own hand, are deterministic for a seed, never use
+## hidden information (only clone_for / public info) and give valid answers.
+
+const Bots = preload("res://scripts/ai/bots.gd")
+const HeuristicBot = preload("res://scripts/ai/heuristic_bot.gd")
+const RandomBot = preload("res://scripts/ai/random_bot.gd")
+
+## A small, fast search for tests that play many turns.
+const QUICK := {"kind": "quick", "samples": 2, "width": 8, "enemy_tries": 2,
+	"choice_samples": 1, "max_sims": 16}
+
+
+func _quick(seed: int):
+	return HeuristicBot.new(QUICK, seed)
+
+
+## Play `turns` whole turns with RandomBot so the match is mid-game, then
+## start the next turn (PLANNING with hands drawn). Returns false if it ended.
+func _advance(m, turns: int, seed: int) -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	for _t in range(turns):
+		if m.is_over():
+			return false
+		m.start_turn()
+		for p in m.alive_players():
+			m.submit_plan(p.index, RandomBot.plan(m, p.index, rng))
+		m.resolve_turn()
+		while m.is_choosing():
+			for c in m.pending_choices():
+				if m.answer_choice(c["player"], RandomBot.answer(m, c, rng)) != "":
+					m.answer_choice(c["player"], {})
+			m.resolve_turn()
+		if m.is_over():
+			return false
+		while m.current_shopper() != -1:
+			RandomBot.shop(m, m.current_shopper(), rng)
+		m.end_turn()
+	if m.is_over():
+		return false
+	m.start_turn()
+	return true
+
+
+func _plan_is_from_hand(m, i: int, plan: Array) -> bool:
+	if plan.size() != 3:
+		return false
+	var hand: Array = m.players[i].hand.duplicate()
+	for id in plan:
+		if typeof(id) != TYPE_STRING:
+			return false
+		if id == "":
+			continue
+		if not hand.has(id):
+			return false
+		hand.erase(id)
+	return true
+
+
+func test_factory_kinds_and_api() -> bool:
+	check_eq(Bots.KINDS, ["random", "easy", "normal", "hard"], "kinds")
+	for k in Bots.KINDS:
+		var b = Bots.make(k, 1)
+		check(b != null, "make %s" % k)
+		for meth in ["plan", "shop", "answer", "place"]:
+			check(b.has_method(meth), "%s has %s" % [k, meth])
+	return true
+
+
+func test_plan_does_not_mutate_and_uses_own_hand() -> bool:
+	for k in Bots.KINDS:
+		for players in [2, 4]:
+			var m = Match.create(players, "map1", 11 + players)
+			check(_advance(m, 3, 5), "advanced")
+			for p in m.alive_players():
+				var before: Dictionary = m.to_dict()
+				var b = Bots.make(k, 99) if k != "hard" or p.index == 0 else _quick(99)
+				var plan: Array = b.plan(m, p.index)
+				check_eq(m.to_dict(), before, "%s plan() leaves the match unchanged" % k)
+				check(_plan_is_from_hand(m, p.index, plan), "%s plan from own hand: %s" % [k, str(plan)])
+				check_eq(m.submit_plan(p.index, plan), "", "%s plan accepted" % k)
+	return true
+
+
+func test_same_seed_same_plan() -> bool:
+	for k in ["easy", "normal"]:
+		var m = Match.create(3, "map2", 21)
+		check(_advance(m, 2, 8), "advanced")
+		var a: Array = Bots.make(k, 1234).plan(m, 1)
+		var b: Array = Bots.make(k, 1234).plan(m, 1)
+		check_eq(a, b, "%s: same seed, same plan" % k)
+	return true
+
+
+func test_whole_game_is_deterministic() -> bool:
+	var finals := []
+	for _run in range(2):
+		var m = Match.create(2, "map1", 77)
+		var bots := [_quick(1), _quick(2)]
+		for _t in range(30):
+			if m.is_over():
+				break
+			m.start_turn()
+			for p in m.alive_players():
+				check_eq(m.submit_plan(p.index, bots[p.index].plan(m, p.index)), "", "plan ok")
+			m.resolve_turn()
+			while m.is_choosing():
+				for c in m.pending_choices():
+					var i: int = c["player"]
+					for _ask in range(2):
+						var ch: Dictionary = m.choice_for(i)
+						if ch.is_empty() or ch["answered"]:
+							break
+						check_eq(m.answer_choice(i, bots[i].answer(m, ch)), "", "answer ok")
+				m.resolve_turn()
+			if m.is_over():
+				break
+			while m.current_shopper() != -1:
+				var cs: int = m.current_shopper()
+				bots[cs].shop(m, cs)
+				m.finish_shopping(cs)
+			m.end_turn()
+		finals.append(m.to_dict())
+	check_eq(finals[0], finals[1], "same seeds give the same game")
+	return true
+
+
+## The real hidden cards of an opponent never matter: swapping a card of the
+## opponent's hand with a different card of its deck (same public holdings)
+## and reshuffling its deck gives the same plan.
+func test_plan_ignores_opponents_hidden_cards() -> bool:
+	var tested := 0
+	for seed in range(30, 40):
+		var m = Match.create(2, "map1", seed)
+		if not _advance(m, 2, seed):
+			continue
+		var opp = m.players[1]
+		var hk := -1
+		var dk := -1
+		for a in range(opp.hand.size()):
+			for b in range(opp.deck.size()):
+				if hk < 0 and opp.hand[a] != opp.deck[b]:
+					hk = a
+					dk = b
+		if hk < 0:
+			continue
+		var m2 = m.clone()
+		var o2 = m2.players[1]
+		var tmp: String = o2.hand[hk]
+		o2.hand[hk] = o2.deck[dk]
+		o2.deck[dk] = tmp
+		o2.deck.reverse()
+		check_eq(m.public_holdings(0), m2.public_holdings(0), "same public holdings")
+		for k in ["easy", "normal"]:
+			var p1: Array = Bots.make(k, seed).plan(m, 0)
+			var p2: Array = Bots.make(k, seed).plan(m2, 0)
+			check_eq(p1, p2, "%s plan independent of the opponent's real hand" % k)
+		tested += 1
+	check(tested >= 5, "enough positions tested (%d)" % tested)
+	return true
+
+
+func test_answers_are_valid_and_pure() -> bool:
+	var asked := {}
+	for seed in range(1, 60):
+		var m = Match.create(3, "map1", seed)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed
+		var bot = _quick(seed)
+		for _t in range(25):
+			if m.is_over():
+				break
+			m.start_turn()
+			for p in m.alive_players():
+				m.submit_plan(p.index, RandomBot.plan(m, p.index, rng))
+			m.resolve_turn()
+			while m.is_choosing():
+				for c in m.pending_choices():
+					var i: int = c["player"]
+					for _ask in range(2):
+						var ch: Dictionary = m.choice_for(i)
+						if ch.is_empty() or ch["answered"]:
+							break
+						var before: Dictionary = m.to_dict()
+						var a: Dictionary = bot.answer(m, ch)
+						check_eq(m.to_dict(), before, "answer() leaves the match unchanged")
+						var err: String = m.answer_choice(i, a)
+						check_eq(err, "", "valid %s answer %s" % [ch["kind"], str(a)])
+						if err != "":
+							m.answer_choice(i, {})
+						asked[ch["kind"]] = int(asked.get(ch["kind"], 0)) + 1
+				m.resolve_turn()
+			if m.is_over():
+				break
+			while m.current_shopper() != -1:
+				var cs: int = m.current_shopper()
+				var before_coin: int = m.players[cs].coin
+				bot.shop(m, cs)
+				check(m.players[cs].coin >= 0 and m.players[cs].coin <= before_coin, "shop spends own coin")
+				check_eq(m.current_shopper(), cs, "shop() does not finish shopping")
+				m.finish_shopping(cs)
+			m.end_turn()
+		if asked.size() == 3 and int(asked.get("spy", 0)) >= 3:
+			break
+	for k in ["spy", "replan", "scrap"]:
+		check(int(asked.get(k, 0)) > 0, "asked a %s choice" % k)
+	return true
+
+
+func test_place_is_legal() -> bool:
+	for k in Bots.KINDS:
+		for players in [2, 3, 6]:
+			var m = Match.create(players, "map2", 5, null, true)
+			var b = Bots.make(k, 3)
+			while m.current_placer() >= 0:
+				var i: int = m.current_placer()
+				var before: Dictionary = m.to_dict()
+				var cf: Array = b.place(m, i)
+				check_eq(m.to_dict(), before, "place() leaves the match unchanged")
+				check_eq(cf.size(), 2, "cell and facing")
+				if cf.size() != 2:
+					return true
+				check(cf[0] in m.placement_cells(i), "legal cell")
+				check_eq(m.place_ship(i, cf[0], cf[1]), "", "%s placement accepted" % k)
+			check_eq(b.place(m, 0), [], "no cells outside placement")
+	return true
+
+
+## plan() runs on a worker thread exactly like on the main thread.
+func test_plan_on_worker_thread() -> bool:
+	var m = Match.create(2, "map1", 3)
+	check(_advance(m, 2, 3), "advanced")
+	var main_plan: Array = Bots.make("normal", 5).plan(m, 1)
+	var holder := {}
+	var bot = Bots.make("normal", 5)
+	var id := WorkerThreadPool.add_task(func(): holder["plan"] = bot.plan(m, 1))
+	WorkerThreadPool.wait_for_task_completion(id)
+	check_eq(holder.get("plan", []), main_plan, "same plan on a worker thread")
+	return true

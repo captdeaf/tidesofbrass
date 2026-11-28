@@ -1,5 +1,6 @@
 extends PanelContainer
-## One player's row in the HUD: seat colour, name, Human/Bot, hull track,
+## One player's row in the HUD: seat colour, name, seat kind ("Human",
+## "Hard bot"...), "Thinking..." (animated) while its bot thinks, hull track,
 ## coin and card counts, status chips, First Buyer token, what the player is
 ## doing now, and which tick slots hold a card.
 ## Fed only PUBLIC data: one entry of m.player_view(-1)["players"] plus a few
@@ -26,6 +27,9 @@ var _slots_box: HBoxContainer
 var _slots: PipRow
 var _counts: Label
 var _chips: HFlowContainer
+var _think_base := ""
+## Readable for tests and screenshots.
+var thinking := false
 
 
 func _init() -> void:
@@ -98,7 +102,8 @@ func _init() -> void:
 
 
 ## p: one entry of player_view(-1)["players"].
-## info: {name, human: bool, activity: String, active: bool, first_buyer: bool,
+## info: {name, human: bool, kind: String ("Hard bot"; default Human / Bot),
+##        thinking: bool, activity: String, active: bool, first_buyer: bool,
 ##        slots: Array of 3 bools or null (field missing / not shown)}
 func update_from(p: Dictionary, info: Dictionary) -> void:
 	var alive := bool(p.get("alive", true))
@@ -117,9 +122,15 @@ func update_from(p: Dictionary, info: Dictionary) -> void:
 		_style.bg_color = Color(0.07, 0.09, 0.13, 0.9)
 	_name.text = str(p.get("color", "?"))
 	_name.add_theme_color_override("font_color", _readable(seat_color))
-	_kind.text = "Human" if info.get("human", false) else "Bot"
+	_kind.text = str(info.get("kind", "Human" if info.get("human", false) else "Bot"))
 	var act: String = info.get("activity", "")
-	_activity.text = act
+	thinking = bool(info.get("thinking", false))
+	if thinking and act == "":
+		act = "Thinking"
+	_think_base = act if thinking else ""
+	set_process(thinking)
+	_activity.text = act + (_dots() if thinking else "")
+	_activity.tooltip_text = "This bot is choosing its move" if thinking else ""
 	_activity.get_parent().visible = act != ""
 	_first_buyer.get_parent().visible = info.get("first_buyer", false)
 
@@ -143,6 +154,17 @@ func update_from(p: Dictionary, info: Dictionary) -> void:
 	for chip in status_chips(p):
 		_chips.add_child(_chip(chip[0], chip[1], chip[2], chip[3]))
 	modulate = Color(1, 1, 1, 1) if alive else Color(1, 1, 1, 0.6)
+
+
+func _process(_delta: float) -> void:
+	if thinking:
+		_activity.text = _think_base + _dots()
+
+
+## Animated "." / ".." / "..." (fixed width so the chip doesn't jump).
+static func _dots() -> String:
+	var n := int(Time.get_ticks_msec() / 350) % 4
+	return ".".repeat(n) + " ".repeat(3 - n)
 
 
 ## [text, bg, fg, tooltip] for each public status of a player-view entry.

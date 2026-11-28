@@ -8,7 +8,7 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 
 | Scene | Script | What |
 |---|---|---|
-| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", Human/Bot per seat |
+| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
 
@@ -56,7 +56,7 @@ must stay last (no panel calls `move_to_front()`).
 
 For a **human** seat the controller emits a `*_requested` signal and waits until a
 panel calls the matching answer method. Bot seats are answered inside the
-controller with `RandomBot`; no signal is emitted for them. Answering synchronously
+controller by their bot object; no request signal is emitted for them. Answering synchronously
 inside the signal handler is fine.
 
 | Request signal | Answer with | Notes |
@@ -83,8 +83,49 @@ Other signals:
 | `game_aborted(message)` | the loop cannot go on (a player has no legal placement hex): `finished` is true, `aborted` holds the message, `push_error` was called; the HUD shows "Game stopped: ..." |
 
 Readable state: `controller.m` (the Match: **read only**, never call its mutators from a
-panel), `seats` (`"human"` / `"bot"`), `is_human(i)`, `player_name(i)`,
-`waiting_kind`, `waiting_player`, `finished`, `aborted`, and `playback_view`.
+panel), `seats` (one of `SEAT_KINDS` per player), `seat_kind(i)`, `seat_label(kind)`
+("Human", "Hard bot"), `is_human(i)`, `player_name(i)` ("Blue (Hard bot)"),
+`thinking` / `is_thinking(i)`, `waiting_kind`, `waiting_player`, `finished`,
+`aborted`, and `playback_view`.
+
+### Seat kinds and bots (M3 U1)
+
+`config.seats` holds one of `SEAT_KINDS = ["human", "easy", "normal", "hard",
+"random"]` per player. `setup()` normalizes it (`normalize_seats()`): the legacy
+`"bot"` and unknown values read as `"normal"`, missing seats are Normal bots,
+and the normalized list is written back to `config.seats` so Rematch keeps the
+kinds. Each bot seat gets one bot object, `Bots.make(kind, bot_seed(seed, i))`
+with `bot_seed = match_seed * 31 + i` (`scripts/ai/bots.gd`, owned by
+ai-opponent); it places, plans, answers choices and shops for that seat.
+
+**Thinking without freezing.** Every bot decision is a `game/bot_job.gd`
+(`BotJob`): the controller clones the match on the main thread
+(`m.clone()`, without history: bots read public state, not the log), the bot works on the clone, and the controller applies the
+result to the real match on the main thread (`submit_plan`, `answer_choice`,
+`place_ship`; for shopping the rows the bot bought on the clone are bought
+again on the real match, which gives the same cards). Only the controller
+mutates the match, and nothing reads the clone while the bot works, so panels
+may keep reading `controller.m` at any time.
+
+- In the scene tree (and `threaded_bots`, config key, default true) jobs run
+  on the `WorkerThreadPool`; `_process` polls them. Outside the tree (the unit
+  tests) they run synchronously, unless `force_threads` is set (tests then
+  pump `poll_jobs()`).
+- Planning: all bots start at once on clones taken at the start of the
+  planning phase, before anybody submits, and humans plan meanwhile; plans are
+  submitted in seat order. So threaded and synchronous games are identical
+  (same `m.actions`), whatever the timing.
+- Choices, shopping and placement: one job at a time, in the match's order.
+- `thinking_changed(player, on)` and `thinking` (player -> true): the HUD
+  shows an animated "Thinking..." chip on the strip (and "Blue, Green
+  thinking..." in the phase line when nobody else is asked).
+- Leaving mid-think (Menu, Rematch): on exit the controller collects
+  finished tasks and hands running ones to `BotJob.adopt()`: the session's
+  `BotJobReaper` node under the tree root (added by `start()`) collects them
+  on later frames, so the main thread never waits. The abandoned turn loop
+  never resumes. Quitting (window close, `quit()` while the tree is torn
+  down), or no tree: the tasks are waited for at once, so no task outlives
+  the scripts.
 
 **No spoilers during playback.** `controller.playback_view` is the public view
 (`m.player_view(-1)`) taken **before** the events being played; it is set while a
@@ -94,7 +135,8 @@ apply `playback_shown` events as they arrive (the HUD does: hulls tick down as
 each hit lands). The match itself is already resolved at that point.
 
 Turn loop: placement (manual: one request per human, in `m.placement_order()`) →
-`start_turn` → plans (humans in seat order, each behind a handoff) → `resolve_turn`
+`start_turn` → plans (every bot starts thinking; humans plan in seat order, each
+behind a handoff; then the bots' plans are submitted in seat order) → `resolve_turn`
 → playback → while `is_choosing()`: choices (handoff + request per human, plus the
 Spy result acknowledgement) → `resolve_turn` → playback … → market
 (`current_shopper()` order) → `end_turn` → playback of port buoy repairs (a short
@@ -209,8 +251,9 @@ never the already resolved match.
 `hud.gd` reads the match **only** through `m.player_view(-1)` (or the controller's
 `playback_view`, itself a `player_view(-1)`), so no hand, plan or deck order can
 leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
-per player (hull pips, coin and card counts, status chips, First Buyer, activity,
-which slots hold a card). Top-right: `event_log.gd` (public events incl.
+per player (seat kind "Human" / "Hard bot", hull pips, coin and card counts,
+status chips, First Buyer, activity or an animated "Thinking..." while its bot
+thinks, which slots hold a card). Top-right: `event_log.gd` (public events incl.
 `replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card",
 card / port buoy repairs). Under the phase line: "Cards scrapped (Refit): N"
 (`scrapped_count`) once any card was scrapped.
@@ -255,6 +298,12 @@ once.
   thin wrappers over `m.events_for()` (the one privacy filter, in the core).
 
 ## Tests
+
+`godot/tests/unit/test_ui_bots.gd`: seat kinds (legacy `"bot"`), one
+`Bots.make()` bot per seat with deterministic seeds, all-bot games that
+finish, replay and repeat, threaded thinking (pumped by hand) giving the same
+actions as synchronous thinking with bots planning in parallel, the HUD kind
+label and Thinking chip, and freeing the controller mid-think.
 
 `godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
 drives `GameController` with the real HUD, planning, choice, market and handoff

@@ -1,5 +1,6 @@
 extends Control
-## Main menu / game setup: players, map, seats (Human / Bot), options, seed,
+## Main menu / game setup: players, map, seats (Human / Easy / Normal / Hard /
+## Random bot; remembered for the session), options, seed,
 ## playback speed (1x / 2x / Instant) and "Pause each tick" (these two set
 ## PlaybackPlayer's static settings at once; they last for the session).
 ## "Start game" builds the config for GameController.setup() and switches to
@@ -9,11 +10,21 @@ const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
+const GameController = preload("res://scripts/ui/game/game_controller.gd")
+
+## Seat menu entries: [seat kind, label, tooltip], in menu order.
+const SEAT_ITEMS := [
+	["human", "Human", "A player at this screen"],
+	["easy", "Easy bot", "The weakest bot"],
+	["normal", "Normal bot", "The default bot"],
+	["hard", "Hard bot", "The strongest bot (may think for about a second)"],
+	["random", "Random bot", "Plays random cards (for testing)"],
+]
 
 const MAPS := ["blank", "map1", "map2", "map3"]
 
 var board  # for seat sets and colours (data/board.json)
-var seat_kinds: Array = ["human", "bot", "bot", "bot", "bot", "bot"]
+var seat_kinds: Array = ["human", "normal", "normal", "normal", "normal", "normal"]
 
 var players_opt: OptionButton
 var map_opt: OptionButton
@@ -28,6 +39,10 @@ var start_button: Button
 
 
 func _ready() -> void:
+	# Seat kinds of the last game started (this session), e.g. back from a game.
+	var last: Array = SceneRouter.last_config.get("seats", [])
+	for i in range(mini(last.size(), seat_kinds.size())):
+		seat_kinds[i] = GameController.normalize_seat(last[i])
 	board = Board.load_map("blank")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = UiTheme.get_theme()
@@ -168,12 +183,30 @@ func _rebuild_seats() -> void:
 		h.add_child(l)
 		var opt := OptionButton.new()
 		opt.name = "Seat%d" % i
-		opt.add_item("Human")
-		opt.add_item("Bot")
-		opt.select(0 if seat_kinds[i] == "human" else 1)
-		opt.item_selected.connect(func(k): seat_kinds[i] = "human" if k == 0 else "bot")
+		opt.custom_minimum_size = Vector2(190, 0)
+		for k in range(SEAT_ITEMS.size()):
+			opt.add_item(SEAT_ITEMS[k][1], k)
+			opt.set_item_tooltip(k, SEAT_ITEMS[k][2])
+		opt.select(seat_index(seat_kinds[i]))
+		opt.item_selected.connect(func(k): set_seat(i, SEAT_ITEMS[k][0]))
 		h.add_child(opt)
 		seats_box.add_child(h)
+
+
+## Menu index of a seat kind (legacy "bot" -> Normal).
+static func seat_index(kind) -> int:
+	var k := GameController.normalize_seat(kind)
+	for n in range(SEAT_ITEMS.size()):
+		if SEAT_ITEMS[n][0] == k:
+			return n
+	return 2
+
+
+func set_seat(i: int, kind: String) -> void:
+	seat_kinds[i] = GameController.normalize_seat(kind)
+	var opt := seats_box.find_child("Seat%d" % i, true, false) as OptionButton
+	if opt != null and opt.selected != seat_index(kind):
+		opt.select(seat_index(kind))
 
 
 func _update_preview() -> void:
@@ -188,7 +221,7 @@ func build_config() -> Dictionary:
 		"map": MAPS[map_opt.selected],
 		"turn_limit": turn_limit_box.button_pressed,
 		"manual_placement": manual_box.button_pressed,
-		"seats": seat_kinds.slice(0, n),
+		"seats": GameController.normalize_seats(seat_kinds, n),
 	}
 	var s := seed_edit.text.strip_edges()
 	if s.is_valid_int():

@@ -271,13 +271,28 @@ func test_ui_spy_tick1_look_then_swap_no_ack() -> bool:
 	return true
 
 
+## A bot that plays a fixed plan in turn 1 (then drifts) and declines choices.
+class FixedBot extends RefCounted:
+	var first: Array
+	func _init(p: Array) -> void:
+		first = p
+	func plan(m, _i: int) -> Array:
+		return first if m.turn == 1 else ["", "", ""]
+	func answer(_m, _c: Dictionary) -> Dictionary:
+		return {}
+	func shop(_m, _i: int) -> void:
+		pass
+	func place(_m, _i: int) -> Array:
+		return []
+
+
 func test_ui_bot_spy_makes_no_request() -> bool:
 	var hands := {1: {0: [A, B, C, D, E, SPY]}}
 	var r := _rig(_base_cfg(["bot", "human"]), hands)
 	var ctrl = r.ctrl
+	ctrl.bots[0] = FixedBot.new([SPY, A, B])
 	ctrl.start()
-	check_eq(_last(r), "plan:1", "human plans after the bot")
-	check_eq(ctrl.m.submit_plan(0, [SPY, A, B]), "", "force the bot's plan")
+	check_eq(_last(r), "plan:1", "the human plans while the bot thinks")
 	_plan_via_panel(r, 1, ["", "", ""])
 	var saw_choice := false
 	for s in r.log:
@@ -523,9 +538,9 @@ func _full_game(seats: Array, seed_v: int, map: String, limit: bool) -> void:
 
 func test_ui_full_hotseat_games() -> bool:
 	_full_game(["human", "human"], 11, "map1", false)
-	_full_game(["human", "bot", "human"], 12, "map2", true)
+	_full_game(["human", "random", "human"], 12, "map2", true)
 	_full_game(["human", "human", "human"], 13, "map3", true)
-	_full_game(["bot", "human", "bot", "human", "bot", "human"], 14, "map1", true)
+	_full_game(["random", "human", "easy", "human", "random", "human"], 14, "map1", true)
 	_full_game(["human", "human", "human", "human", "human", "human"], 15, "map2", true)
 	return true
 

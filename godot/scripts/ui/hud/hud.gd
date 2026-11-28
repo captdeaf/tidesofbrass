@@ -64,6 +64,8 @@ func setup(ctrl, bv) -> void:
 		controller.playback_shown.connect(_on_playback_shown)
 	if controller.has_signal("game_aborted"):
 		controller.game_aborted.connect(func(_msg): queue_refresh())
+	if controller.has_signal("thinking_changed"):
+		controller.thinking_changed.connect(func(_i, _on): queue_refresh())
 	queue_refresh()
 
 
@@ -199,6 +201,10 @@ func _refresh() -> void:
 		_turn.text = "Turn %d" % turn
 		_turn.tooltip_text = ""
 	_phase.text = _phase_text(v, k, wi)
+	if k == "" and not v.get("is_over", false):
+		var tt := _thinking_text()
+		if tt != "":
+			_phase.text = tt if _phase.text == "" else "%s: %s" % [_phase.text, tt]
 	# Scrapped cards: how many is public (RULES), which ones never.
 	var scrapped := int(v.get("scrapped_count", 0))
 	if scrapped > 0:
@@ -218,8 +224,10 @@ Cards scrapped (Refit): %d" % scrapped
 			slots = null
 		_strips[i].update_from(p, {
 			"human": controller.is_human(i),
+			"kind": _kind_label(i),
+			"thinking": _is_thinking(i) and not v.get("is_over", false),
 			"activity": act,
-			"active": act != "" and act != "Done",
+			"active": (act != "" and act != "Done") or _is_thinking(i),
 			"first_buyer": int(v.get("first_buyer", -1)) == i and bool(p.get("alive", true)) and phase != "PLACEMENT",
 			"slots": slots,
 		})
@@ -227,6 +235,17 @@ Cards scrapped (Refit): %d" % scrapped
 
 func _name(i: int) -> String:
 	return str(controller.m.players[i].color)
+
+
+## "Human" / "Hard bot" ... for the strip and the end screen.
+func _kind_label(i: int) -> String:
+	if controller.has_method("seat_kind"):
+		return controller.seat_label(controller.seat_kind(i))
+	return "Human" if controller.is_human(i) else "Bot"
+
+
+func _is_thinking(i: int) -> bool:
+	return controller.has_method("is_thinking") and controller.is_thinking(i)
 
 
 ## The public view to draw: the match, or during playback the view from
@@ -297,6 +316,15 @@ func _phase_text(v: Dictionary, k: String, wi: int) -> String:
 	return ""
 
 
+## "Blue, Green thinking..." while bots think and nobody else is asked.
+func _thinking_text() -> String:
+	var who := PackedStringArray()
+	for i in range(controller.m.players.size()):
+		if _is_thinking(i):
+			who.append(_name(i))
+	return "" if who.is_empty() else "%s thinking..." % ", ".join(who)
+
+
 ## Short activity chip for player i ("" = idle).
 func _activity(v: Dictionary, i: int, k: String, wi: int) -> String:
 	if v.get("is_over", false):
@@ -347,7 +375,7 @@ func _on_game_over(_winners: Array) -> void:
 	var names := []
 	var colors := []
 	for i in range(m.players.size()):
-		names.append("%s  (%s)" % [m.players[i].color, "Human" if controller.is_human(i) else "Bot"])
+		names.append("%s  (%s)" % [m.players[i].color, _kind_label(i)])
 		colors.append(UiTheme.seat_color(m.board, m.players[i].color))
 	_end.show_results(view, names, _sunk_turn, _ended_by_limit, colors)
 	queue_refresh()
