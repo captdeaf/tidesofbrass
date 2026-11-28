@@ -2,7 +2,7 @@
 
 Simultaneous-turn naval deckbuilder for 2–6 players, built in **Godot 4.7+ with GDScript**. Each player commands one Flagship, plans 3 face-down cards per turn, and every ship moves and fires at the same time. The last Flagship afloat wins.
 
-- Rules (source of truth for gameplay): `docs/RULES.md` (v0.21)
+- Rules (source of truth for gameplay): `docs/RULES.md` (v0.22)
 - Design intent, pillars, risks: `docs/GDD.md`
 - What was cut and why (do not reintroduce without asking): `docs/DECISIONS.md`
 - Code structure and the core API: `docs/ARCHITECTURE.md`

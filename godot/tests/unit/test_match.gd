@@ -558,3 +558,29 @@ func test_draw_reshuffles_discard_when_deck_runs_out() -> bool:
 	all.sort()
 	check_eq(all, ["a", "b", "c", "d", "e", "f", "g"], "no card lost")
 	return true
+
+
+## Engine (v0.22): the end-of-turn port buoy repair is recorded in history as
+## a repair event with the hull actually restored.
+func test_port_buoy_repair_event_in_history() -> bool:
+	for start_hull in [11, 12]:
+		var m = _limit_match(2)
+		m.start_turn()
+		for p in m.alive_players():
+			m.submit_plan(p.index, ["", "", ""])
+		m.resolve_turn()
+		for i in m.shopping_order():
+			m.finish_shopping(i)
+		m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
+		m.place(0, Vector2i(0, 1), 0)    # next to the port buoy, uncontested
+		m.place(1, Vector2i(5, 0), 0)
+		m.players[0].hull = start_hull
+		var before: int = m.history.size()
+		m.end_turn()
+		var reps: Array = m.history.slice(before).filter(func(e): return e["type"] == "repair")
+		if start_hull == 11:
+			check_eq(reps, [{"type": "repair", "turn": 1, "player": 0, "amount": 1, "hull": 12, "cause": "port_buoy"}],
+				"capped repair recorded with the hull actually restored")
+		else:
+			check(reps.is_empty(), "nothing restored at full hull: no event")
+	return true

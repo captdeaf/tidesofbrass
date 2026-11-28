@@ -328,3 +328,35 @@ func test_rammer_rammed_in_push_without_ramming_takes_one_plus_ram() -> bool:
 	check_eq(m.players[0].hull, 11, "p0 rams: self-damage 1")
 	check_eq(m.players[1].hull, 7, "p1 normal 1 + rammed 4")
 	return true
+
+
+func _move_of(events: Array, player: int) -> Dictionary:
+	for e in events:
+		if e["type"] == "move" and e["player"] == player:
+			return e
+	return {}
+
+
+## Engine (v0.22): move events say whether the last hex is a current push.
+func test_move_event_pushed_flag() -> bool:
+	var m = _push_setup()
+	var ev := run_tick(m, ["", "heave_to__hold"])
+	check_eq(_move_of(ev, 0)["pushed"], true, "pushed move")
+	check_eq(_move_of(ev, 0)["path"], [Vector2i.ZERO, Vector2i(0, -1), Vector2i(1, -1)], "push is the last hex")
+	check_eq(_move_of(ev, 1)["pushed"], false, "an ordinary move")
+	# A push blocked by an island adds no hex and is not a push.
+	var m2 = _push_setup()
+	m2.board.terrain[Vector2i(1, -1)] = {"kind": "island", "dir": 0}
+	var ev2 := run_tick(m2, ["", "heave_to__hold"])
+	check_eq(_move_of(ev2, 0)["pushed"], false, "blocked push")
+	# A push blocked by a ship (push collision) is not a push either.
+	var m3 = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
+	m3.board.terrain[Vector2i(0, -1)] = {"kind": "current", "dir": 2}
+	var ev3 := run_tick(m3, ["", "heave_to__hold"])
+	check_eq(_move_of(ev3, 0)["pushed"], false, "push collision")
+	check_eq(m3.players[0].pos, Vector2i(0, -1), "stayed on the current")
+	# Open water: no current anywhere on the path.
+	var m4 = duel(Vector2i.ZERO, 0, FAR, 0)
+	var ev4 := run_tick(m4, ["full_ahead__s2", "heave_to__hold"])
+	check_eq(_move_of(ev4, 0)["pushed"], false, "two forward steps are not a push")
+	return true

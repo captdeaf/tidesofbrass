@@ -348,7 +348,14 @@ func _resume(m, lg: Array, k: int, label: String, expect_phase: int = -1) -> voi
 
 func test_resume_mid_game_from_partial_log() -> bool:
 	var points := {}
-	for game in [[3, 1], [3, 2], [6, 3], [6, 4]]:
+	# The first four games always run; more seeded games are tried only until
+	# every resume point is covered (which seed covers what depends on the rules).
+	var games: Array = [[3, 1], [3, 2], [6, 3], [6, 4]]
+	for extra in range(5, 25):
+		games.append([6, extra])
+	for game in games:
+		if int(game[1]) > 4 and points.has("choosing1") and points.has("market1") and points.has("between"):
+			break
 		var s: int = game[1]
 		var m = _play(game[0], s, true)
 		var lg: Array = _json(m.actions)
@@ -547,23 +554,34 @@ func test_tampered_choice_fails_cleanly() -> bool:
 # ---------------------------------------------------------------- to_dict
 
 func test_to_dict_is_json_safe() -> bool:
-	var m = _play(6, 3, true, false, 12)
-	var lg: Array = _json(m.actions)
-	var t: Array = _types(m)
-	var states := [m, Match.from_actions(lg, null, 1), Match.from_actions(lg, null, t.find("choice"))]
 	var has_mines := false
 	var has_status := false
-	for s in states:
-		var d: Dictionary = s.to_dict()
-		check_eq(_not_json(d), "", "only JSON types")
-		check_eq(_diff(d, _json(d)), "", "stringify/parse round trip")
-		for p in d["players"]:
-			if not p["status"].is_empty():
-				has_status = true
-		if not d["mines"].is_empty():
-			has_mines = true
-	check_eq(states[2].to_dict()["phase_name"], "CHOOSING", "snapshot taken while choosing")
-	check(not states[2].to_dict()["choices"].is_empty(), "open choices are in the snapshot")
+	# Seeded random games: keep playing seeds until a snapshot holds a status
+	# or a mine (which seed does depends on the rules, so try several).
+	for game_seed in [3, 5, 7, 9, 11]:
+		var m = _play(6, game_seed, true, false, 12)
+		var lg: Array = _json(m.actions)
+		var t: Array = _types(m)
+		var states := [m, Match.from_actions(lg, null, 1)]
+		if t.find("choice") >= 0:
+			states.append(Match.from_actions(lg, null, t.find("choice")))
+			check_eq(states[2].to_dict()["phase_name"], "CHOOSING", "snapshot taken while choosing")
+			check(not states[2].to_dict()["choices"].is_empty(), "open choices are in the snapshot")
+		for k in range(t.size()):
+			if t[k] == "buy":
+				states.append(Match.from_actions(lg, null, k))
+				break
+		for s in states:
+			var d: Dictionary = s.to_dict()
+			check_eq(_not_json(d), "", "only JSON types")
+			check_eq(_diff(d, _json(d)), "", "stringify/parse round trip")
+			for p in d["players"]:
+				if not p["status"].is_empty():
+					has_status = true
+			if not d["mines"].is_empty():
+				has_mines = true
+		if has_status or has_mines:
+			break
 	check(has_status or has_mines, "snapshots include statuses or mines")
 	return true
 

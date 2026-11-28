@@ -90,7 +90,8 @@ static func resolve_tick(m, tick: int) -> Array:
 		var path: Array = mv["path"]
 		p.pos = path[path.size() - 1]
 		p.facing = mv["facing"]
-		events.append({"type": "move", "tick": tick, "player": p.index, "path": path.duplicate(), "facing": p.facing})
+		events.append({"type": "move", "tick": tick, "player": p.index, "path": path.duplicate(), "facing": p.facing,
+			"pushed": bool(mv.get("pushed", false))})
 
 	# ---------- 3. Act ----------
 	var repairs := {}
@@ -168,11 +169,21 @@ static func resolve_tick(m, tick: int) -> Array:
 			total += amount
 		if braced.get(p.index, false):
 			total = brace_total(total)
-		p.hull -= total
+		# Damage first, then the repair (capped at full hull). The running
+		# total may dip below 0 (a repair is added to the true total, so it
+		# can't save a ship knocked further below 0 than it repairs), but the
+		# stored and reported hull is never below 0.
+		var h: int = p.hull - total
+		var restored := 0
 		if repairs.has(p.index):
-			p.hull = mini(PlayerState.MAX_HULL, p.hull + int(repairs[p.index]))
+			restored = maxi(0, mini(PlayerState.MAX_HULL, h + int(repairs[p.index])) - h)
+			h += restored
+		p.hull = maxi(0, h)
 		if total > 0:
 			events.append({"type": "damage", "tick": tick, "player": p.index, "amount": total, "hull": p.hull})
+		if restored > 0:
+			events.append({"type": "repair", "tick": tick, "player": p.index, "amount": restored,
+				"hull": p.hull, "cause": "card"})
 	for p in live:
 		if p.hull <= 0 and p.alive:
 			p.alive = false
@@ -384,17 +395,22 @@ static func preview_solo(m, p, plan: Array, from_tick: int) -> Array:
 
 
 ## Walk a maneuver step by step. Returns {path, facing, step_facing, blocked,
-## walked}. blocked is "island", "edge" or "" (not stopped by terrain); walked
-## is the path length when the walk ended. No damage is dealt here: the caller
-## applies island/edge damage after collisions, and only if the ship still
-## reaches the hex before the obstacle.
+## walked, blocked_facing}. blocked is "island", "edge" or "" (not stopped by
+## terrain); walked is the path length when the walk ended. No damage is dealt
+## here: the caller applies island/edge damage after collisions, and only if
+## the ship still reaches the hex before the obstacle.
 ## step_facing[i] (i >= 1) is the facing the ship had when it moved into
-## path[i]: a ship stopped before reaching path[i] ends with that facing (the
-## rest of its maneuver, turns included, is skipped). Islands and the board
-## edge stop movement the same way and deal terrain damage.
+## path[i]: a ship stopped by a collision before reaching path[i] ends with
+## that facing (the rest of its maneuver, turns included, is skipped).
+## Islands and the board edge (rules v0.22): the ship stays in the hex it was
+## in (1 damage, dealt by the caller), skips every remaining forward / back
+## step (a Head of Steam extra hex included) but still makes the remaining
+## turns, in order. blocked_facing is its facing when it was stopped (before
+## those turns); facing is its facing after them.
 static func _walk(board, start: Vector2i, facing: int, steps: String) -> Dictionary:
 	var cur := start
 	var blocked := ""
+	var blocked_facing := facing
 	var f := facing
 	var path: Array = [start]
 	var step_facing: Array = [facing]
@@ -405,18 +421,22 @@ static func _walk(board, start: Vector2i, facing: int, steps: String) -> Diction
 			"R":
 				f = posmod(f + 1, 6)
 			"F", "B":
+				if blocked != "":
+					continue  # stopped by terrain: no more moving, only turns
 				var delta: Vector2i = Hex.dir(f) if ch == "F" else -Hex.dir(f)
 				var nxt: Vector2i = cur + delta
 				if not board.is_valid(nxt):
 					blocked = "edge"
-					break
-				if board.is_island(nxt):
+				elif board.is_island(nxt):
 					blocked = "island"
-					break
+				if blocked != "":
+					blocked_facing = f
+					continue
 				cur = nxt
 				path.append(cur)
 				step_facing.append(f)
-	return {"path": path, "facing": f, "step_facing": step_facing, "blocked": blocked, "walked": path.size()}
+	return {"path": path, "facing": f, "step_facing": step_facing, "blocked": blocked,
+		"walked": path.size(), "blocked_facing": blocked_facing}
 
 
 ## Ships move one step at a time, all together. Each pass finds the earliest
@@ -456,6 +476,12 @@ static func _resolve_collisions(live: Array, orders: Dictionary, moves: Dictiona
 					mv["facing"] = mv["step_facing"][k]
 					path.resize(k)
 					mv["step_facing"].resize(k)
+				elif mv["blocked"] != "" and path.size() == int(mv["walked"]) and k == int(mv["walked"]):
+					# Stopped by an island / the edge at this very step (it
+					# tried to move on while another ship entered its hex):
+					# the collision wins, so the turns it would make after
+					# the island stop are skipped too (rules v0.22).
+					mv["facing"] = mv["blocked_facing"]
 	push_error("TickResolver: collision resolution did not settle")
 
 
@@ -511,6 +537,7 @@ static func _resolve_pushes(m, live: Array, orders: Dictionary, moves: Dictionar
 			continue
 		var t: Vector2i = targets[p.index]
 		moves[p.index]["path"].append(t)
+		moves[p.index]["pushed"] = true
 		if reef_hurts(board, t, p.status):
 			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": "reef"})
 		if m.mines.has(t) and m.mines[t]["armed"]:

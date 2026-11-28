@@ -88,16 +88,16 @@ One entry per previewed tick:
 | `tick` | 0..2 |
 | `card`, `drift` | the card id (`""` = drift) |
 | `action` | the card's action type (`"none"` for a drift) |
-| `maneuver`, `steps` | maneuver code after Chain Shot (`"S1"` when slowed, except `"HOLD"`), and the step string actually walked (Slingshot ride and Head of Steam hexes included) |
+| `maneuver`, `steps` | maneuver code after Chain Shot (`"S1"` when slowed, except `"HOLD"`), and the step string the ship tries (Slingshot ride and Head of Steam hexes included). Rules v0.22: once an island or the edge stops it (`blocked`), the remaining `F` / `B` steps are skipped but the remaining `L` / `R` turns are still made |
 | `start` | where the ship starts the tick |
 | `path` | Array of Vector2i, **start hex included**, then every hex entered in order, then the current push hex if pushed: exactly the `move` event's `path` |
 | `end_pos`, `facing_after` | where the ship ends (after the push) and its facing: the `move` event's last hex and `facing` |
-| `blocked` | `"island"`, `"edge"` or `""`: the maneuver was stopped by terrain (1 damage) |
+| `blocked` | `"island"`, `"edge"` or `""`: the maneuver was stopped by terrain (1 damage); `facing_after` includes the turns made after the stop (v0.22) |
 | `pushed_to`, `push_blocked` | the hex a current pushed it into (or `null`); `"island"` / `"edge"` if the push was stopped (1 damage) |
 | `hazards` | Array of `{cause ("island", "edge", "reef", "mine"), cell, amount}` for this tick |
 | `damage` | total hazard damage this tick, halved if the card is Brace (Feint): what the `damage` event would say with no enemy around |
 | `slowed`, `hold`, `slingshot` | Chain Shot applied; a Hold maneuver; the Slingshot rode the current |
-| `steam_extra`, `steam_lost`, `steam_next` | Head of Steam hexes added this tick; a bonus wasted by a Hold card; the bonus stored for the next card after this tick |
+| `steam_extra`, `steam_lost`, `steam_next` | Head of Steam hexes added to `steps` this tick (not walked if `blocked` stopped the ship first: the bonus is then lost, v0.22); a bonus wasted by a Hold card; the bonus stored for the next card after this tick |
 | `fire_sides`, `arcs` | sides that fire (`[]` if the card doesn't fire) and `{"port": [...], "starboard": [...]}`: `Hex.arc_cells()` from `end_pos` / `facing_after` for the firing sides, `[]` for the others |
 | `board_cells` | Boarding Party: the on-board hexes next to `end_pos` (else `[]`) |
 | `mine_cell` | Lay Mines: the hex where the mine drops (`null` if none, e.g. the ship ended where it started) |
@@ -134,7 +134,7 @@ Entries hold Vector2i; pass them through `Match.to_json_safe()` to send them.
 
 What counts as public follows RULES.md "What players can see": other players' discard piles show the **top card and the count**; your own discard is shown in full; the number of scrapped cards is public, which card is not; your own deck is shown sorted, never in draw order.
 
-`slots_filled: [bool, bool, bool]` (every player's entry, the viewer's own included): slot s is `true` when `plan[s]` holds a card, whether still face down or already revealed (a revealed card is also in `played`), and `false` for a drift. It reads the current plan, so a Spy swap or Change Orders shows once the answers are applied (the next `resolve_turn()` call; held answers change nothing), consistent with the public `swap` event; Change Orders has no public event (the `replan` event stays private), so others see it only as an empty slot becoming filled (replacing a card in a filled slot shows no change). All `false` after `start_turn()` until that player submits a plan, and again after `end_turn()`, which now empties every player's plan at clean-up (sunk players included). A submitted all-drift plan is also all `false`. Card ids of unrevealed slots never appear.
+`slots_filled: [bool, bool, bool]` (every player's entry, the viewer's own included): slot s is `true` when `plan[s]` holds a card, whether still face down or already revealed (a revealed card is also in `played`), and `false` for a drift. It reads the current plan, so a Spy swap or Change Orders shows once the answers are applied (the next `resolve_turn()` call; held answers change nothing), consistent with the public `swap` event and the public `replan_slot` event (v0.22: using Change Orders is public, which slot but not which card; the `replan` event with the card stays private). All `false` after `start_turn()` until that player submits a plan, and again after `end_turn()`, which now empties every player's plan at clean-up (sunk players included). A submitted all-drift plan is also all `false`. Card ids of unrevealed slots never appear.
 
 `m.events_for(i, events) -> Array` returns deep copies of `events` without those whose `private_to` is another player (`private_to` may be an int or a whole float from JSON; `i = -1` drops every private event). Use it on `resolve_turn()` results and on `m.history` before showing them to player i.
 
@@ -259,16 +259,17 @@ Consequences for netcode (M4): only the authority (server or host) can hold and 
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
 
-**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, it may send others a redacted copy without `card`, so they see that a slot changed). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
+**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, the public `replan_slot` event already tells others which slot changed). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
 
 | type | fields | meaning |
 |---|---|---|
 | `reveal` | tick, player, card, drift | a card (or a drift) is revealed |
-| `move` | tick, player, path (Array of Vector2i), facing | the hexes the ship moved through, ending where it stops; a successful current push is the last hex of the path (a blocked push adds nothing) |
+| `move` | tick, player, path (Array of Vector2i), facing, pushed | the hexes the ship moved through, ending where it stops; a successful current push is the last hex of the path (a blocked push adds nothing). `pushed` (bool, always present since v0.22): true only when the last hex of `path` is a current push. `facing` is the final facing: a ship stopped by an island or the edge still makes the card's remaining turns (rules v0.22), a ship stopped by a collision does not |
 | `collision` | tick, players (sorted, 2 or more), cell, push | ships collided (damage arrives in `damage`). `push: false`: during movement; all `players` stopped short and `cell` is where the first of them tried to go. `push: true`: a current push was blocked by a ship or another push (v0.21); the pushed ships stay where they ended their move, and `cell` is the hex the first pushed ship was pushed toward. In a push collision a Ramming ship only deals ram damage to a ship in the hex ahead of its bow that it meets head-on (it is pushed bow-first into it, or that ship is pushed into it from there); others take 1. A Ramming ship that deals no ram damage in a collision takes the normal 1 (its once-per-tick self-damage only covers collisions where it rams). Chained pushes (A into B, B into C) form one collision |
 | `hit` | tick, source, target, amount, side ("port", "starboard", "board") | an attack landed (before brace/evade) |
 | `mine_hit` | tick, player, cell | a ship hit an armed mine (while moving or when pushed into it) |
-| `damage` | tick, player, amount, hull | total damage taken this tick after brace/evade, and hull after repairs |
+| `damage` | tick, player, amount, hull | total damage taken this tick after brace/evade (only when > 0), and hull after this tick's repairs, never below 0 (v0.22: the stored `players[i].hull` is never below 0 either; a repair is still added to the true total, so 1 hull - 4 + 2 sinks) |
+| `repair` | tick, player, amount, hull, cause (`"card"`) / turn, player, amount, hull, cause (`"port_buoy"`) | v0.22: hull actually restored (after the cap at full hull; only when > 0). Card repairs come in `resolve_turn()` events right after that tick's `damage` event (both carry the same final `hull`; for a ship still afloat, its hull after the damage alone was `hull - amount`). Port buoy repairs are history only (appended by `end_turn()`, no `tick`), so the UI never needs `MAX_HULL` |
 | `sink` | tick, player | a Flagship sank |
 | `mine_placed` | tick, cell | a mine was laid (arms next tick) |
 | `steal` | tick, player, from, card | Boarding Party took a card (all steals of a tick are applied together, after every `hit`). One boarder's steals are emitted, and land on its discard, in clockwise seat order from the boarder (`posmod(from - player, n)`), so the last one is its new top card |
@@ -277,6 +278,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `spy_look` | tick, player, target, card, drift, private_to | **private to `player`**: the enemy's planned card for the next tick (`""` / drift for an empty slot) |
 | `swap` | tick, player, slots [a, b] | Spy swapped two of the player's later slots (public; the cards stay hidden) |
 | `replan` | tick, player, slot, card, private_to | **private to `player`**: Change Orders put `card` in `slot` |
+| `replan_slot` | tick, player, slot | **public** (rules v0.22): Change Orders put a card into `slot` (emitted right after `replan` whenever an answer is applied, not when declined; never holds the card) |
 | `scrap` | tick, player, card, private_to | **private to `player`** (rules v0.20: the scrapped card is secret): Refit removed `card` from the game |
 | `game_over` | winners, turn_limit (only when true) | match ended; with `m.use_turn_limit`, `end_turn()` of turn 15 appends one to history (not returned by `resolve_turn`), so check `m.is_over()` after `end_turn()` |
 | `place` (history only) | player, pos [q, r], facing | a Flagship was placed with `place_ship()` (manual placement only; public) |

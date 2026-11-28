@@ -438,7 +438,8 @@ func _check_game_over(events: Array) -> bool:
 #              When a swap was possible, the recorded answer always has "swap"
 #              ([] if declined), so each record replays in a single call.
 # Events from choices (choice, spy_look, replan, scrap) carry "private_to":
-# the player who may see them. They stay in history for replays.
+# the player who may see them. They stay in history for replays. The public
+# swap and replan_slot events (rules v0.22) show others which slots changed.
 #   "replan":  {"slot": s, "card": id}         put card id from hand in later
 #                                              slot s (its card returns to hand)
 #   "scrap":   {"card": id}                    remove card id from the game
@@ -716,6 +717,9 @@ func _apply_choices(events: Array) -> void:
 					p.plan[a["slot"]] = a["card"]
 					out.append({"type": "replan", "tick": t, "player": i, "slot": a["slot"], "card": a["card"],
 						"private_to": i})
+					# Public (rules v0.22): everyone sees that Change Orders
+					# was used and on which slot, never which card.
+					out.append({"type": "replan_slot", "tick": t, "player": i, "slot": a["slot"]})
 			"scrap":
 				if a.has("card"):
 					p.hand.erase(a["card"])
@@ -847,7 +851,11 @@ func end_turn() -> void:
 		# Port buoy: uncontested Flagship on or next to it repairs 2.
 		for b in board.buoys("port"):
 			if _holds(p, b):
+				var before: int = p.hull
 				p.hull = mini(PlayerState.MAX_HULL, p.hull + 2)
+				if p.hull > before:
+					history.append({"type": "repair", "turn": turn, "player": p.index,
+						"amount": p.hull - before, "hull": p.hull, "cause": "port_buoy"})
 		p.discard.append_array(p.hand)
 		p.hand.clear()
 		p.coin = 0

@@ -283,3 +283,54 @@ func test_boarding_steals_clockwise_from_first_seat() -> bool:
 	run_tick(m, ["boarding_party__gp", "heave_to__hold", "heave_to__hold"])
 	check_eq(m.players[0].discard, ["full_ahead__s2", "heave_to__hold"], "p1's card, then p2's on top")
 	return true
+
+
+# ---------------------------------------------------------------- events (v0.22 engine)
+
+func _of(events: Array, type: String, player: int) -> Array:
+	return events.filter(func(e): return e["type"] == type and e.get("player", -1) == player)
+
+
+## The damage event's hull is never below 0, even when the damage overshoots.
+func test_damage_event_hull_never_below_zero() -> bool:
+	var m = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
+	m.players[0].hull = 1
+	var ev := run_tick(m, ["heave_to__hold", "heavy_broadside__hold"])
+	var d: Array = _of(ev, "damage", 0)
+	check_eq(d.size(), 1, "one damage event")
+	check_eq(d[0]["amount"], 4, "the full amount is reported")
+	check_eq(d[0]["hull"], 0, "hull clamped at 0")
+	check_eq(m.players[0].hull, 0, "stored hull 0")
+	check(not m.players[0].alive, "sank")
+	check_eq(m.player_view(1)["players"][0]["hull"], 0, "player view shows 0")
+	# A repair is added to the true total, not to a hull already clamped at 0.
+	var m2 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
+	m2.players[0].hull = 1
+	var ev2 := run_tick(m2, ["damage_control__hold", "heavy_broadside__hold"])  # 1 - 4 + 2 = -1
+	check(not m2.players[0].alive, "repair can't save it")
+	check_eq(_of(ev2, "damage", 0)[0]["hull"], 0, "hull clamped at 0 after the repair")
+	check_eq(_of(ev2, "repair", 0)[0]["hull"], 0, "repair event hull clamped too")
+	check_eq(_of(ev2, "repair", 0)[0]["amount"], 2, "the repair still restored 2 of the true total")
+	return true
+
+
+## Card repairs emit a repair event with the hull actually restored.
+func test_repair_event_reports_actual_amount() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
+	m.players[0].hull = 11
+	var ev := run_tick(m, ["damage_control__hold", "heave_to__hold"])  # repairs 2, capped
+	check_eq(_of(ev, "repair", 0), [{"type": "repair", "tick": 0, "player": 0, "amount": 1, "hull": 12, "cause": "card"}],
+		"only 1 restored at the cap")
+	check(_of(ev, "damage", 0).is_empty(), "no damage event without damage")
+	var m2 = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
+	var ev2 := run_tick(m2, ["damage_control__hold", "heave_to__hold"])
+	check(_of(ev2, "repair", 0).is_empty(), "nothing restored at full hull: no event")
+	var m3 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
+	var ev3 := run_tick(m3, ["damage_control__hold", "heavy_broadside__hold"])  # 12 - 4 + 2
+	check_eq(_of(ev3, "damage", 0)[0]["hull"], 10, "damage event hull is after the repair")
+	check_eq(_of(ev3, "repair", 0)[0]["amount"], 2, "full 2 restored")
+	check_eq(_of(ev3, "repair", 0)[0]["hull"], 10, "repair event hull")
+	var dmg_at: int = ev3.find(_of(ev3, "damage", 0)[0])
+	var rep_at: int = ev3.find(_of(ev3, "repair", 0)[0])
+	check(dmg_at < rep_at, "damage event comes before the repair event")
+	return true

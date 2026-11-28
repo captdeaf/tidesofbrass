@@ -219,6 +219,35 @@ func test_replan_replaces_later_card() -> bool:
 	return true
 
 
+## Rules v0.22: using Change Orders is public (which slot), the card is not.
+func test_replan_slot_event_is_public_without_card() -> bool:
+	var m = _setup([[REPLAN, A, B], [C, D, ""]], [[REPLAN]])
+	m.resolve_turn()
+	check_eq(m.answer_choice(0, {"slot": 2, "card": E}), "", "replan accepted")
+	var ev: Array = m.resolve_turn()
+	check_eq(_first(ev, "replan_slot"), {"type": "replan_slot", "tick": 0, "player": 0, "slot": 2},
+		"public replan_slot event")
+	var theirs: Array = m.events_for(1, ev)
+	check_eq(_first(theirs, "replan_slot"), {"type": "replan_slot", "tick": 0, "player": 0, "slot": 2},
+		"the other player sees it")
+	check(not _types(theirs).has("replan"), "private replan event filtered out")
+	for e in theirs:
+		if e["type"] in ["replan_slot", "choice", "replan"]:
+			check(not e.has("card"), "no card id in %s" % e["type"])
+	check(_first(m.events_for(-1, ev), "replan_slot").size() > 0, "spectators see it too")
+	return true
+
+
+## Declining Change Orders emits no public event.
+func test_replan_decline_has_no_public_event() -> bool:
+	var m = _setup([[REPLAN, A, B], [C, D, ""]], [[REPLAN]])
+	m.resolve_turn()
+	m.answer_choice(0, {})
+	var ev: Array = m.resolve_turn()
+	check(not _types(ev).has("replan_slot"), "no replan_slot when declined")
+	return true
+
+
 func test_replan_fills_empty_slot() -> bool:
 	var m = _setup([[REPLAN, A, ""], [C, D, ""]], [[REPLAN]])
 	m.resolve_turn()
