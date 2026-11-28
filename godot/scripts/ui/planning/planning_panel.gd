@@ -26,7 +26,9 @@ extends Control
 ## "Your deck (N)" / "Your discard (N)" (RULES "What players can see") open a
 ## card browser: the deck's contents SORTED by card name (never draw order,
 ## from player_view(i).me.deck_cards) and the whole discard pile in order
-## (player_view(i).me.discard, top card last). Esc or the button closes it.
+## (player_view(i).me.discard, top card last and outlined). Esc or the
+## button closes it. Every player's discard is public (rules v0.24); other
+## players' piles open from the HUD strips (discard_browser.gd).
 ## Like the hand, it exists only while this player's plan request is open.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
@@ -601,7 +603,7 @@ func toggle_pile(which: String) -> void:
 		title = "Your deck: %d cards (sorted by name, not in draw order)" % ids.size()
 	elif which == "discard":
 		ids = me.get("discard", []).duplicate()
-		title = "Your discard: %d cards (oldest first, top card last)" % ids.size()
+		title = "Your discard: %d cards (bottom first, top card last, outlined)" % ids.size()
 	else:
 		close_pile()
 		return
@@ -609,16 +611,35 @@ func toggle_pile(which: String) -> void:
 	pile_shown = which
 	pile_cards = ids
 	_pile_title.text = title
-	for id in ids:
+	for k in range(ids.size()):
+		var id = ids[k]
 		var c: TextureRect = CardView.make(str(id), 112.0)
 		c.mouse_filter = Control.MOUSE_FILTER_STOP
 		c.tooltip_text = _card_name(str(id))
+		if which == "discard" and k == ids.size() - 1:
+			c.tooltip_text = "Top card: " + c.tooltip_text
+			c.add_child(_top_frame())
 		_pile_grid.add_child(c)
 	if ids.is_empty():
 		var l := Label.new()
 		l.text = "(empty)"
 		_pile_grid.add_child(l)
 	_pile_box.visible = true
+
+
+## Gold outline marking the top card of a discard pile.
+func _top_frame() -> Panel:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.border_color = UiTheme.ACCENT
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(6)
+	var f := Panel.new()
+	f.name = "TopFrame"
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	f.add_theme_stylebox_override("panel", sb)
+	f.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return f
 
 
 func close_pile() -> void:

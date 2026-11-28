@@ -518,7 +518,15 @@ func _choice_records(state: Dictionary) -> Array:
 func test_same_seed_same_answers_same_game() -> bool:
 	var kinds := {}
 	var total := 0
-	for match_seed in [2, 5, 6, 8, 10, 12]:
+	# The first six seeds always run; more are tried only until the games have
+	# exercised enough choices (how many each seed reaches depends on the rules,
+	# e.g. shorter games at 8 hull since v0.24).
+	var seeds: Array = [2, 5, 6, 8, 10, 12]
+	for extra in range(13, 40):
+		seeds.append(extra)
+	for match_seed in seeds:
+		if match_seed > 12 and total >= 10 and kinds.size() == 3:
+			break
 		var a := _play(match_seed)
 		var b := _play(match_seed)
 		var recs := _choice_records(a)

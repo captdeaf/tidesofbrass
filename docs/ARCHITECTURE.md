@@ -21,7 +21,7 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 | `hex.gd` | Static hex math: directions, distance, rotation, pixel conversion, `arc_cells()`, `bow_points_toward()` (Crossing the T, v0.21) |
 | `card_db.gd` | Loads `data/cards.json`; `get_card(id)`, `steps_for(maneuver)`, `starter_deck()`, `market_deck()` |
 | `board.gd` | Loads `data/board.json` + `data/maps/<name>.json`; terrain queries, home edges, seat sets |
-| `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, `played` (cards on the command mat this turn), coin, status effects; `discard_public` (which discard cards are publicly known; change the discard through `discard_add()`, `discard_add_hidden()`, `discard_take_top()`), `copy()` |
+| `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, `played` (cards on the command mat this turn), coin, status effects; `discard_add()` / `discard_take_top()` helpers (v0.24: the discard is fully public, so there is no `discard_public` tracking any more), `copy()` |
 | `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules; shared movement helpers (`make_order`, `walk_order`, `push_target`, `reef_hurts`, `drops_mine`, `brace_total`) and `preview_solo()` (behind `Match.preview_plan()`) |
 | `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history, the action log (`actions`, `from_actions`, `to_dict`); search support (`clone`, `public_holdings`, `clone_for`, `simulate_turn`) |
 
@@ -49,7 +49,7 @@ m.current_shopper()     # index or -1 when all done
 m.buy(i, row_index)     # returns "" or an error string
 m.buy_error(i, row_index)  # "" if buy() would succeed now, else buy()'s error; no side effects, not logged
 m.finish_shopping(i)    # returns "" or an error (market phase only)
-m.end_turn()            # clean-up: port repair, played cards + hand to discards, pass First Buyer
+m.end_turn()            # clean-up: played cards + hand to discards, pass First Buyer
 m.is_over(); m.winners()
 
 # UI helpers (read only: never change the match, never use m.rng)
@@ -127,21 +127,21 @@ Entries hold Vector2i; pass them through `Match.to_json_safe()` to send them.
 
 ## Player view
 
-`m.player_view(i) -> Dictionary` is the match as player i may see it, already JSON-safe (cells are `[q, r]`). `i = -1` is a spectator (no `me`, no private events). It never holds the seed, the RNG state, the action log, another player's hand, the card ids in another player's plan, deck order or discard below the top card, or another player's choice details. It changes nothing.
+`m.player_view(i) -> Dictionary` is the match as player i may see it, already JSON-safe (cells are `[q, r]`). `i = -1` is a spectator (no `me`, no private events). It never holds the seed, the RNG state, the action log, another player's hand, the card ids in another player's plan, deck order, or another player's choice details. Since v0.24 every discard pile is public in full. It changes nothing.
 
 | key | contents |
 |---|---|
 | `viewer` | i (or -1) |
 | `config` | the log's config entry **without `seed`** |
 | `turn`, `phase`, `phase_name`, `next_tick` (while choosing, else 0), `first_buyer`, `use_turn_limit`, `current_placer`, `placed`, `current_shopper`, `shopping_order` (market phase only), `is_over`, `winners` (only once over) | public turn state |
-| `players` | per player: `index, color, hull, alive, pos, facing, status` (evade / slowed / head_of_steam: all from revealed cards), `coin_earned, coin, played` (cards revealed this turn, on the command mat), `hand_size, deck_size, discard_size, discard_top` (top card or null), `slots_filled` (see below) |
+| `players` | per player: `index, color, hull, alive, pos, facing, status` (evade / slowed / head_of_steam: all from revealed cards), `coin_earned, coin, played` (cards revealed this turn, on the command mat), `hand_size, deck_size, discard_size, discard_top` (top card or null), `discard` (v0.24: the whole discard pile, Array of card ids, bottom to top), `slots_filled` (see below) |
 | `market_row`, `market_deck_size`, `market_discard` (full, public since v0.19), `scrapped_count` | market |
 | `mines` | `[{cell, armed, damage}]` (mine tokens are on the board) |
 | `choices` | while choosing: every open choice as `{player, tick, kind, card, answered}` only (the card that opened it was revealed) |
 | `history` | `events_for(i, m.history)` |
 | `me` (i >= 0) | `index, hand, plan` (own face-down cards), `deck_cards` (own deck contents **sorted**, never in draw order), `discard` (own, in order), `choice` (`choice_for(i)`, with its private `seen` / `answer`) |
 
-What counts as public follows RULES.md "What players can see": other players' discard piles show the **top card and the count**; your own discard is shown in full; the number of scrapped cards is public, which card is not; your own deck is shown sorted, never in draw order.
+What counts as public follows RULES.md "What players can see": every player's discard pile is shown **in full** (v0.24; was top card and count only); the number of scrapped cards is public, which card is not; your own deck is shown sorted, never in draw order.
 
 `slots_filled: [bool, bool, bool]` (every player's entry, the viewer's own included): slot s is `true` when `plan[s]` holds a card, whether still face down or already revealed (a revealed card is also in `played`), and `false` for a drift. It reads the current plan, so a Spy swap or Change Orders shows once the answers are applied (the next `resolve_turn()` call; held answers change nothing), consistent with the public `swap` event and the public `replan_slot` event (v0.22: using Change Orders is public, which slot but not which card; the `replan` event with the card stays private). All `false` after `start_turn()` until that player submits a plan, and again after `end_turn()`, which now empties every player's plan at clean-up (sunk players included). A submitted all-drift plan is also all `false`. Card ids of unrevealed slots never appear.
 
@@ -151,7 +151,7 @@ What counts as public follows RULES.md "What players can see": other players' di
 
 For bots that search (M3). None of these read or advance the original's `m.rng`; clones share the read-only `db` and `board` with the original (never change those).
 
-**`m.clone(with_history = false) -> Match`**: a full, independent deep copy: every player (deck, hand, discard and its `discard_public`, plan, played, coin, status), mines, market deck / row / discard, `scrapped` / `scrapped_by`, open choices (with their private `seen` / `answer`), phase, turn, First Buyer, `use_turn_limit`, shopping state and the **rng seed and state**, so the clone continues exactly like the original (same draws, same reshuffles). Changing either never changes the other. `history` is empty unless `with_history` is true or the game is over (`winners()` reads it); the clone records its own events from then on. `actions` is always **empty** and `replayable` is false: a clone is a scratch board, never a save (its `to_dict()` has `config: {}`).
+**`m.clone(with_history = false) -> Match`**: a full, independent deep copy: every player (deck, hand, discard, plan, played, coin, status), mines, market deck / row / discard, `scrapped` / `scrapped_by`, open choices (with their private `seen` / `answer`), phase, turn, First Buyer, `use_turn_limit`, shopping state and the **rng seed and state**, so the clone continues exactly like the original (same draws, same reshuffles). Changing either never changes the other. `history` is empty unless `with_history` is true or the game is over (`winners()` reads it); the clone records its own events from then on. `actions` is always **empty** and `replayable` is false: a clone is a scratch board, never a save (its `to_dict()` has `config: {}`).
 
 **`m.public_holdings(viewer) -> Array`**: for every player, what they are known to own, worked out only from public information: starter deck + buys + Boarding Party steals gained − steals lost − played market cards cleaned up to the market discard − Refit scraps (count public, identity hidden). One Dictionary per player index:
 
@@ -162,15 +162,15 @@ For bots that search (M3). None of these read or advance the original's `m.rng`;
 | `unknown_removed` | number of their scrapped cards whose identity the viewer doesn't know (0 for the viewer's own entry) |
 | `played` | cards on their command mat this turn (revealed) |
 | `hand_size`, `deck_size`, `discard_size`, `discard_top` | counts and the top card (id or null). The hand includes cards face down in later slots |
-| `discard_known` | one entry per discard card, bottom to top: the id where it is public, else null. Public: cards bought, stolen or played onto the pile (played starters at clean-up), and any card that has been the top card (a hand discarded at clean-up goes down as one stack, so only its last card shows; when a steal takes the top, the card below becomes public) |
-| `hidden` | `{id: count}` = `known_cards` − `played` − the public discard cards: the candidates for the hand, the deck and the hidden discard cards |
-| `hidden_count` | `hand_size + deck_size` + hidden discard cards. The candidates in `hidden` add up to `hidden_count + unknown_removed` |
-| viewer only | `hand`, `plan`, `deck_cards` (sorted, never in draw order), `discard` (in order), `scrapped` (own scraps) |
+| `discard` | the whole discard pile, bottom to top, for every player (v0.24: discards are public; replaces `discard_known`, which had nulls for hidden cards) |
+| `hidden` | `{id: count}` = `known_cards` − `played` − `discard`: the candidates for the hand and the deck |
+| `hidden_count` | `hand_size + deck_size`. The candidates in `hidden` add up to `hidden_count + unknown_removed` |
+| viewer only | `hand`, `plan`, `deck_cards` (sorted, never in draw order), `scrapped` (own scraps) |
 
-`viewer = -1` gives the public entry for everyone. Only `played`, `discard_known` and `discard_top` say where a card is; everything else in `hidden` may be in the hand, the deck or a hidden discard slot.
+`viewer = -1` gives the public entry for everyone. Only `played` and `discard` say where a card is; everything else in `hidden` may be in the hand or the deck.
 
 **`m.clone_for(viewer, rng, with_history = false) -> Match`** (determinization): a `clone()` in which everything `viewer` can't see is redealt at random using `rng` (the caller's generator, never `m.rng`), consistent with `public_holdings(viewer)`:
-- Other players: remove `unknown_removed` random candidates from `hidden` (their secret scraps; they also replace the real ids in the clone's `scrapped`), shuffle the rest and deal the hand, the deck and the hidden discard slots at their real sizes. The mat and every public discard card (top included) stay in place.
+- Other players: remove `unknown_removed` random candidates from `hidden` (their secret scraps; they also replace the real ids in the clone's `scrapped`), shuffle the rest and deal the hand and the deck at their real sizes. The mat and the whole discard pile (public) stay exactly as they are.
 - Their plans: revealed slots stay. While `PLANNING` the unrevealed slots are empty (not submitted: the bot samples them). While `CHOOSING`, an unrevealed slot that holds a card (public: `slots_filled`) gets a random card of the redealt hand, except that the card the viewer saw with Intercepted Signals in this pause stays in its slot (and in the hand). Their open choices are reset to unanswered (`answer` {}, Spy `seen` {} and stage `look`, Re-plan / Refit `cards` recomputed from the redealt hand). Sunk players' plans are emptied.
 - The viewer's own cards, plan and choice stay exact; only their deck **order** is reshuffled.
 - The market deck keeps its contents (they are public: every market card not in the row, the market discard or anyone's `known_cards`) and is reshuffled; row and market discard stay.
@@ -182,7 +182,7 @@ For bots that search (M3). None of these read or advance the original's `m.rng`;
 | key | meaning |
 |---|---|
 | `error` | `""`, or why the call was refused (not planning, wrong number of plans, a slot that is not 3 Strings, a card not in hand); then nothing changed and no other key is present |
-| `hull`, `hull_before`, `alive`, `pos`, `facing`, `coin_earned`, `coin` | per player index, after the turn (before shopping and the port buoy repair at `end_turn()`) |
+| `hull`, `hull_before`, `alive`, `pos`, `facing`, `coin_earned`, `coin` | per player index, after the turn (before shopping and `end_turn()`; v0.24: clean-up never changes hull) |
 | `damage_taken` | per player: sum of its `damage` events (after Brace / Evade; terrain, collisions and mines included) |
 | `damage_dealt` | per player: sum of the `hit` amounts it caused (before Brace / Evade) |
 | `sunk` | players that sank this turn; `game_over`, `winners` (`[]` unless over) |
@@ -325,6 +325,8 @@ Consequences for netcode (M4): only the authority (server or host) can hold and 
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
 
+v0.24: the `repair` event (added in v0.22) is gone. No card repairs and there is no port buoy, so the engine never emits it, in `resolve_turn()` events or in `history`; hull only ever goes down. `PlayerState.MAX_HULL` is 8 and the catch-up coin threshold is `Match.CATCH_UP_HULL` (4, a fixed number, not `MAX_HULL / 2`).
+
 **Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, the public `replan_slot` event already tells others which slot changed; for `scrap`, the public `scrapped` event tells them a card was scrapped). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
 
 | type | fields | meaning |
@@ -334,8 +336,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | `collision` | tick, players (sorted, 2 or more), cell, push | ships collided (damage arrives in `damage`). `push: false`: during movement; all `players` stopped short and `cell` is where the first of them tried to go. `push: true`: a current push was blocked by a ship or another push (v0.21); the pushed ships stay where they ended their move, and `cell` is the hex the first pushed ship was pushed toward. In a push collision a Ramming ship only deals ram damage to a ship in the hex ahead of its bow that it meets head-on (it is pushed bow-first into it, or that ship is pushed into it from there); others take 1. A Ramming ship that deals no ram damage in a collision takes the normal 1 (its once-per-tick self-damage only covers collisions where it rams). Chained pushes (A into B, B into C) form one collision |
 | `hit` | tick, source, target, amount, side ("port", "starboard", "board") | an attack landed (before brace/evade) |
 | `mine_hit` | tick, player, cell | a ship hit an armed mine (while moving or when pushed into it) |
-| `damage` | tick, player, amount, hull | total damage taken this tick after brace/evade (only when > 0), and hull after this tick's repairs, never below 0 (v0.22: the stored `players[i].hull` is never below 0 either; a repair is still added to the true total, so 1 hull - 4 + 2 sinks) |
-| `repair` | tick, player, amount, hull, cause (`"card"`) / turn, player, amount, hull, cause (`"port_buoy"`) | v0.22: hull actually restored (after the cap at full hull; only when > 0). Card repairs come in `resolve_turn()` events right after that tick's `damage` event (both carry the same final `hull`; for a ship still afloat, its hull after the damage alone was `hull - amount`). Port buoy repairs are history only (appended by `end_turn()`, no `tick`), so the UI never needs `MAX_HULL` |
+| `damage` | tick, player, amount, hull | total damage taken this tick after brace/evade (only when > 0), and hull after it, never below 0 (the stored `players[i].hull` is never below 0 either) |
 | `sink` | tick, player | a Flagship sank |
 | `mine_placed` | tick, cell | a mine was laid (arms next tick) |
 | `steal` | tick, player, from, card | Boarding Party took a card (all steals of a tick are applied together, after every `hit`). One boarder's steals are emitted, and land on its discard, in clockwise seat order from the boarder (`posmod(from - player, n)`), so the last one is its new top card |
@@ -364,7 +365,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
   "market":  [ { "id": "raking_pass_port__gp", "cost": 2, "coin": 1, "count": 1,
                  "action": { "type": "fire", "sides": ["port"], "damage": 2 }, ... } ] }
 ```
-Maneuver steps: `F` forward 1, `B` back 1, `L` turn 60° port, `R` turn 60° starboard. Action types: `none, fire, board, ram, mine, repair, brace, evade, head_of_steam, slingshot, spy, replan, scrap` (see `tools/export_data.py: parse_action`).
+Maneuver steps: `F` forward 1, `B` back 1, `L` turn 60° port, `R` turn 60° starboard. Action types: `none, fire, board, ram, mine, brace, evade, head_of_steam, slingshot, spy, replan, scrap` (see `tools/export_data.py: parse_action`).
 
 `board.json`: radius, directions, home cells per colour, seat sets per player count, player colours.
 `maps/<name>.json`: list of `{q, r, kind, dir}` terrain entries (`island, reef, current, trade, port`) plus the board image path.

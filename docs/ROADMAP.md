@@ -49,7 +49,7 @@ Designer decisions: bots never cheat at any level (only public info; hidden card
 |---|---|---|---|
 | R1: `Match.clone()`, `clone_for(viewer, rng)` (hidden cards redealt from public card tracking), fast unlogged turn simulation for search | rules-engine | Clone resolves identically; `clone_for` never exposes real hidden cards | Done |
 | A1: HeuristicBot (plan search vs sampled enemy plans, shop heuristic, choice answers); `sim.gd` bot type per seat + timing | ai-opponent | Beats RandomBot > 90% over 500 games | Done |
-| A2: Difficulty levels Easy / Normal / Hard by search width and sampling | ai-opponent | 3 levels with measured win rates | |
+| A2: Difficulty levels Easy / Normal / Hard by search width and sampling | ai-opponent | 3 levels with measured win rates | Done (v0.24, 2p, 200 games, no limit: Normal beats Easy 72% / loses 12.5%; Hard beats Normal 60.5% / loses 28%) |
 | A3: Balance report: seat win rates, game length, card buy and win-contribution rates, suggested changes | ai-opponent | `docs/balance/` report | |
 | U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | Done |
 | Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings | |
@@ -68,4 +68,4 @@ Designer decisions: bots never cheat at any level (only public info; hidden card
 |---|---|---|
 | Final art direction pass, audio, settings menu, tutorial | godot-ui + content-pipeline | Vertical slice |
 | Steam page assets and trailer capture from real playback | content-pipeline | Assets exported |
-| Build-your-own map (RULES Setup step 1): place port buoy, then islands, reefs, currents and trade buoys in turn; deferred from M2 by the designer | rules-engine + godot-ui | Players can build a map and play on it |
+| Build-your-own map (RULES Setup step 1): place islands, reefs, currents and trade buoys in turn (no port buoy since v0.24); deferred from M2 by the designer | rules-engine + godot-ui | Players can build a map and play on it |

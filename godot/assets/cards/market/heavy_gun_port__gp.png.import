@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cghh472ekghq"
-path="res://.godot/imported/damage_control__hold_2.png-4ebe5deb9a4d5fc825215f376a56dc1f.ctex"
+uid="uid://dv7h6hjvf8n5w"
+path="res://.godot/imported/heavy_gun_port__gp.png-59eb3e9f81996859513bd615ffe0773d.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/market/damage_control__hold_2.png"
-dest_files=["res://.godot/imported/damage_control__hold_2.png-4ebe5deb9a4d5fc825215f376a56dc1f.ctex"]
+source_file="res://assets/cards/market/heavy_gun_port__gp.png"
+dest_files=["res://.godot/imported/heavy_gun_port__gp.png-59eb3e9f81996859513bd615ffe0773d.ctex"]
 
 [params]
 

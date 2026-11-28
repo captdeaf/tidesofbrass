@@ -7,7 +7,8 @@ extends Control
 ##     body     shopping order (First Buyer token, done / shopping / waiting)
 ##              and the buys of this turn | 5 row slots (card, Buy button;
 ##              dimmed with the reason when unaffordable; empty slots) |
-##              the shopper's discard pile (bought cards fly there),
+##              the shopper's discard pile (bought cards fly there; click
+##              it to look through the whole pile: discard_requested(i)),
 ##              feedback / error text, Done shopping
 ##   Tab "Market (M)" (bottom left) when the drawer is closed: browse the row
 ##     and the market discard at any time (view only).
@@ -20,8 +21,12 @@ extends Control
 ##
 ## Seam: controller.shopping_requested(i) -> controller.buy(i, row) (any
 ## number of times) then controller.finish_shopping(i). Reads the match only
-## (public fields: market_row, market_deck, market_discard, coin, discard,
-## first_buyer, shopping_order(), current_shopper()). Never mutates it.
+## (public fields: market_row, market_deck, market_discard, coin,
+## first_buyer, shopping_order(), current_shopper()) and the shopper's
+## discard from player_view(shopper). Never mutates it.
+
+## Click on the shopper's discard pile: the DiscardBrowser opens it.
+signal discard_requested(player: int)
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
@@ -230,7 +235,9 @@ func _build_drawer() -> void:
 	right.add_child(ph)
 	_pile = CardView.make("", PILE_W)
 	_pile.name = "Pile"
-	_pile.mouse_filter = Control.MOUSE_FILTER_PASS
+	_pile.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_pile.gui_input.connect(_on_pile_input)
 	_pile.mouse_entered.connect(_on_pile_hover)
 	_pile.mouse_exited.connect(_hide_zoom)
 	ph.add_child(_pile)
@@ -626,12 +633,14 @@ func _fill_pile() -> void:
 		return
 	_pile_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_pile.visible = true
-	var p = m.players[shopper]
-	_pile_title.text = "%s's discard pile" % p.color
-	# The top of a discard pile is public (player_view.discard_top).
-	_pile.card_id = p.discard[p.discard.size() - 1] if not p.discard.is_empty() else ""
+	# Every discard pile is public (rules v0.24, player_view players[i].discard).
+	var p: Dictionary = m.player_view(shopper)["players"][shopper]
+	var pile: Array = p.get("discard", [])
+	_pile_title.text = "%s's discard pile" % p["color"]
+	_pile.card_id = str(pile[pile.size() - 1]) if not pile.is_empty() and pile[-1] != null else ""
 	_pile.tooltip_text = ""
-	_pile_count.text = "%d card%s" % [p.discard.size(), "" if p.discard.size() == 1 else "s"]
+	_pile_count.text = "%d card%s
+(click to look through)" % [pile.size(), "" if pile.size() == 1 else "s"]
 
 
 # ---------------------------------------------------------------- buying
@@ -740,6 +749,14 @@ func _on_dim_input(e: InputEvent) -> void:
 func _on_pile_hover() -> void:
 	if _pile.card_id != "":
 		_show_zoom(_pile.card_id, _pile)
+
+
+func _on_pile_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and shopper >= 0:
+		_hide_zoom()
+		discard_requested.emit(shopper)
+		if is_inside_tree():
+			accept_event()
 
 
 func _close_discard() -> void:

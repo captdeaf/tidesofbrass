@@ -96,13 +96,13 @@ func test_move_push_blocked_island_and_edge() -> bool:
 	ev = run_tick(m, ["", HOLD])
 	check_eq(_move_of(ev, 0)["push_blocked"], "island", "island stopped the push")
 	check_eq(_move_of(ev, 0)["pushed"], false, "not pushed")
-	check_eq(m.players[0].hull, 11, "took 1")
+	check_eq(m.players[0].hull, 7, "took 1")
 	# Board edge stops the push.
 	m = duel(Vector2i(0, -6), 0, FAR, 0)
 	m.board.terrain[Vector2i(0, -7)] = {"kind": "current", "dir": 0}
 	ev = run_tick(m, ["", HOLD])
 	check_eq(_move_of(ev, 0)["push_blocked"], "edge", "edge stopped the push")
-	check_eq(m.players[0].hull, 11, "took 1")
+	check_eq(m.players[0].hull, 7, "took 1")
 	# A push stopped by another ship (push collision) is not push_blocked.
 	m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
 	m.board.terrain[Vector2i(0, -1)] = {"kind": "current", "dir": 2}
@@ -125,8 +125,8 @@ func test_move_push_blocked_island_ship_also_hit_by_push() -> bool:
 	m.board.terrain[Vector2i(1, -1)] = {"kind": "current", "dir": 1}  # B -> (2,-2)
 	m.board.terrain[Vector2i(2, -2)] = {"kind": "island", "dir": 0}
 	var ev := run_tick(m, ["", HOLD])
-	check_eq(m.players[1].hull, 10, "B: island 1 + collision 1")
-	check_eq(m.players[0].hull, 11, "A: collision 1")
+	check_eq(m.players[1].hull, 6, "B: island 1 + collision 1")
+	check_eq(m.players[0].hull, 7, "A: collision 1")
 	check_eq(_move_of(ev, 1)["push_blocked"], "island", "B's push stopped by the island")
 	check_eq(_move_of(ev, 1)["pushed"], false, "B not pushed")
 	check_eq(_move_of(ev, 0)["push_blocked"], "", "A stopped by a ship, not terrain")

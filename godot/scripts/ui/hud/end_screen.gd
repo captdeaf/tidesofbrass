@@ -3,6 +3,8 @@ extends Control
 ## fate, turns played, and Rematch / Main menu buttons. "View board" hides the
 ## overlay so the final position can be inspected; "Results" brings it back.
 ## Reads public state only (player_view(-1)). The HUD owns the actions.
+## Each player's row has a "Discard (N)" button (discard piles are public,
+## rules v0.24): it emits discard_pressed(i) and the HUD opens the pile.
 ## Use via: const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
@@ -11,6 +13,7 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 
 signal rematch_pressed
 signal menu_pressed
+signal discard_pressed(player: int)
 
 var _dim: ColorRect
 var _panel: PanelContainer
@@ -53,7 +56,7 @@ func _init() -> void:
 	v.add_child(_sub)
 	v.add_child(HSeparator.new())
 	_grid = GridContainer.new()
-	_grid.columns = 4
+	_grid.columns = 5
 	_grid.add_theme_constant_override("h_separation", 18)
 	_grid.add_theme_constant_override("v_separation", 6)
 	v.add_child(_grid)
@@ -112,7 +115,7 @@ func show_results(view: Dictionary, names: Array, sunk_turn: Dictionary, by_limi
 	for c in _grid.get_children():
 		_grid.remove_child(c)
 		c.queue_free()
-	for h in ["Player", "Hull", "", "Result"]:
+	for h in ["Player", "Hull", "", "Result", "Discard pile"]:
 		var l := Label.new()
 		l.text = h
 		l.add_theme_font_size_override("font_size", 17)
@@ -145,6 +148,15 @@ func show_results(view: Dictionary, names: Array, sunk_turn: Dictionary, by_limi
 		else:
 			res.text = "Afloat"
 		_grid.add_child(res)
+		var db := Button.new()
+		db.name = "Discard%d" % i
+		var nd := int(p.get("discard_size", 0))
+		db.text = "Discard (%d)" % nd
+		db.tooltip_text = "Look through this player's discard pile"
+		db.focus_mode = Control.FOCUS_NONE
+		db.add_theme_font_size_override("font_size", 17)
+		db.pressed.connect(func(): discard_pressed.emit(i))
+		_grid.add_child(db)
 	visible = true
 	_set_open(true)
 	rematch_button.grab_focus.call_deferred()

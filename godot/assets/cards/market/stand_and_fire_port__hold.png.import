@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://del1ja7xmd83o"
-path="res://.godot/imported/terrain_port.png-d2272cfc62e0e1e1ef610cc2bf15009f.ctex"
+uid="uid://cp0jiiofuenue"
+path="res://.godot/imported/stand_and_fire_port__hold.png-59256942c2a12e772f9703844e16ca23.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tokens/terrain_port.png"
-dest_files=["res://.godot/imported/terrain_port.png-d2272cfc62e0e1e1ef610cc2bf15009f.ctex"]
+source_file="res://assets/cards/market/stand_and_fire_port__hold.png"
+dest_files=["res://.godot/imported/stand_and_fire_port__hold.png-59256942c2a12e772f9703844e16ca23.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c1ihwymaakue1"
-path="res://.godot/imported/damage_control__hold.png-6381978360838acf55a8e8f32e08fc44.ctex"
+uid="uid://ct3xwrrknq75f"
+path="res://.godot/imported/stand_and_fire_starboard__hold.png-3286e1dcb0b6e945e27c44c2a5a20b6c.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/market/damage_control__hold.png"
-dest_files=["res://.godot/imported/damage_control__hold.png-6381978360838acf55a8e8f32e08fc44.ctex"]
+source_file="res://assets/cards/market/stand_and_fire_starboard__hold.png"
+dest_files=["res://.godot/imported/stand_and_fire_starboard__hold.png-3286e1dcb0b6e945e27c44c2a5a20b6c.ctex"]
 
 [params]
 

@@ -9,6 +9,7 @@ extends "res://tests/test_case.gd"
 const GameController = preload("res://scripts/ui/game/game_controller.gd")
 const PlanPreview = preload("res://scripts/ui/board/plan_preview.gd")
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
+const PlayerState = preload("res://scripts/core/player_state.gd")
 const PANELS := {
 	"Hud": "res://scenes/game/hud.tscn",
 	"PlanningPanel": "res://scenes/game/planning_panel.tscn",
@@ -567,5 +568,103 @@ func test_ui_hover_state_never_reads_the_resolved_match() -> bool:
 	ctrl.playback_view = {}
 	check_eq(pb.hover_state(), {}, "back to the match after playback")
 	pb.free()
+	r.free_all()
+	return true
+
+
+# ---------------------------------------------------------------- v0.24: hull 8, no repairs
+
+## Hull pips in the player strips and on the end screen come from
+## PlayerState.MAX_HULL (8 in v0.24), never a hard-coded 12.
+func test_ui_hull_pips_follow_max_hull() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	ctrl.start()
+	var hud = r.panels["Hud"]
+	hud._refresh()
+	var m = ctrl.m
+	check_eq(hud._strips.size(), m.players.size(), "one strip per player")
+	for i in range(m.players.size()):
+		var pips = hud._strips[i]._hull
+		check_eq(pips.count, PlayerState.MAX_HULL, "strip %d: MAX_HULL pips" % i)
+		check_eq(pips.filled, m.players[i].hull, "strip %d: filled = hull" % i)
+		check_eq(m.players[i].hull, PlayerState.MAX_HULL, "starts at full hull")
+	m.players[1].hull = 3   # unlogged test edit: a damaged ship on the end screen
+	var v: Dictionary = m.player_view(-1)
+	var end = hud.end_screen()
+	end.show_results(v, ["Red", "Blue"], {}, false, [Color.RED, Color.BLUE])
+	var rows := 0
+	for c in end._grid.get_children():
+		if c.get_script() == hud._strips[0]._hull.get_script():
+			check_eq(c.count, PlayerState.MAX_HULL, "end screen: MAX_HULL pips")
+			rows += 1
+	check_eq(rows, 2, "one pip row per player on the end screen")
+	r.free_all()
+	return true
+
+
+## Repairs and the port buoy are gone (v0.24). A stray `repair` event, or any
+## unknown event type, is ignored by the log, the HUD and the playback grouping.
+func test_ui_unknown_and_repair_events_are_ignored() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	ctrl.start()
+	var hud = r.panels["Hud"]
+	var odd := [
+		{"type": "repair", "player": 0, "amount": 2, "hull": 8, "cause": "port_buoy"},
+		{"type": "repair", "player": 1, "amount": 1, "hull": 7, "tick": 0},
+		{"type": "brand_new_thing", "player": 0, "tick": 1},
+		{"type": "no_player_field"},
+	]
+	var before: String = hud.log_text()
+	hud._on_events(odd)
+	check_eq(hud.log_text(), before, "no log lines for repair / unknown events")
+	check(not hud.log_text().to_lower().contains("buoy"), "no port buoy text")
+	for e in odd:
+		check_eq(hud._log.describe(e), "", "describe() skips %s" % e["type"])
+	# The HUD's playback tick-down ignores them too.
+	ctrl.playback_view = ctrl.m.player_view(-1)
+	for e in odd:
+		hud._on_playback_shown(e)
+	for p in hud.shown_view()["players"]:
+		check_eq(int(p["hull"]), PlayerState.MAX_HULL, "hull untouched by a repair event")
+	ctrl.playback_view = {}
+	# Playback: grouping never chokes on unknown types.
+	var pb = load("res://scenes/game/playback.tscn").instantiate()
+	pb._ready()
+	pb.setup(ctrl, r.board)
+	var groups: Array = pb._group_by_tick(odd)
+	var n := 0
+	for g in groups:
+		n += g["events"].size()
+	check_eq(n, odd.size(), "every event grouped, none dropped or crashed")
+	pb.free()
+	r.free_all()
+	return true
+
+
+## A full 53-card market discard and the new fire cards fit the market
+## browser and the deck viewer (scrolling grids, every card drawn).
+func test_ui_big_market_discard_and_new_cards() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	var market_ids: Array = m.db.market_ids.duplicate()
+	check(market_ids.size() >= 53, "53 market cards in the data (got %d)" % market_ids.size())
+	ctrl.start()
+	m.market_discard = market_ids.duplicate()   # unlogged test edit
+	var mp = r.panels["MarketPanel"]
+	mp._open_discard()
+	check_eq(mp._grid.get_child_count(), market_ids.size(), "every discard card in the browser")
+	check(mp._scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "browser scrolls vertically only")
+	for c in mp._grid.get_children():
+		check(c.texture != null, "card art loaded: %s" % c.card_id)
+	mp._close_discard()
+	ctrl.handoff_done(0)
+	var pp = r.planning()
+	m.players[0].discard = market_ids.duplicate()
+	pp.toggle_pile("discard")
+	check_eq(pp._pile_grid.get_child_count(), market_ids.size(), "every card in the deck viewer")
+	pp.close_pile()
 	r.free_all()
 	return true

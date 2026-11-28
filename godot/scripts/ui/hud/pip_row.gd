@@ -1,15 +1,16 @@
 extends Control
 ## A row of small boxes, the first `filled` of `count` drawn solid.
-## Used for the hull track (12 pips, coloured like the command mat: cream
-## boxes with a seat-colour border, solid seat colour while the hull holds)
-## and for the three tick slots. Pure drawing, no game logic.
+## Used for the hull track (PlayerState.MAX_HULL pips, set by the caller;
+## coloured like the command mat: cream boxes with a seat-colour border, solid
+## seat colour while the hull holds) and for the three tick slots.
+## Pure drawing, no game logic.
 ## Use via: const PipRow = preload("res://scripts/ui/hud/pip_row.gd")
 
-var count := 12:
+var count := 0:
 	set(v):
 		count = v
 		_resize()
-var filled := 12:
+var filled := 0:
 	set(v):
 		if filled != v:
 			filled = v

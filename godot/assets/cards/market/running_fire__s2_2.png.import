@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://t2etclmkijwy"
-path="res://.godot/imported/deck_market_9x5_45cards.png-1505213b0d7f61e8f7174067a5fe9d13.ctex"
+uid="uid://dctper6c5gk6n"
+path="res://.godot/imported/running_fire__s2_2.png-769129dded60373a2af79abb05fd25b2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/deck_market_9x5_45cards.png"
-dest_files=["res://.godot/imported/deck_market_9x5_45cards.png-1505213b0d7f61e8f7174067a5fe9d13.ctex"]
+source_file="res://assets/cards/market/running_fire__s2_2.png"
+dest_files=["res://.godot/imported/running_fire__s2_2.png-769129dded60373a2af79abb05fd25b2.ctex"]
 
 [params]
 

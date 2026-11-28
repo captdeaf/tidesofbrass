@@ -7,7 +7,7 @@ extends RefCounted
 ##   1 Reveal  2 Move (simultaneous: steps and collisions, terrain, then all
 ##   current pushes together)  3 Act (simultaneous, from post-move positions;
 ##   Boarding Party steals applied together)  4 Apply damage together
-##   (attacks minus Evade/Smoke, Brace halves, repairs, then sink check)
+##   (attacks minus Evade/Smoke, Brace halves, then sink check)
 ##   5 Delayed effects (mines arm, evade/smoke tick down)
 ## Use via: const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
@@ -94,7 +94,6 @@ static func resolve_tick(m, tick: int) -> Array:
 			"pushed": bool(mv.get("pushed", false)), "push_blocked": str(mv.get("push_blocked", ""))})
 
 	# ---------- 3. Act ----------
-	var repairs := {}
 	var braced := {}
 	var new_mines: Array = []
 	var steals: Array = []   # [thief index, victim index], applied together after Act
@@ -131,8 +130,6 @@ static func resolve_tick(m, tick: int) -> Array:
 				# started. A mine may be dropped under another ship.
 				if drops_mine(board, start, p.pos):
 					new_mines.append({"cell": start, "damage": int(a["damage"])})
-			"repair":
-				repairs[p.index] = int(repairs.get(p.index, 0)) + int(a["amount"])
 			"brace":
 				braced[p.index] = true
 			"evade":
@@ -154,8 +151,8 @@ static func resolve_tick(m, tick: int) -> Array:
 	_apply_steals(m, steals, events, tick)
 
 	# ---------- 4. Apply damage together ----------
-	# Each attack minus Evade/Smoke, then Brace halves the total, then
-	# repairs; the sink check comes after (a repair can save a ship).
+	# Each attack minus Evade/Smoke, then Brace halves the total; the sink
+	# check comes after every ship has taken its damage.
 	for p in live:
 		var reduce := 0
 		var ev: Array = p.status.get("evade", [])
@@ -169,21 +166,10 @@ static func resolve_tick(m, tick: int) -> Array:
 			total += amount
 		if braced.get(p.index, false):
 			total = brace_total(total)
-		# Damage first, then the repair (capped at full hull). The running
-		# total may dip below 0 (a repair is added to the true total, so it
-		# can't save a ship knocked further below 0 than it repairs), but the
-		# stored and reported hull is never below 0.
-		var h: int = p.hull - total
-		var restored := 0
-		if repairs.has(p.index):
-			restored = maxi(0, mini(PlayerState.MAX_HULL, h + int(repairs[p.index])) - h)
-			h += restored
-		p.hull = maxi(0, h)
+		# The stored and reported hull is never below 0.
+		p.hull = maxi(0, p.hull - total)
 		if total > 0:
 			events.append({"type": "damage", "tick": tick, "player": p.index, "amount": total, "hull": p.hull})
-		if restored > 0:
-			events.append({"type": "repair", "tick": tick, "player": p.index, "amount": restored,
-				"hull": p.hull, "cause": "card"})
 	for p in live:
 		if p.hull <= 0 and p.alive:
 			p.alive = false

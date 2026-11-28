@@ -4,14 +4,14 @@ extends "res://tests/test_case.gd"
 func test_broadside_hits_ship_in_arc() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, -1), 0)
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"])
-	check_eq(m.players[1].hull, 8, "heavy broadside deals 4")
+	check_eq(m.players[1].hull, 4, "heavy broadside deals 4")
 	return true
 
 
 func test_broadside_misses_ship_dead_ahead() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -2), 0)
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"])
-	check_eq(m.players[1].hull, 12, "bow is a blind spot")
+	check_eq(m.players[1].hull, 8, "bow is a blind spot")
 	return true
 
 
@@ -19,7 +19,7 @@ func test_brace_halves_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, -1), 0)
 	run_tick(m, ["heavy_broadside__hold", "feint__rev"])  # feint reverses to (2,0), still in arc
 	check_eq(m.players[1].pos, Vector2i(2, 0), "feint moved back")
-	check_eq(m.players[1].hull, 10, "4 halved to 2")
+	check_eq(m.players[1].hull, 6, "4 halved to 2")
 	return true
 
 
@@ -27,7 +27,7 @@ func test_evade_reduces_each_attack_and_expires() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, -1), 0)
 	m.players[1].status["evade"] = [1]
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"])
-	check_eq(m.players[1].hull, 9, "4 minus 1")
+	check_eq(m.players[1].hull, 5, "4 minus 1")
 	check(not m.players[1].status.has("evade"), "evade used up")
 	return true
 
@@ -36,17 +36,17 @@ func test_crossing_the_t_bow_bonus() -> bool:
 	# Shooter ends at (0,-1) facing 5; (2,-3) is in its starboard arc.
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, -3), 4)  # target bow points at shooter
 	run_tick(m, ["crossing_the_t__gp", "heave_to__hold"])
-	check_eq(m.players[1].hull, 8, "bow pointing at shooter takes 4")
+	check_eq(m.players[1].hull, 4, "bow pointing at shooter takes 4")
 	var m2 = duel(Vector2i.ZERO, 0, Vector2i(2, -3), 0)
 	run_tick(m2, ["crossing_the_t__gp", "heave_to__hold"])
-	check_eq(m2.players[1].hull, 10, "otherwise takes 2")
+	check_eq(m2.players[1].hull, 6, "otherwise takes 2")
 	return true
 
 
 func test_chain_shot_slows_later_ticks() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -1), 0)
 	run_tick(m, ["chain_shot__hp", "heave_to__hold"], 0)
-	check_eq(m.players[1].hull, 11, "1 damage")
+	check_eq(m.players[1].hull, 7, "1 damage")
 	check(m.players[1].status.get("slowed", false), "target slowed")
 	run_tick(m, ["", "full_ahead__s2"], 1)
 	check_eq(m.players[1].pos, Vector2i(0, -2), "full ahead became straight 1")
@@ -57,8 +57,8 @@ func test_ramming_speed() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -2), 0)
 	run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "rammer stops before the target")
-	check_eq(m.players[1].hull, 8, "rammed ship takes 4")
-	check_eq(m.players[0].hull, 11, "rammer takes 1")
+	check_eq(m.players[1].hull, 4, "rammed ship takes 4")
+	check_eq(m.players[0].hull, 7, "rammer takes 1")
 	return true
 
 
@@ -66,7 +66,7 @@ func test_boarding_party_damages_and_steals() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
 	m.players[1].discard = ["bear_to_port__gp"]
 	run_tick(m, ["boarding_party__gp", "heave_to__hold"])
-	check_eq(m.players[1].hull, 11, "1 damage")
+	check_eq(m.players[1].hull, 7, "1 damage")
 	check(m.players[0].discard.has("bear_to_port__gp"), "card stolen")
 	check(m.players[1].discard.is_empty(), "victim lost it")
 	return true
@@ -76,19 +76,11 @@ func test_mine_arms_on_the_next_tick() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, 3), 0)
 	run_tick(m, ["lay_mines__gp", "full_ahead__s2"], 0)
 	check(m.mines.has(Vector2i.ZERO), "mine placed in the hex left behind")
-	check_eq(m.players[1].hull, 12, "no damage yet")
+	check_eq(m.players[1].hull, 8, "no damage yet")
 	run_tick(m, ["", ""], 1)
 	check_eq(m.players[1].pos, Vector2i.ZERO, "drifted onto the mine")
-	check_eq(m.players[1].hull, 9, "mine deals 3")
+	check_eq(m.players[1].hull, 5, "mine deals 3")
 	check(not m.mines.has(Vector2i.ZERO), "mine is used up")
-	return true
-
-
-func test_repair_caps_at_max_hull() -> bool:
-	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
-	m.players[0].hull = 11
-	run_tick(m, ["damage_control__hold", "heave_to__hold"])
-	check_eq(m.players[0].hull, 12, "capped at 12")
 	return true
 
 
@@ -111,8 +103,8 @@ func test_boarding_parties_steal_simultaneously() -> bool:
 	run_tick(m, ["boarding_party__gp", "boarding_party__gs"])  # end (0,-1) and (1,-1): adjacent
 	check_eq(m.players[0].discard, ["heave_to__hold"], "p0 took p1's top card")
 	check_eq(m.players[1].discard, ["full_ahead__s2"], "p1 took p0's top card")
-	check_eq(m.players[0].hull, 11, "p0 boarded")
-	check_eq(m.players[1].hull, 11, "p1 boarded")
+	check_eq(m.players[0].hull, 7, "p0 boarded")
+	check_eq(m.players[1].hull, 7, "p1 boarded")
 	return true
 
 
@@ -125,8 +117,8 @@ func test_boarding_party_hits_every_adjacent_enemy() -> bool:
 	m.players[1].discard = ["heave_to__hold"]
 	m.players[2].discard = ["full_ahead__s2"]
 	var events := run_tick(m, ["boarding_party__gp", "heave_to__hold", "heave_to__hold"])
-	check_eq(m.players[1].hull, 11, "p1 boarded")
-	check_eq(m.players[2].hull, 11, "p2 boarded")
+	check_eq(m.players[1].hull, 7, "p1 boarded")
+	check_eq(m.players[2].hull, 7, "p2 boarded")
 	check_eq(m.players[0].discard, ["heave_to__hold", "full_ahead__s2"], "one card from each, clockwise from the boarder")
 	check_eq(events.filter(func(e): return e["type"] == "steal").size(), 2, "two steal events")
 	return true
@@ -140,7 +132,7 @@ func test_two_boarders_on_one_ship_steal_nothing() -> bool:
 	m.place(2, Vector2i(0, -2), 3)      # Gentle Starboard -> (0,-1)
 	m.players[0].discard = ["heave_to__hold"]
 	run_tick(m, ["heave_to__hold", "boarding_party__gp", "boarding_party__gs"])
-	check_eq(m.players[0].hull, 10, "boarded twice")
+	check_eq(m.players[0].hull, 6, "boarded twice")
 	check_eq(m.players[0].discard, ["heave_to__hold"], "contested card stays")
 	check(m.players[1].discard.is_empty() and m.players[2].discard.is_empty(), "neither boarder gets it")
 	return true
@@ -161,7 +153,7 @@ func test_crossing_the_t_bow_points_toward_shooter() -> bool:
 		var m = duel(Vector2i(0, 1), 0, c[0], c[1])
 		run_tick(m, ["crossing_the_t__gp", "heave_to__hold"])
 		check_eq(m.players[0].pos, Vector2i.ZERO, "shooter position")
-		check_eq(m.players[1].hull, 12 - int(c[2]), "target at %s facing %d takes %d" % [str(c[0]), c[1], c[2]])
+		check_eq(m.players[1].hull, 8 - int(c[2]), "target at %s facing %d takes %d" % [str(c[0]), c[1], c[2]])
 	return true
 
 
@@ -170,7 +162,7 @@ func test_chain_shot_reduced_to_zero_still_slows() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -1), 0)
 	m.players[1].status["evade"] = [1]
 	run_tick(m, ["chain_shot__hp", "heave_to__hold"])
-	check_eq(m.players[1].hull, 12, "1 - 1 = 0 damage")
+	check_eq(m.players[1].hull, 8, "1 - 1 = 0 damage")
 	check(m.players[1].status.get("slowed", false), "still slowed")
 	return true
 
@@ -182,24 +174,7 @@ func test_brace_and_evade_reduce_then_halve() -> bool:
 	m.players[1].status["evade"] = [2]
 	run_tick(m, ["heavy_broadside__hold", "feint__rev"])
 	check_eq(m.players[1].pos, Vector2i(2, 0), "still in the arc")
-	check_eq(m.players[1].hull, 11, "(4 - 2) / 2 = 1")
-	return true
-
-
-## Ruling A4: damage, then repair, then the sink check.
-func test_repair_applies_before_sink_check() -> bool:
-	var m = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	m.players[0].hull = 3
-	run_tick(m, ["damage_control__hold", "heavy_broadside__hold"])
-	check_eq(m.players[0].hull, 1, "3 - 4 + 2 = 1")
-	check(m.players[0].alive, "repair kept it afloat")
-	var m2 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	m2.players[0].hull = 2
-	run_tick(m2, ["damage_control__hold", "heavy_broadside__hold"])
-	check(not m2.players[0].alive, "2 - 4 + 2 = 0 sinks")
-	var m3 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	run_tick(m3, ["damage_control__hold", "heavy_broadside__hold"])
-	check_eq(m3.players[0].hull, 10, "full hull: 12 - 4 + 2 = 10 (no repair wasted on the cap)")
+	check_eq(m.players[1].hull, 7, "(4 - 2) / 2 = 1")
 	return true
 
 
@@ -214,16 +189,8 @@ func _raking(card: String) -> Array:
 
 
 func test_raking_pass_fires_one_side_only() -> bool:
-	check_eq(_raking("raking_pass_starboard__gp"), [10, 12], "starboard only")
-	check_eq(_raking("raking_pass_port__gp"), [12, 10], "port only")
-	return true
-
-
-func test_patch_the_hull_repairs_one() -> bool:
-	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
-	m.players[0].hull = 8
-	run_tick(m, ["patch_the_hull__gp", "heave_to__hold"])
-	check_eq(m.players[0].hull, 9, "repairs 1")
+	check_eq(_raking("raking_pass_starboard__gp"), [6, 8], "starboard only")
+	check_eq(_raking("raking_pass_port__gp"), [8, 6], "port only")
 	return true
 
 
@@ -246,7 +213,7 @@ func test_lay_mines_under_another_ship() -> bool:
 	check_eq(m.players[1].pos, Vector2i.ZERO, "p1 moved into the hex p0 left")
 	check(m.mines.has(Vector2i.ZERO), "mine dropped under p1")
 	run_tick(m, ["heave_to__hold", "heave_to__hold"], 1)
-	check_eq(m.players[1].hull, 12, "a ship already on the mine is not hurt")
+	check_eq(m.players[1].hull, 8, "a ship already on the mine is not hurt")
 	check(m.mines.has(Vector2i.ZERO), "mine still there")
 	return true
 
@@ -303,46 +270,94 @@ func test_damage_event_hull_never_below_zero() -> bool:
 	check_eq(m.players[0].hull, 0, "stored hull 0")
 	check(not m.players[0].alive, "sank")
 	check_eq(m.player_view(1)["players"][0]["hull"], 0, "player view shows 0")
-	# A repair is added to the true total, not to a hull already clamped at 0.
-	var m2 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	m2.players[0].hull = 1
-	var ev2 := run_tick(m2, ["damage_control__hold", "heavy_broadside__hold"])  # 1 - 4 + 2 = -1
-	check(not m2.players[0].alive, "repair can't save it")
-	check_eq(_of(ev2, "damage", 0)[0]["hull"], 0, "hull clamped at 0 after the repair")
-	check_eq(_of(ev2, "repair", 0)[0]["hull"], 0, "repair event hull clamped too")
-	check_eq(_of(ev2, "repair", 0)[0]["amount"], 2, "the repair still restored 2 of the true total")
 	return true
 
 
-## Rules v0.23 (made explicit): damage and repair in a tick are added to the
-## true total; the hull does not stop at 0 before the repair. 1 - 4 + 2 = -1.
-func test_damage_below_zero_then_repair_still_sinks() -> bool:
-	var m = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	m.players[0].hull = 1
-	var ev := run_tick(m, ["damage_control__hold", "heavy_broadside__hold"])  # takes 4, repairs 2
-	check(not m.players[0].alive, "1 - 4 + 2 = -1: sinks")
-	check_eq(m.players[0].hull, 0, "stored hull 0")
-	check_eq(_of(ev, "sink", 0).size(), 1, "sink event")
-	return true
+# ---------------------------------------------------------------- v0.24 Gunnery cards
 
-
-## Card repairs emit a repair event with the hull actually restored.
-func test_repair_event_reports_actual_amount() -> bool:
+## v0.24: no card repairs any more, so a tick never emits a repair event and a
+## damaged ship that holds stays damaged.
+func test_no_card_repairs_hull() -> bool:
+	var db = load("res://scripts/core/card_db.gd").load_default()
+	for id in db.cards:
+		check(db.get_card(id)["action"]["type"] != "repair", "%s is not a repair card" % id)
 	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
-	m.players[0].hull = 11
-	var ev := run_tick(m, ["damage_control__hold", "heave_to__hold"])  # repairs 2, capped
-	check_eq(_of(ev, "repair", 0), [{"type": "repair", "tick": 0, "player": 0, "amount": 1, "hull": 12, "cause": "card"}],
-		"only 1 restored at the cap")
-	check(_of(ev, "damage", 0).is_empty(), "no damage event without damage")
-	var m2 = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
-	var ev2 := run_tick(m2, ["damage_control__hold", "heave_to__hold"])
-	check(_of(ev2, "repair", 0).is_empty(), "nothing restored at full hull: no event")
-	var m3 = duel(Vector2i(2, -1), 0, Vector2i.ZERO, 0)
-	var ev3 := run_tick(m3, ["damage_control__hold", "heavy_broadside__hold"])  # 12 - 4 + 2
-	check_eq(_of(ev3, "damage", 0)[0]["hull"], 10, "damage event hull is after the repair")
-	check_eq(_of(ev3, "repair", 0)[0]["amount"], 2, "full 2 restored")
-	check_eq(_of(ev3, "repair", 0)[0]["hull"], 10, "repair event hull")
-	var dmg_at: int = ev3.find(_of(ev3, "damage", 0)[0])
-	var rep_at: int = ev3.find(_of(ev3, "repair", 0)[0])
-	check(dmg_at < rep_at, "damage event comes before the repair event")
+	m.players[0].hull = 5
+	var ev := run_tick(m, ["stand_and_fire_port__hold", "heave_to__hold"])
+	check_eq(m.players[0].hull, 5, "hull unchanged")
+	check(not ev.any(func(e): return e["type"] == "repair"), "no repair event")
+	return true
+
+
+## Stand and Fire Port holds and fires 3 at the port side only. Shooter at the
+## origin facing N: (-2,1) is in its port arc, (2,-1) in its starboard arc.
+func test_stand_and_fire_holds_and_fires_one_side() -> bool:
+	var m = Match.create(3, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(-2, 1), 0)
+	m.place(2, Vector2i(2, -1), 0)
+	var ev := run_tick(m, ["stand_and_fire_port__hold", "heave_to__hold", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i.ZERO, "held position")
+	check_eq(m.players[0].facing, 0, "held facing")
+	check_eq(m.players[1].hull, 5, "port target takes 3")
+	check_eq(m.players[2].hull, 8, "starboard ship untouched")
+	var hits: Array = ev.filter(func(e): return e["type"] == "hit")
+	check_eq(hits, [{"type": "hit", "tick": 0, "source": 0, "target": 1, "amount": 3, "side": "port"}], "one port hit")
+	var m2 = Match.create(3, "blank", 7)
+	m2.place(0, Vector2i.ZERO, 0)
+	m2.place(1, Vector2i(-2, 1), 0)
+	m2.place(2, Vector2i(2, -1), 0)
+	run_tick(m2, ["stand_and_fire_starboard__hold", "heave_to__hold", "heave_to__hold"])
+	check_eq([m2.players[1].hull, m2.players[2].hull], [8, 5], "starboard version hits the other side")
+	return true
+
+
+## Grapeshot (Spin Port) turns 120 degrees to face SW, then fires 1 from both
+## sides of its new facing. (0,2) was dead astern and (0,-2) dead ahead before
+## the spin (no arc); after it they sit in the port and starboard arcs.
+func test_grapeshot_spins_then_fires_both_sides() -> bool:
+	var m = Match.create(3, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(0, 2), 0)
+	m.place(2, Vector2i(0, -2), 0)
+	var ev := run_tick(m, ["grapeshot__sp", "heave_to__hold", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i.ZERO, "spins in place")
+	check_eq(m.players[0].facing, 4, "now facing SW")
+	check_eq(m.players[1].hull, 7, "port side hit for 1")
+	check_eq(m.players[2].hull, 7, "starboard side hit for 1")
+	var sides: Array = ev.filter(func(e): return e["type"] == "hit").map(func(e): return e["side"])
+	sides.sort()
+	check_eq(sides, ["port", "starboard"], "one hit per side")
+	return true
+
+
+## Every v0.24 Gunnery card: sail its maneuver alone to find the end pose, then
+## put a ship two hexes out on each beam of that pose and check that exactly
+## the listed sides take the card's damage.
+func test_v024_gunnery_cards_fire_from_their_end_pose() -> bool:
+	var expect := {
+		"opening_salvo_port__hp": [["port"], 2], "opening_salvo_port__hs": [["port"], 2],
+		"opening_salvo_starboard__hp": [["starboard"], 2], "opening_salvo_starboard__hs": [["starboard"], 2],
+		"running_fire__s2": [["port", "starboard"], 1], "running_fire__s2_2": [["port", "starboard"], 1],
+		"stand_and_fire_port__hold": [["port"], 3], "stand_and_fire_starboard__hold": [["starboard"], 3],
+		"heavy_gun_port__gp": [["port"], 3], "heavy_gun_starboard__gs": [["starboard"], 3],
+		"grapeshot__sp": [["port", "starboard"], 1], "grapeshot__ss": [["port", "starboard"], 1],
+	}
+	for id in expect:
+		var probe = duel(Vector2i.ZERO, 0, Vector2i(6, 0), 0)
+		run_tick(probe, [id, "heave_to__hold"])
+		var end_pos: Vector2i = probe.players[0].pos
+		var end_facing: int = probe.players[0].facing
+		var port_cell: Vector2i = end_pos + Hex.dir(end_facing - 1) * 2
+		var star_cell: Vector2i = end_pos + Hex.dir(end_facing + 1) * 2
+		var m = Match.create(3, "blank", 7)
+		m.place(0, Vector2i.ZERO, 0)
+		m.place(1, port_cell, 0)
+		m.place(2, star_cell, 0)
+		run_tick(m, [id, "heave_to__hold", "heave_to__hold"])
+		check_eq([m.players[0].pos, m.players[0].facing], [end_pos, end_facing], "%s: same end pose" % id)
+		var sides: Array = expect[id][0]
+		var dmg: int = expect[id][1]
+		check_eq(m.players[1].hull, 8 - dmg if "port" in sides else 8, "%s: port target" % id)
+		check_eq(m.players[2].hull, 8 - dmg if "starboard" in sides else 8, "%s: starboard target" % id)
 	return true

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ch8amir3funga"
-path="res://.godot/imported/patch_the_hull__gp.png-d189ce44f4b5f9055e045174f4acf858.ctex"
+uid="uid://igjp7ak4q1yc"
+path="res://.godot/imported/opening_salvo_port__hs.png-5f9769855832c19cd4fedbc48239cf54.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/market/patch_the_hull__gp.png"
-dest_files=["res://.godot/imported/patch_the_hull__gp.png-d189ce44f4b5f9055e045174f4acf858.ctex"]
+source_file="res://assets/cards/market/opening_salvo_port__hs.png"
+dest_files=["res://.godot/imported/opening_salvo_port__hs.png-5f9769855832c19cd4fedbc48239cf54.ctex"]
 
 [params]
 

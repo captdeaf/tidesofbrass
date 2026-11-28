@@ -2,6 +2,8 @@ import math, os, random, re
 from PIL import Image, ImageDraw, ImageFont
 from cards import SHIPS
 
+MAX_HULL = SHIPS[0][1]  # Flagship hull (v0.24: 8)
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BASE = os.path.join(ROOT, "godot", "assets")
 for sub in ["tokens", "boards", "mats", "reference"]:
@@ -77,16 +79,16 @@ def draw_terrain(d, cx, cy, s, kind, direction=0, rng=None):
         ang = -90 + 60 * direction
         arrow(d, cx, cy, s * 1.1, ang, s * 0.14, (230, 244, 250))
         d.text((cx, cy + s * 0.72), "CURRENT", font=F(SAB, s * 0.12), fill=(230, 244, 250), anchor="mm")
-    elif kind in ("trade", "port", "treasure"):
+    elif kind in ("trade", "treasure"):
         if kind != "treasure":
             d.polygon(poly, fill=SEA, outline=INK, width=lw)
         else:
             d.polygon(poly, fill=SEA, outline=BRASS, width=lw * 2)
-        col = {"trade": BRASS, "port": (220, 220, 220), "treasure": (230, 120, 40)}[kind]
+        col = {"trade": BRASS, "treasure": (230, 120, 40)}[kind]
         r = s * 0.42
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col, outline=INK, width=lw * 2)
-        label = {"trade": "TRADE", "port": "PORT", "treasure": "TREASURE"}[kind]
-        sym = {"trade": "+1", "port": "+2", "treasure": "★"}[kind]
+        label = {"trade": "TRADE", "treasure": "TREASURE"}[kind]
+        sym = {"trade": "+1", "treasure": "★"}[kind]
         d.text((cx, cy - s * 0.05), sym, font=F(SB, s * 0.36), fill=INK, anchor="mm")
         d.text((cx, cy + s * 0.68), label, font=F(SAB, s * 0.14), fill=(255, 255, 255), anchor="mm")
     elif kind == "mine":
@@ -197,10 +199,21 @@ def label(q, r):
     top = max(-R, -R - q)
     return f"{col}{r - top + 1}"
 
+def open_water_connected(terrain, extra_islands=()):
+    """True if every non-island hex can reach every other (with extra_islands added)."""
+    blocked = {c for c, (k, _) in terrain.items() if k == "island"} | set(extra_islands)
+    water = [c for c in cells() if c not in blocked]
+    seen, todo = {water[0]}, [water[0]]
+    while todo:
+        for n in neighbors(todo.pop()):
+            if n not in blocked and n not in seen:
+                seen.add(n); todo.append(n)
+    return len(seen) == len(water)
+
 def gen_map(seed):
     """6-fold rotationally symmetric map, fair from every home edge."""
     rng = random.Random(seed)
-    taken = {(0, 0): ("port", 0)}
+    taken = {(0, 0): ("island", 0)}  # v0.24: the centre is an island (no port buoy)
     sector = [c for c in cells() if 2 <= dist(c) <= R - 2 and c[0] > 0 and c[1] < 0 and c[0] + c[1] >= 0]
     def orbit(c): return [rot(c, k) for k in range(6)]
     def free(c):
@@ -220,7 +233,15 @@ def gen_map(seed):
     if c:
         place(c, "island")
         ext = [n for n in neighbors(c) if all(valid(*o) and o not in taken and not home(*o) for o in orbit(n))]
-        if ext and rng.random() < 0.6: place(rng.choice(ext), "island")
+        if ext and rng.random() < 0.6:
+            ok = lambda e: dist(e) >= 2 and open_water_connected(taken, orbit(e))
+            n = rng.choice(ext)
+            if not ok(n):
+                # Keep the hexes next to the central island clear and never wall
+                # off part of the sea (e.g. a full island ring around the centre).
+                safe = [e for e in ext if ok(e)]
+                n = rng.choice(safe) if safe else None
+            if n: place(n, "island")
     c = pick()
     if c: place(c, "reef")
     if rng.random() < 0.7:
@@ -287,13 +308,13 @@ def command_mat(color_name, path):
     # hull track
     hy = 640
     d.text((60, hy + 55), "HULL", font=F(SAB, 40), fill=col, anchor="lm")
-    for i in range(13):
+    for i in range(MAX_HULL + 1):
         x = 200 + i * 112
         box_fill = (255, 250, 238) if i else (232, 205, 198)
         d.rounded_rectangle([x, hy, x + 100, hy + 110], radius=12, outline=col, width=5, fill=box_fill)
         d.text((x + 50, hy + 55), str(i), font=F(SB, 44), fill=col if i else (150, 40, 34), anchor="mm")
-    d.text((200 + 13 * 112 + 20, hy + 30), "Start at 12.", font=F(SA, 30), fill=INK, anchor="lm")
-    d.text((200 + 13 * 112 + 20, hy + 80), "At 0 your Flagship sinks.", font=F(SA, 30), fill=INK, anchor="lm")
+    d.text((200 + (MAX_HULL + 1) * 112 + 20, hy + 30), f"Start at {MAX_HULL}.", font=F(SA, 30), fill=INK, anchor="lm")
+    d.text((200 + (MAX_HULL + 1) * 112 + 20, hy + 80), "At 0 your Flagship sinks.", font=F(SA, 30), fill=INK, anchor="lm")
     cols_text = [
         (60, ["TURN", "1  Draw 5", "2  Plan: one card per tick, face down.",
               "3  Lock in, resolve ticks 1-2-3",
@@ -334,7 +355,7 @@ def ship_mat(ship, path):
             d.rounded_rectangle([x, y, x + 68, y + 80], radius=10, outline=col, width=4,
                                 fill=(255, 250, 238))
             d.text((x + 34, y + 40), str(i), font=F(SB, 32), fill=col, anchor="mm")
-    track(300, "HULL", 12, (170, 52, 40))
+    track(300, "HULL", hull, (170, 52, 40))
     # draw slot smaller than mat height
     im.save(path, optimize=True)
 
@@ -429,7 +450,7 @@ def rules_poster(md_path, path):
     im.save(path, optimize=True)
 
 if __name__ == "__main__":
-    for kind in ["island", "reef", "current", "trade", "port", "treasure", "mine"]:
+    for kind in ["island", "reef", "current", "trade", "treasure", "mine"]:
         token(kind, f"{BASE}/tokens/terrain_{kind}.png")
     for cn in PLAYERS:
         for sh in SHIPS:

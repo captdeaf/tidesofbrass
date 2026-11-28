@@ -19,8 +19,6 @@ extends Node
 ##   hit          cannonball / grapple line + red flash on the target
 ##   steal        the stolen card flies from the victim to the boarder
 ##   damage       floating "-N"; "Blocked" when a hit did no damage
-##   repair       floating green "+N" (cards in a tick; port buoy repairs at
-##                clean-up come as their own short segment with no tick)
 ##   replan_slot  "Changed orders: slot N" over the ship (never the card)
 ##   scrapped     "Scrapped a card" over the ship (never the card)
 ##   sink         ship sinks (fades, tilts, ripples) + "Sunk!"
@@ -29,7 +27,7 @@ extends Node
 ##   needs_choice / swap / game_over  banners
 ## No rules are computed here: everything comes from the events, card data
 ## (CardDB) and Hex.arc_cells.
-## As each damage / repair / sink is shown, controller.report_shown(e) lets
+## As each damage / sink is shown, controller.report_shown(e) lets
 ## the HUD tick the hull down in step (it draws controller.playback_view).
 ##
 ## Controls (bar at the bottom while playing): speed 1x / 2x / Instant,
@@ -64,7 +62,6 @@ const CARD_WIDTH := 170.0       # pop-up card width on a 1920x1080 canvas
 const CARD_SHRUNK := 0.42       # pop-up scale after the reveal
 
 const RED := Color(0.95, 0.2, 0.15)
-const GREEN := Color(0.35, 0.95, 0.4)
 const ORANGE := Color(1.0, 0.6, 0.15)
 const CURRENT_TINT := Color(0.65, 0.85, 1.0)
 
@@ -315,8 +312,8 @@ func _play_group(g: Dictionary) -> void:
 	if _skip:
 		return
 
-	# 4. Damage, repairs, sinking
-	await _animate_damage(by.get("damage", []), by.get("repair", []), by.get("hit", []))
+	# 4. Damage, sinking
+	await _animate_damage(by.get("damage", []), by.get("hit", []))
 	if _skip:
 		return
 	await _animate_sinks(by.get("sink", []))
@@ -670,37 +667,14 @@ func _animate_steals(steals: Array) -> void:
 	await _sleep(0.9 + 0.15 * k)
 
 
-func _animate_damage(damages: Array, repairs: Array, hits: Array) -> void:
+func _animate_damage(damages: Array, hits: Array) -> void:
 	var shown := false
 	var damaged := {}
-	var repaired := {}   # player -> repair event (same tick)
-	for e in repairs:
-		repaired[int(e["player"])] = e
 	for e in damages:
 		var i := int(e["player"])
 		damaged[i] = true
-		var amount := int(e["amount"])
-		var hull := int(e["hull"])
-		# The damage event's hull includes this tick's repair; show the hull
-		# after the damage alone first (repair: hull - amount).
-		var shown_e: Dictionary = e
-		if repaired.has(i):
-			shown_e = e.duplicate()
-			shown_e["hull"] = maxi(0, int(repaired[i]["hull"]) - int(repaired[i]["amount"]))
-		_float_text_ship(i, "-%d" % amount, RED, 40)
+		_float_text_ship(i, "-%d" % int(e["amount"]), RED, 40)
 		_flash_ship(i, RED)
-		_report(shown_e)
-		_hull[i] = hull
-		shown = true
-	if shown and not repairs.is_empty():
-		await _sleep(0.45)
-		if _skip:
-			return
-	for e in repairs:
-		var i := int(e["player"])
-		_float_text_ship(i, "+%d" % int(e["amount"]), GREEN, 36, 0.4, 0.0)
-		if not damaged.has(i):
-			_flash_ship(i, GREEN)
 		_report(e)
 		_hull[i] = int(e["hull"])
 		shown = true

@@ -21,6 +21,12 @@
   },
   {
    "q": -3,
+   "r": 1,
+   "kind": "island",
+   "dir": 3
+  },
+  {
+   "q": -3,
    "r": 5,
    "kind": "reef",
    "dir": 2
@@ -33,21 +39,21 @@
   },
   {
    "q": -2,
-   "r": 0,
-   "kind": "island",
-   "dir": 3
-  },
-  {
-   "q": -2,
    "r": 1,
    "kind": "island",
    "dir": 3
   },
   {
    "q": -2,
-   "r": 2,
+   "r": 3,
    "kind": "island",
    "dir": 2
+  },
+  {
+   "q": -1,
+   "r": -2,
+   "kind": "island",
+   "dir": 4
   },
   {
    "q": -1,
@@ -69,21 +75,9 @@
   },
   {
    "q": 0,
-   "r": -2,
-   "kind": "island",
-   "dir": 4
-  },
-  {
-   "q": 0,
    "r": 0,
-   "kind": "port",
-   "dir": 0
-  },
-  {
-   "q": 0,
-   "r": 2,
    "kind": "island",
-   "dir": 1
+   "dir": 0
   },
   {
    "q": 0,
@@ -104,20 +98,20 @@
    "dir": 1
   },
   {
+   "q": 1,
+   "r": 2,
+   "kind": "island",
+   "dir": 1
+  },
+  {
    "q": 2,
-   "r": -2,
+   "r": -3,
    "kind": "island",
    "dir": 5
   },
   {
    "q": 2,
    "r": -1,
-   "kind": "island",
-   "dir": 0
-  },
-  {
-   "q": 2,
-   "r": 0,
    "kind": "island",
    "dir": 0
   },
@@ -132,6 +126,12 @@
    "r": -5,
    "kind": "reef",
    "dir": 5
+  },
+  {
+   "q": 3,
+   "r": -1,
+   "kind": "island",
+   "dir": 0
   },
   {
    "q": 4,

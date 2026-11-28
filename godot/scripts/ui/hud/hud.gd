@@ -11,8 +11,11 @@ extends Control
 ## can leak onto the shared screen.
 ## No spoilers: while the controller plays a turn back (`playback_view` set,
 ## the public view from before the events), the strips draw that view, and
-## each damage / repair / sink the playback shows (controller.playback_shown)
+## each damage / sink the playback shows (controller.playback_shown)
 ## updates it, so hulls tick down as the shots land.
+## Discard piles are public (rules v0.24): "Discard N" in a strip, or a
+## player's Discard button on the end screen, emits discard_requested(i);
+## the DiscardBrowser panel (discard_browser.gd) listens and opens the pile.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
@@ -23,7 +26,9 @@ const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
 const MARGIN := 12
 const LEFT_MIN_W := 380
 const LOG_MIN_W := 400
-const HELP := "Camera: right / middle drag or WASD / arrows to pan,\nwheel to zoom, F or Home to reset."
+signal discard_requested(player: int)
+
+const HELP := "Camera: right / middle drag or WASD / arrows to pan,\nwheel to zoom, F or Home to reset.\nClick \"Discard N\" under a player to look through their discard pile."
 
 var controller
 var board_view
@@ -53,6 +58,8 @@ func setup(ctrl, bv) -> void:
 	for i in range(controller.m.players.size()):
 		var s := PlayerStrip.new()
 		s.seat_color = UiTheme.seat_color(controller.m.board, controller.m.players[i].color)
+		s.index = i
+		s.discard_pressed.connect(func(j): discard_requested.emit(j))
 		_left.add_child(s)
 		_strips.append(s)
 	controller.state_changed.connect(queue_refresh)
@@ -137,6 +144,7 @@ func _ready() -> void:
 	_end.name = "EndScreen"
 	_end.rematch_pressed.connect(rematch)
 	_end.menu_pressed.connect(goto_menu)
+	_end.discard_pressed.connect(func(j): discard_requested.emit(j))
 	add_child(_end)
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Leave game"
@@ -281,7 +289,7 @@ func _on_playback_shown(e: Dictionary) -> void:
 	if not _shown.has(i):
 		_shown[i] = {}
 	match e.get("type", ""):
-		"damage", "repair":
+		"damage":
 			_shown[i]["hull"] = maxi(0, int(e.get("hull", 0)))
 		"sink":
 			_shown[i]["alive"] = false
@@ -305,8 +313,6 @@ func _phase_text(v: Dictionary, k: String, wi: int) -> String:
 		"choice": return "Choices: %s chooses" % _name(wi)
 		"shopping": return "Market: %s shops" % _name(wi)
 		"playback":
-			if v.get("phase_name", "") in ["RESOLVED", "MARKET"]:
-				return "Clean-up: port buoy repairs"
 			return "Resolving the turn..."
 	match v.get("phase_name", ""):
 		"PLACEMENT": return "Placement"

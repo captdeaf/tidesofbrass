@@ -66,7 +66,7 @@ func test_head_of_steam_still_adds_a_hex_when_slowed_by_chain_shot() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
 	run_tick(m, ["chain_shot__hp", "head_of_steam__gp"], 0)
 	check_eq(m.players[1].pos, Vector2i(1, -2), "target in the arc")
-	check_eq(m.players[1].hull, 11, "chain shot hit")
+	check_eq(m.players[1].hull, 7, "chain shot hit")
 	check(m.players[1].status.get("slowed", false), "target slowed")
 	run_tick(m, ["heave_to__hold", "full_ahead__s2"], 1)
 	check_eq(m.players[1].pos, Vector2i(-1, -2), "Straight 1 plus the bonus hex = 2 hexes NW")
@@ -76,7 +76,7 @@ func test_head_of_steam_still_adds_a_hex_when_slowed_by_chain_shot() -> bool:
 
 ## A Hold card uses up the bonus without moving: a holding ship never moves.
 func test_head_of_steam_is_wasted_on_a_hold_card() -> bool:
-	for hold_card in ["heave_to__hold", "damage_control__hold", "heavy_broadside__hold"]:
+	for hold_card in ["heave_to__hold", "stand_and_fire_port__hold", "heavy_broadside__hold"]:
 		var m = duel(Vector2i.ZERO, 0, FAR, 0)
 		run_tick(m, ["head_of_steam__gp", "heave_to__hold"], 0)  # ends (0,-1) facing 5
 		run_tick(m, [hold_card, "heave_to__hold"], 1)
@@ -166,12 +166,16 @@ func test_smoke_screen_reduces_this_tick_and_next_only() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, 0), 0)
 	run_tick(m, ["heavy_broadside__hold", "smoke_screen__gp"], 0)
 	check_eq(m.players[1].pos, Vector2i(2, -1), "target in the arc")
-	check_eq(m.players[1].hull, 9, "tick 1: 4 minus 1")
+	check_eq(m.players[1].hull, 5, "tick 1: 4 minus 1")
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 1)
-	check_eq(m.players[1].hull, 6, "tick 2: still 4 minus 1")
+	check_eq(m.players[1].hull, 2, "tick 2: still 4 minus 1")
 	check(not m.players[1].status.has("evade"), "smoke used up")
-	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
-	check_eq(m.players[1].hull, 2, "tick 3: full 4")
+	var ev := run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
+	var dmg: Array = ev.filter(func(e): return e["type"] == "damage" and e["player"] == 1)
+	check_eq(dmg.size(), 1, "one damage event")
+	if dmg.size() == 1:
+		check_eq(dmg[0]["amount"], 4, "tick 3: full 4")
+	check(not m.players[1].alive, "2 - 4 sinks it")
 	return true
 
 
@@ -180,12 +184,15 @@ func test_smoke_screen_reduces_this_tick_and_next_only() -> bool:
 func test_smoke_screen_in_tick_three_protects_first_tick_of_next_turn() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, 0), 0)
 	run_tick(m, ["heavy_broadside__hold", "smoke_screen__gp"], 2)
-	check_eq(m.players[1].hull, 9, "tick 3: 4 minus 1")
+	check_eq(m.players[1].hull, 5, "tick 3: 4 minus 1")
 	m.start_turn()
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 0)
-	check_eq(m.players[1].hull, 6, "next turn tick 1: 4 minus 1")
-	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 1)
-	check_eq(m.players[1].hull, 2, "next turn tick 2: full 4")
+	check_eq(m.players[1].hull, 2, "next turn tick 1: 4 minus 1")
+	var ev := run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 1)
+	var dmg: Array = ev.filter(func(e): return e["type"] == "damage" and e["player"] == 1)
+	check_eq(dmg.size(), 1, "one damage event")
+	if dmg.size() == 1:
+		check_eq(dmg[0]["amount"], 4, "next turn tick 2: full 4")
 	return true
 
 
@@ -193,7 +200,7 @@ func test_smoke_screen_does_not_reduce_terrain_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, FAR, 0)
 	m.board.terrain[Vector2i(0, -1)] = {"kind": "reef", "dir": 0}
 	run_tick(m, ["smoke_screen__gp", "heave_to__hold"])
-	check_eq(m.players[0].hull, 11, "reef still deals 1")
+	check_eq(m.players[0].hull, 7, "reef still deals 1")
 	return true
 
 
@@ -201,7 +208,7 @@ func test_smoke_screen_does_not_reduce_mine_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, FAR, 0)
 	m.mines[Vector2i(0, -1)] = {"armed": true, "damage": 3}
 	run_tick(m, ["smoke_screen__gp", "heave_to__hold"])
-	check_eq(m.players[0].hull, 9, "mine still deals 3")
+	check_eq(m.players[0].hull, 5, "mine still deals 3")
 	return true
 
 
@@ -209,8 +216,8 @@ func test_smoke_screen_does_not_reduce_mine_damage() -> bool:
 func test_evade_does_not_reduce_collision_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -2), 3)
 	run_tick(m, ["smoke_screen__gp", "full_ahead__s2"])
-	check_eq(m.players[0].hull, 11, "smoked ship takes collision damage")
-	check_eq(m.players[1].hull, 11, "other ship takes collision damage")
+	check_eq(m.players[0].hull, 7, "smoked ship takes collision damage")
+	check_eq(m.players[1].hull, 7, "other ship takes collision damage")
 	return true
 
 
@@ -238,7 +245,7 @@ func test_evasive_zigzag_reduces_each_hit_this_tick_only() -> bool:
 	m.place(2, Vector2i(1, -2), 0)
 	run_tick(m, ["evasive_zigzag__zz", "heavy_broadside__hold", "heavy_broadside__hold_2"], 0)
 	check_eq(m.players[0].pos, Vector2i(-1, -1), "target in both arcs")
-	check_eq(m.players[0].hull, 6, "two hits of 4, each minus 1")
+	check_eq(m.players[0].hull, 2, "two hits of 4, each minus 1")
 	check(not m.players[0].status.has("evade"), "evade gone after the tick")
 	run_tick(m, ["heave_to__hold", "heavy_broadside__hold", "heavy_broadside__hold_2"], 1)
 	check_eq(m.players[0].hull, 0, "next tick: two full hits of 4")
@@ -254,9 +261,9 @@ func test_smoke_and_zigzag_stack() -> bool:
 	check_eq(m.players[1].pos, Vector2i(4, -2), "after smoke")
 	run_tick(m, ["heavy_broadside__hold", "evasive_zigzag__zz"], 1)
 	check_eq(m.players[1].pos, Vector2i(2, -1), "after zigzag, in the arc")
-	check_eq(m.players[1].hull, 10, "4 minus 1 (smoke) minus 1 (zigzag)")
+	check_eq(m.players[1].hull, 6, "4 minus 1 (smoke) minus 1 (zigzag)")
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
-	check_eq(m.players[1].hull, 6, "both expired: full 4")
+	check_eq(m.players[1].hull, 2, "both expired: full 4")
 	return true
 
 

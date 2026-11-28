@@ -64,7 +64,7 @@ signal events_logged(events: Array)
 ## playback of their events: while `playback_view` is set, panels showing
 ## hull / status / coin should draw it instead of the match.
 signal state_changed
-## Playback has just shown this public event (damage, repair, sink) on the
+## Playback has just shown this public event (damage, sink) on the
 ## board: panels drawing `playback_view` may apply it (hull ticks down).
 signal playback_shown(event: Dictionary)
 ## Whom the game is waiting for. kind: "placement" | "handoff" | "plan" |
@@ -244,7 +244,7 @@ func choice_acknowledged(i: int) -> void:
 		_answer()
 
 
-## Called by the playback as it shows a public event (damage, repair, sink).
+## Called by the playback as it shows a public event (damage, sink).
 func report_shown(e: Dictionary) -> void:
 	if not playback_view.is_empty():
 		playback_shown.emit(e)
@@ -287,15 +287,10 @@ func _run() -> void:
 		if m.is_over():
 			break
 		await _market_phase()
-		var before: Dictionary = m.player_view(-1)
-		var hist_at: int = m.history.size()
 		m.end_turn()
-		# Port buoy repairs happen at clean-up (history only): play them too.
-		var repairs: Array = []
-		for e in m.history.slice(hist_at):
-			if e.get("type", "") == "repair":
-				repairs.append(e)
-		await _play(repairs, before)
+		# Clean-up has nothing to animate; log any history-only events.
+		_log_new_history()
+		state_changed.emit()
 	_set_waiting("", -1)
 	finished = true
 	running = false

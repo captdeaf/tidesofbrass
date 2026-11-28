@@ -1,18 +1,18 @@
-# Tides of Brass: Prototype Rules v0.23
+# Tides of Brass: Prototype Rules v0.24
 
 A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans in secret, then every move and shot happens at the same time. Be the last Flagship afloat.
 
 ## Components
-- Fleet deck cards: 10 starter cards per player and 45 market cards (same back, so bought cards shuffle in unnoticed)
+- Fleet deck cards: 10 starter cards per player and 53 market cards (same back, so bought cards shuffle in unnoticed)
 - 1 Flagship token per player (Red, Orange, Yellow, Blue, Green, Purple)
 - Hexagonal board with 6 colored home edges (blank or one of 3 preset maps) and terrain tokens
 - Command mat per player (with your Flagship's hull track), a cube for hull, and the First Buyer token
 
 ## Setup
-1. Place a preset map, or build one: put the port buoy in the center, then take turns placing islands, reefs, currents and trade buoys, one per player per type.
+1. Place a preset map (the centre hex of each is an island), or build one: take turns placing islands, reefs, currents and trade buoys, one per player per type.
 2. **Choose home edges** by player count, so players start spread out. 2 players: Red and Blue (opposite edges). 3 players: Red, Yellow and Green (every other edge). 4 players: Red, Orange, Blue and Green. 5 players: all but Purple. 6 players: all six.
 3. Going clockwise from Red, each player places their Flagship in any hex of their home edge, facing any direction. Your home edge is the 9 hexes in your colour (the outer two rows on your side). Any of them except an island may be used; placing is not movement, so a reef, current or buoy there has no effect at setup. Give the First Buyer token to the last player who placed.
-4. Put your hull cube on 12 on your command mat's hull track.
+4. Put your hull cube on 8 on your command mat's hull track. 8 is also the most hull a Flagship can have.
 5. Shuffle your 10 starter cards as your deck. The starter deck has only maneuvers: buy attack cards from the market to fight. Shuffle the market deck and deal 5 face up as the market row.
 
 ## Turn
@@ -20,13 +20,13 @@ A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans 
 2. **Plan.** Place up to one card face down in each tick slot on your command mat (3 slots). Unplayed cards stay in hand and earn nothing.
 3. **Lock in.** When all players are ready, resolve ticks 1, 2 and 3.
 4. **Market.** Count your coin. Starting with the First Buyer and going clockwise, each player makes all their purchases from the row (see Economy).
-5. **Clean up.** Cards you play stay face up on your command mat until now. Discard your played starter cards, then your hand. Played market cards go to the market discard pile instead (see Economy). Pass the First Buyer token clockwise.
+5. **Clean up.** Cards you play stay face up on your command mat until now. Discard your played starter cards, then your hand. Played market cards go to the market discard pile instead (see Economy). Every discard pile is face up (see What players can see). Pass the First Buyer token clockwise.
 
 ## Resolving a tick
 1. **Reveal** every player's card for this tick at once. An empty slot means the ship drifts: Straight 1, no action.
 2. **Move** all ships at the same time, following each card's maneuver diagram. Then every ship on a current is pushed, all at once (see Movement).
 3. **Act.** All actions happen at the same time, using positions after movement. Brace, Evade and Smoke protect in this same tick. A ship about to sink still fires.
-4. **Apply damage** together: take Evade and Smoke off each attack, halve the total if braced (round down), subtract it from hull, then add any repair from this tick. Only then does a ship at 0 hull sink, so a repair in the same tick can keep it afloat. Damage and repair in a tick are added to the true total: the hull cube does not stop at 0 before the repair, so a ship at 1 hull that takes 4 and repairs 2 (1 − 4 + 2 = −1) sinks.
+4. **Apply damage** together: take Evade and Smoke off each attack, halve the total if braced (round down) and subtract it from hull. Every ship takes its damage before any ship sinks; then every ship at 0 hull sinks.
 5. **Delayed effects** start: mines placed this tick arm, Chain Shot slowdowns begin.
 
 ## Choices
@@ -36,7 +36,7 @@ Intercepted Signals, Change Orders and Refit ask you to decide something. All ch
 - **Refit:** you may remove one card in your hand (not one face down in a later slot) from the game for good. Scrap it face down: other players don't see which card you scrapped. A scrapped market card does not go to the market discard and never returns to the market.
 
 ## What players can see
-Everything on the table is public except: the cards in hands, the face-down cards on command mats, the order of every deck and the cards under the top of each discard pile. Anyone can see which of another player's tick slots hold a card (face down or revealed) and which are empty, so a card moved into an empty slot by Change Orders or Intercepted Signals is seen to arrive, though not which card it is. Using Change Orders is public: everyone sees which of your slots you put a card into (even one that already held a card), never which card. Each discard pile shows only its top card and how many cards it holds; you may look through your own. When someone scraps a card with Refit, everyone sees that a card was scrapped, not which one. You may look through your own deck to see what is in it, but never change or learn its order.
+Everything on the table is public except: the cards in hands, the face-down cards on command mats, and the order of every deck. Anyone can see which of another player's tick slots hold a card (face down or revealed) and which are empty, so a card moved into an empty slot by Change Orders or Intercepted Signals is seen to arrive, though not which card it is. Using Change Orders is public: everyone sees which of your slots you put a card into (even one that already held a card), never which card. Every discard pile is face up and public, like the market discard: anyone may look through any player's whole discard pile at any time (its order too), and cards are discarded face up, your unplayed hand included. When someone scraps a card with Refit, everyone sees that a card was scrapped, not which one. You may look through your own deck to see what is in it, but never change or learn its order.
 
 ## Movement
 - Each card shows a start ghost and an end ship. Forward means toward the bow; port is left and starboard is right.
@@ -65,9 +65,7 @@ Everything on the table is public except: the cards in hands, the face-down card
 Market cards are color-coded by doctrine (Gunnery, Speed, Engineering, Deception) to show their style of play. Doctrines have no rules effect.
 
 ## Economy
-In the market phase, your coin = the coin value of every card you played this turn (the cards revealed from your command mat), plus 1 per trade buoy you hold, plus 1 if your Flagship is below half hull. You hold a buoy if your Flagship is on or next to it and no other Flagship is. On your shopping turn, buy any number of cards from the row; bought cards go to your discard pile, and the row refills right away from the market deck. If the market deck runs out while refilling, shuffle the market discard pile to form a new market deck and keep refilling; if both are empty, the slot stays empty. The row only refills when a card is bought (and at setup), never during clean-up, so an empty slot stays empty until the next purchase even if the market discard has cards. **Played market cards go to the market discard:** a played market card earns its coin that turn and stays on your command mat; at clean-up it goes face up to the shared market discard pile instead of your own discard pile (so cards played this turn are not in the market discard while players shop). The market discard is public: anyone may look through it at any time. Attack cards earn 1 coin when played, even if they miss; cards that fire both sides earn 0. Coin you don't spend is lost.
-
-**Port buoy:** a Flagship that ends the turn on or next to an uncontested port buoy repairs 2 hull.
+In the market phase, your coin = the coin value of every card you played this turn (the cards revealed from your command mat), plus 1 per trade buoy you hold, plus 1 if your Flagship has 4 hull or less. You hold a buoy if your Flagship is on or next to it and no other Flagship is. On your shopping turn, buy any number of cards from the row; bought cards go to your discard pile, and the row refills right away from the market deck. If the market deck runs out while refilling, shuffle the market discard pile to form a new market deck and keep refilling; if both are empty, the slot stays empty. The row only refills when a card is bought (and at setup), never during clean-up, so an empty slot stays empty until the next purchase even if the market discard has cards. **Played market cards go to the market discard:** a played market card earns its coin that turn and stays on your command mat; at clean-up it goes face up to the shared market discard pile instead of your own discard pile (so cards played this turn are not in the market discard while players shop). The market discard is public: anyone may look through it at any time. Attack cards earn 1 coin when played, even if they miss; cards that fire both sides earn 0. Coin you don't spend is lost.
 
 ## Victory
-Be the last Flagship afloat. A sunk player is out, and the cards in their deck, hand and discard pile leave the game for good, including market cards they bought; those never return to the market. Cards on a sunk Flagship's command mat are cleaned up as usual: its played market cards have already resolved, so they go to the market discard (even one played in the tick it sank); its played starter cards leave the game. If the last Flagships all sink in the same tick, they share the win. Optional limit: after turn 15 (after that turn's port buoy repair, which counts), the Flagship with the most hull wins; tied Flagships share the win.
+Be the last Flagship afloat. A sunk player is out, and the cards in their deck, hand and discard pile leave the game for good, including market cards they bought; those never return to the market. Cards on a sunk Flagship's command mat are cleaned up as usual: its played market cards have already resolved, so they go to the market discard (even one played in the tick it sank); its played starter cards leave the game. If the last Flagships all sink in the same tick, they share the win. Optional limit: after turn 15, the Flagship with the most hull wins; tied Flagships share the win.

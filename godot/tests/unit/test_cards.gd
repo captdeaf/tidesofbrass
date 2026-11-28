@@ -1,14 +1,14 @@
 extends "res://tests/test_case.gd"
 
 const CardDB = preload("res://scripts/core/card_db.gd")
-const KNOWN_ACTIONS := ["none", "fire", "board", "ram", "mine", "repair", "brace", "evade",
+const KNOWN_ACTIONS := ["none", "fire", "board", "ram", "mine", "brace", "evade",
 	"head_of_steam", "slingshot", "spy", "replan", "scrap"]
 
 
 func test_deck_sizes() -> bool:
 	var db = CardDB.load_default()
 	check_eq(db.starter_deck().size(), 10, "starter deck size")
-	check_eq(db.market_deck().size(), 45, "market deck size")
+	check_eq(db.market_deck().size(), 53, "market deck size")
 	return true
 
 

@@ -47,9 +47,6 @@ def parse_action(card):
         return {"type": "ram", "damage": dmg, "self_damage": 1}
     if low.startswith("drop a mine"):
         return {"type": "mine", "damage": dmg}
-    if low == "repair":
-        amt = 2 if name == "Damage Control" else 1
-        return {"type": "repair", "amount": amt}
     if low == "brace":
         return {"type": "brace"}
     if low == "evade":
@@ -72,11 +69,11 @@ def parse_action(card):
 
 
 def export_cards():
-    out = {"version": "0.18", "maneuvers": {}, "starter": [], "market": []}
+    out = {"version": "0.24", "maneuvers": {}, "starter": [], "market": []}
     for code, (label, steps) in C.MANEUVERS.items():
         out["maneuvers"][code] = {"label": label, "steps": steps}
     # Individual images are sliced from the sheets in the same order as expand().
-    for group, cards, sheet_cols in (("starter", C.STARTER, 5), ("market", C.MARKET, 9)):
+    for group, cards, sheet_cols in (("starter", C.STARTER, 5), ("market", C.MARKET, C.MARKET_COLS)):
         idx = 0
         seen = {}
         for c in cards:
@@ -99,6 +96,10 @@ def export_cards():
             }
             if c["cost"] is not None:
                 entry["cost"] = int(c["cost"])
+            act = entry["action"]
+            if group == "market" and act["type"] == "fire":
+                want = 0 if len(act["sides"]) == 2 else 1
+                assert entry["coin"] == want, f"{cid}: coin {entry['coin']}, coin rule says {want}"
             out[group].append(entry)
             idx += c["count"]
     with open(os.path.join(DATA, "cards.json"), "w") as f:
@@ -109,7 +110,7 @@ def export_cards():
 def slice_sheets(data):
     from PIL import Image
     CW, CH = 409, 585
-    sheets = {"starter": ("deck_starter_5x2_10cards.png", 5), "market": ("deck_market_9x5_45cards.png", 9)}
+    sheets = {"starter": ("deck_starter_5x2_10cards.png", 5), "market": (C.MARKET_SHEET, C.MARKET_COLS)}
     for group, (fname, cols) in sheets.items():
         sheet = Image.open(os.path.join(ASSETS, "cards", fname))
         os.makedirs(os.path.join(ASSETS, "cards", group), exist_ok=True)
@@ -146,6 +147,7 @@ def export_board_and_maps():
         maps[f"map{i}"] = W.gen_map(seed)
     for name, terrain in maps.items():
         items = [{"q": q, "r": r, "kind": k, "dir": d} for (q, r), (k, d) in sorted(terrain.items())]
+        assert all(it["kind"] != "port" for it in items), f"{name}: port buoy was removed in v0.24"
         with open(os.path.join(DATA, "maps", name + ".json"), "w") as f:
             json.dump({"name": name, "terrain": items,
                        "image": f"res://assets/boards/board_{'blank' if name == 'blank' else name}.png"}, f, indent=1)

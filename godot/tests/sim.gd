@@ -143,7 +143,7 @@ func _run_bots(opts: Dictionary) -> void:
 	var answer_errors := 0
 	var plan_errors := 0
 	var stuck := 0
-	var flow := {"hit": 0, "damage": 0, "repair": 0, "collisions": 0, "mine_hits": 0, "attacks_played": 0}
+	var flow := {"hit": 0, "damage": 0, "collisions": 0, "mine_hits": 0, "attacks_played": 0}
 	for g in range(int(opts["games"])):
 		var s := int(opts["seed"]) + g
 		var m = Match.create(n_players, str(opts["map"]), s, null, int(opts["manual"]) != 0)
@@ -229,8 +229,6 @@ func _run_bots(opts: Dictionary) -> void:
 					flow["hit"] += int(e["amount"])
 				"damage":
 					flow["damage"] += int(e["amount"])
-				"repair":
-					flow["repair"] += int(e["amount"])
 				"collision":
 					flow["collisions"] += 1
 				"mine_hit":
@@ -249,8 +247,10 @@ func _run_bots(opts: Dictionary) -> void:
 					kind_buys[bk] = {}
 				kind_buys[bk][name] = int(kind_buys[bk].get(name, 0)) + 1
 	var total := 0
+	var hist := {}   # game length in turns -> games
 	for n in lengths:
 		total += n
+		hist[str(n)] = int(hist.get(str(n), 0)) + 1
 	var per_kind := {}
 	for k in kind_games:
 		var gk: int = kind_games[k]
@@ -270,7 +270,7 @@ func _run_bots(opts: Dictionary) -> void:
 	var summary := {
 		"games": opts["games"], "players": opts["players"], "map": opts["map"],
 		"bots": kinds, "seat_rotate": opts["seat_rotate"],
-		"avg_turns": float(total) / max(1, lengths.size()),
+		"avg_turns": float(total) / max(1, lengths.size()), "turns_hist": hist,
 		"unfinished_at_turn_limit": unfinished, "draws": draws,
 		"choice_answers_by_kind": choices, "choice_answer_errors": answer_errors,
 		"plan_errors": plan_errors, "stuck_in_choice": stuck,

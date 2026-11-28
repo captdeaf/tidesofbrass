@@ -390,8 +390,10 @@ func test_player_view_hides_other_players_secrets() -> bool:
 			check(not keys.has(bad), "view %d has no %s" % [viewer, bad])
 		check(not v["config"].has("seed"), "no seed in config")
 		for ps in v["players"]:
-			for bad in ["hand", "plan", "deck", "discard", "choice"]:
+			for bad in ["hand", "plan", "deck", "choice"]:
 				check(not ps.has(bad), "view %d: player %d entry has no %s" % [viewer, ps["index"], bad])
+			# Rules v0.24: every discard pile is face up and public.
+			check_eq(ps["discard"], m.players[ps["index"]].discard, "view %d: player %d full discard" % [viewer, ps["index"]])
 			check_eq(ps["hand_size"], m.players[ps["index"]].hand.size(), "hand size")
 			check_eq(ps["deck_size"], m.players[ps["index"]].deck.size(), "deck size")
 		for e in v["history"]:
@@ -571,4 +573,30 @@ func test_player_view_slots_filled_matches_every_plan() -> bool:
 			check_eq(ps["slots_filled"], want, "view %d: player %d occupancy" % [viewer, who])
 			for x in ps["slots_filled"]:
 				check(typeof(x) == TYPE_BOOL, "booleans only")
+	return true
+
+
+## Rules v0.24: every discard pile is face up. After clean-up an enemy (and a
+## spectator) sees the whole discard, the discarded hand included, in order.
+func test_player_view_shows_other_players_full_discards() -> bool:
+	var m = Match.create(2, "blank", 4)
+	m.place(0, Vector2i(-4, 2), 0)
+	m.place(1, Vector2i(4, -2), 0)
+	m.start_turn()
+	var played: String = m.players[1].hand[0]
+	check_eq(m.submit_plan(0, ["", "", ""]), "", "p0 plan")
+	check_eq(m.submit_plan(1, [played, "", ""]), "", "p1 plan")
+	m.resolve_turn()
+	for i in m.shopping_order():
+		m.finish_shopping(i)
+	var hand: Array = m.players[1].hand.duplicate()
+	m.end_turn()
+	var want: Array = [played] + hand
+	check_eq(m.players[1].discard, want, "played starter, then the hand")
+	for viewer in [0, -1, 1]:
+		var v: Dictionary = m.player_view(viewer)
+		check_eq(v["players"][1]["discard"], want, "viewer %d sees p1's whole discard" % viewer)
+		check_eq(v["players"][1]["discard_top"], want.back(), "top card")
+		check_eq(v["players"][1]["discard_size"], want.size(), "size")
+		check_eq(v["players"][0]["discard"], m.players[0].discard, "viewer %d sees p0's whole discard" % viewer)
 	return true

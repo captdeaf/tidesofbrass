@@ -2,7 +2,9 @@ extends PanelContainer
 ## One player's row in the HUD: seat colour, name, seat kind ("Human",
 ## "Hard bot"...), "Thinking..." (animated) while its bot thinks, hull track,
 ## coin and card counts, status chips, First Buyer token, what the player is
-## doing now, and which tick slots hold a card.
+## doing now, and which tick slots hold a card. "Discard N" is a button:
+## discard piles are public (rules v0.24), so clicking it emits
+## discard_pressed(index) and the HUD opens that player's pile.
 ## Fed only PUBLIC data: one entry of m.player_view(-1)["players"] plus a few
 ## flags the HUD works out from the controller (see update_from()).
 ## Use via: const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
@@ -14,7 +16,11 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const SMALL := 16
 const NORMAL := 19
 
+signal discard_pressed(index: int)
+
 var seat_color := Color.WHITE
+## This strip's player index (set by the HUD).
+var index := -1
 
 var _style: StyleBoxFlat
 var _name: Label
@@ -26,6 +32,7 @@ var _hull_num: Label
 var _slots_box: HBoxContainer
 var _slots: PipRow
 var _counts: Label
+var _discard: Button
 var _chips: HFlowContainer
 var _think_base := ""
 ## Readable for tests and screenshots.
@@ -99,6 +106,31 @@ func _init() -> void:
 	v.add_child(_chips)
 	_counts = _label(SMALL, Color(0.85, 0.83, 0.77))
 	_chips.add_child(_counts)
+	_discard = Button.new()
+	_discard.name = "DiscardButton"
+	_discard.flat = true
+	_discard.focus_mode = Control.FOCUS_NONE
+	_discard.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_discard.add_theme_font_size_override("font_size", SMALL)
+	_discard.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
+	_discard.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.75))
+	_discard.add_theme_constant_override("h_separation", 0)
+	var db := StyleBoxFlat.new()
+	db.bg_color = Color(1, 1, 1, 0.06)
+	db.border_color = Color(0.85, 0.68, 0.3, 0.55)
+	db.border_width_bottom = 1
+	db.set_corner_radius_all(3)
+	db.content_margin_left = 5
+	db.content_margin_right = 5
+	db.content_margin_top = 0
+	db.content_margin_bottom = 0
+	_discard.add_theme_stylebox_override("normal", db)
+	var dh := db.duplicate()
+	dh.bg_color = Color(1, 1, 1, 0.16)
+	_discard.add_theme_stylebox_override("hover", dh)
+	_discard.add_theme_stylebox_override("pressed", dh)
+	_discard.pressed.connect(func(): discard_pressed.emit(index))
+	_chips.add_child(_discard)
 
 
 ## p: one entry of player_view(-1)["players"].
@@ -145,10 +177,13 @@ func update_from(p: Dictionary, info: Dictionary) -> void:
 		_slots.color = seat_color
 		_slots.mask = slots
 
-	_counts.text = "Coin %d   Hand %d   Deck %d   Discard %d" % [int(p.get("coin", 0)),
-		int(p.get("hand_size", 0)), int(p.get("deck_size", 0)), int(p.get("discard_size", 0))]
+	_counts.text = "Coin %d   Hand %d   Deck %d" % [int(p.get("coin", 0)),
+		int(p.get("hand_size", 0)), int(p.get("deck_size", 0))]
+	var nd := int(p.get("discard_size", 0))
+	_discard.text = "Discard %d" % nd
+	_discard.tooltip_text = "Look through %s's discard pile (public, face up)" % str(p.get("color", "?"))
 	for c in _chips.get_children():
-		if c != _counts:
+		if c != _counts and c != _discard:
 			_chips.remove_child(c)
 			c.queue_free()
 	for chip in status_chips(p):

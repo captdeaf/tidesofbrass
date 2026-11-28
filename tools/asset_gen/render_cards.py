@@ -294,6 +294,6 @@ if __name__ == "__main__":
     st = [render_card(c) for c in expand(STARTER)]
     sheet(st, 5, 2, f"{OUT}/deck_starter_5x2_10cards.png")
     mk = [render_card(c) for c in expand(MARKET)]
-    sheet(mk, 9, 5, f"{OUT}/deck_market_9x5_45cards.png")
+    sheet(mk, MARKET_COLS, MARKET_ROWS, f"{OUT}/{MARKET_SHEET}")
     render_back("", "FLEET DECK", (28, 40, 52)).save(f"{OUT}/back_fleet.png")
     print(len(st), len(mk))

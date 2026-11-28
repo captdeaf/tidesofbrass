@@ -1,5 +1,5 @@
 {
-  "version": "0.18",
+  "version": "0.24",
   "maneuvers": {
     "S1": {
       "label": "Straight 1",
@@ -428,6 +428,262 @@
       "cost": 2
     },
     {
+      "id": "opening_salvo_port__hp",
+      "name": "Opening Salvo Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire port: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/opening_salvo_port__hp.png",
+      "sheet_index": 12,
+      "cost": 2
+    },
+    {
+      "id": "opening_salvo_port__hs",
+      "name": "Opening Salvo Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire port: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/opening_salvo_port__hs.png",
+      "sheet_index": 13,
+      "cost": 2
+    },
+    {
+      "id": "opening_salvo_starboard__hp",
+      "name": "Opening Salvo Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire starboard: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/opening_salvo_starboard__hp.png",
+      "sheet_index": 14,
+      "cost": 2
+    },
+    {
+      "id": "opening_salvo_starboard__hs",
+      "name": "Opening Salvo Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 2
+      },
+      "action_text": "Fire starboard: 2 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/opening_salvo_starboard__hs.png",
+      "sheet_index": 15,
+      "cost": 2
+    },
+    {
+      "id": "running_fire__s2",
+      "name": "Running Fire",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "S2",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/running_fire__s2.png",
+      "sheet_index": 16,
+      "cost": 2
+    },
+    {
+      "id": "running_fire__s2_2",
+      "name": "Running Fire",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "S2",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/running_fire__s2_2.png",
+      "sheet_index": 17,
+      "cost": 2
+    },
+    {
+      "id": "stand_and_fire_port__hold",
+      "name": "Stand and Fire Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 3
+      },
+      "action_text": "Fire port: 3 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/stand_and_fire_port__hold.png",
+      "sheet_index": 18,
+      "cost": 2
+    },
+    {
+      "id": "stand_and_fire_starboard__hold",
+      "name": "Stand and Fire Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "HOLD",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 3
+      },
+      "action_text": "Fire starboard: 3 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/stand_and_fire_starboard__hold.png",
+      "sheet_index": 19,
+      "cost": 2
+    },
+    {
+      "id": "heavy_gun_port__gp",
+      "name": "Heavy Gun Port",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port"
+        ],
+        "damage": 3
+      },
+      "action_text": "Fire port: 3 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/heavy_gun_port__gp.png",
+      "sheet_index": 20,
+      "cost": 3
+    },
+    {
+      "id": "heavy_gun_starboard__gs",
+      "name": "Heavy Gun Starboard",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "GS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "starboard"
+        ],
+        "damage": 3
+      },
+      "action_text": "Fire starboard: 3 dmg",
+      "rules_text": "",
+      "coin": 1,
+      "count": 1,
+      "image": "res://assets/cards/market/heavy_gun_starboard__gs.png",
+      "sheet_index": 21,
+      "cost": 3
+    },
+    {
+      "id": "grapeshot__sp",
+      "name": "Grapeshot",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "SP",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/grapeshot__sp.png",
+      "sheet_index": 22,
+      "cost": 2
+    },
+    {
+      "id": "grapeshot__ss",
+      "name": "Grapeshot",
+      "doctrine": "Gunnery",
+      "kind": "market",
+      "maneuver": "SS",
+      "action": {
+        "type": "fire",
+        "sides": [
+          "port",
+          "starboard"
+        ],
+        "damage": 1
+      },
+      "action_text": "Fire both sides: 1 dmg",
+      "rules_text": "",
+      "coin": 0,
+      "count": 1,
+      "image": "res://assets/cards/market/grapeshot__ss.png",
+      "sheet_index": 23,
+      "cost": 2
+    },
+    {
       "id": "full_steam__s3",
       "name": "Full Steam",
       "doctrine": "Speed",
@@ -441,7 +697,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/full_steam__s3.png",
-      "sheet_index": 12,
+      "sheet_index": 24,
       "cost": 1
     },
     {
@@ -460,7 +716,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/ramming_speed__s3.png",
-      "sheet_index": 13,
+      "sheet_index": 25,
       "cost": 3
     },
     {
@@ -479,7 +735,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/ramming_speed__s3_2.png",
-      "sheet_index": 14,
+      "sheet_index": 26,
       "cost": 3
     },
     {
@@ -496,7 +752,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2.png",
-      "sheet_index": 15,
+      "sheet_index": 27,
       "cost": 1
     },
     {
@@ -513,7 +769,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2_2.png",
-      "sheet_index": 16,
+      "sheet_index": 28,
       "cost": 1
     },
     {
@@ -530,7 +786,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2.png",
-      "sheet_index": 17,
+      "sheet_index": 29,
       "cost": 1
     },
     {
@@ -547,7 +803,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2_2.png",
-      "sheet_index": 18,
+      "sheet_index": 30,
       "cost": 1
     },
     {
@@ -565,7 +821,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/slingshot__cur.png",
-      "sheet_index": 19,
+      "sheet_index": 31,
       "cost": 2
     },
     {
@@ -583,7 +839,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/slingshot__cur_2.png",
-      "sheet_index": 20,
+      "sheet_index": 32,
       "cost": 2
     },
     {
@@ -601,7 +857,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/head_of_steam__gp.png",
-      "sheet_index": 21,
+      "sheet_index": 33,
       "cost": 2
     },
     {
@@ -619,7 +875,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/head_of_steam__gs.png",
-      "sheet_index": 22,
+      "sheet_index": 34,
       "cost": 2
     },
     {
@@ -638,7 +894,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/evasive_zigzag__zz.png",
-      "sheet_index": 23,
+      "sheet_index": 35,
       "cost": 2
     },
     {
@@ -657,7 +913,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/evasive_zigzag__zz_2.png",
-      "sheet_index": 24,
+      "sheet_index": 36,
       "cost": 2
     },
     {
@@ -674,7 +930,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/wheel_over__sp.png",
-      "sheet_index": 25,
+      "sheet_index": 37,
       "cost": 1
     },
     {
@@ -691,7 +947,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/wheel_over__ss.png",
-      "sheet_index": 26,
+      "sheet_index": 38,
       "cost": 1
     },
     {
@@ -708,7 +964,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/sweeping_turn__wp.png",
-      "sheet_index": 27,
+      "sheet_index": 39,
       "cost": 1
     },
     {
@@ -725,79 +981,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/sweeping_turn__ws.png",
-      "sheet_index": 28,
-      "cost": 1
-    },
-    {
-      "id": "damage_control__hold",
-      "name": "Damage Control",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "HOLD",
-      "action": {
-        "type": "repair",
-        "amount": 2
-      },
-      "action_text": "Repair",
-      "rules_text": "Repair 2 hull.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/damage_control__hold.png",
-      "sheet_index": 29,
-      "cost": 2
-    },
-    {
-      "id": "damage_control__hold_2",
-      "name": "Damage Control",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "HOLD",
-      "action": {
-        "type": "repair",
-        "amount": 2
-      },
-      "action_text": "Repair",
-      "rules_text": "Repair 2 hull.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/damage_control__hold_2.png",
-      "sheet_index": 30,
-      "cost": 2
-    },
-    {
-      "id": "patch_the_hull__gp",
-      "name": "Patch the Hull",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "GP",
-      "action": {
-        "type": "repair",
-        "amount": 1
-      },
-      "action_text": "Repair",
-      "rules_text": "Repair 1 hull.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/patch_the_hull__gp.png",
-      "sheet_index": 31,
-      "cost": 1
-    },
-    {
-      "id": "patch_the_hull__gs",
-      "name": "Patch the Hull",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "GS",
-      "action": {
-        "type": "repair",
-        "amount": 1
-      },
-      "action_text": "Repair",
-      "rules_text": "Repair 1 hull.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/patch_the_hull__gs.png",
-      "sheet_index": 32,
+      "sheet_index": 40,
       "cost": 1
     },
     {
@@ -815,7 +999,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/lay_mines__gp.png",
-      "sheet_index": 33,
+      "sheet_index": 41,
       "cost": 2
     },
     {
@@ -833,7 +1017,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/lay_mines__gs.png",
-      "sheet_index": 34,
+      "sheet_index": 42,
       "cost": 2
     },
     {
@@ -850,7 +1034,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/refit__hp.png",
-      "sheet_index": 35,
+      "sheet_index": 43,
       "cost": 2
     },
     {
@@ -867,7 +1051,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/refit__hs.png",
-      "sheet_index": 36,
+      "sheet_index": 44,
       "cost": 2
     },
     {
@@ -886,7 +1070,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/smoke_screen__gp.png",
-      "sheet_index": 37,
+      "sheet_index": 45,
       "cost": 2
     },
     {
@@ -905,7 +1089,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/smoke_screen__gs.png",
-      "sheet_index": 38,
+      "sheet_index": 46,
       "cost": 2
     },
     {
@@ -922,7 +1106,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/intercepted_signals__hp.png",
-      "sheet_index": 39,
+      "sheet_index": 47,
       "cost": 2
     },
     {
@@ -939,7 +1123,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/intercepted_signals__hs.png",
-      "sheet_index": 40,
+      "sheet_index": 48,
       "cost": 2
     },
     {
@@ -956,7 +1140,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/change_orders__gp.png",
-      "sheet_index": 41,
+      "sheet_index": 49,
       "cost": 3
     },
     {
@@ -973,7 +1157,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/change_orders__gs.png",
-      "sheet_index": 42,
+      "sheet_index": 50,
       "cost": 3
     },
     {
@@ -990,7 +1174,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/feint__rev.png",
-      "sheet_index": 43,
+      "sheet_index": 51,
       "cost": 1
     },
     {
@@ -1007,7 +1191,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/feint__rev_2.png",
-      "sheet_index": 44,
+      "sheet_index": 52,
       "cost": 1
     }
   ]

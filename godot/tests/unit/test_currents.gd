@@ -22,7 +22,7 @@ func test_push_onto_armed_mine() -> bool:
 	m.mines[Vector2i(1, -1)] = {"armed": true, "damage": 3}
 	var events := run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(1, -1), "pushed onto the mine")
-	check_eq(m.players[0].hull, 9, "mine deals 3")
+	check_eq(m.players[0].hull, 5, "mine deals 3")
 	check(not m.mines.has(Vector2i(1, -1)), "mine removed")
 	check(events.any(func(e): return e["type"] == "mine_hit" and e["player"] == 0), "mine_hit event")
 	return true
@@ -33,7 +33,7 @@ func test_push_onto_reef() -> bool:
 	m.board.terrain[Vector2i(1, -1)] = {"kind": "reef", "dir": 0}
 	run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(1, -1), "pushed onto the reef")
-	check_eq(m.players[0].hull, 11, "reef deals 1")
+	check_eq(m.players[0].hull, 7, "reef deals 1")
 	return true
 
 
@@ -43,7 +43,7 @@ func test_push_into_island_stops_with_damage() -> bool:
 	run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "stays on the current")
 	check_eq(m.players[0].facing, 0, "facing unchanged")
-	check_eq(m.players[0].hull, 11, "island deals 1")
+	check_eq(m.players[0].hull, 7, "island deals 1")
 	return true
 
 
@@ -52,7 +52,7 @@ func test_push_off_board_edge_stops_with_damage() -> bool:
 	m.board.terrain[Vector2i(0, -7)] = {"kind": "current", "dir": 0}
 	run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -7), "stays on the edge hex")
-	check_eq(m.players[0].hull, 11, "edge deals 1")
+	check_eq(m.players[0].hull, 7, "edge deals 1")
 	return true
 
 
@@ -61,7 +61,7 @@ func test_pushed_onto_second_current_stays_there() -> bool:
 	m.board.terrain[Vector2i(1, -1)] = {"kind": "current", "dir": 2}
 	run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(1, -1), "one push per tick")
-	check_eq(m.players[0].hull, 12, "no damage")
+	check_eq(m.players[0].hull, 8, "no damage")
 	return true
 
 
@@ -72,8 +72,8 @@ func test_push_into_ship_is_collision() -> bool:
 	var events := run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "pushed ship stays where it was")
 	check_eq(m.players[1].pos, Vector2i(1, -1), "other ship unmoved")
-	check_eq(m.players[0].hull, 11, "pushed ship 1 damage")
-	check_eq(m.players[1].hull, 11, "other ship 1 damage")
+	check_eq(m.players[0].hull, 7, "pushed ship 1 damage")
+	check_eq(m.players[1].hull, 7, "other ship 1 damage")
 	var cols := _collisions(events)
 	check_eq(cols.size(), 1, "one collision event")
 	if cols.size() == 1:
@@ -93,8 +93,8 @@ func test_two_pushes_into_one_hex_collide() -> bool:
 	var events := run_tick(m, ["", ""])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "p0 stays")
 	check_eq(m.players[1].pos, Vector2i(2, -2), "p1 stays")
-	check_eq(m.players[0].hull, 11, "p0 1 damage")
-	check_eq(m.players[1].hull, 11, "p1 1 damage")
+	check_eq(m.players[0].hull, 7, "p0 1 damage")
+	check_eq(m.players[1].hull, 7, "p1 1 damage")
 	check_eq(_collisions(events).size(), 1, "one collision")
 	return true
 
@@ -106,8 +106,8 @@ func test_two_pushes_swapping_collide() -> bool:
 	run_tick(m, ["", ""])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "p0 stays")
 	check_eq(m.players[1].pos, Vector2i(1, -1), "p1 stays")
-	check_eq(m.players[0].hull, 11, "p0 1 damage")
-	check_eq(m.players[1].hull, 11, "p1 1 damage")
+	check_eq(m.players[0].hull, 7, "p0 1 damage")
+	check_eq(m.players[1].hull, 7, "p1 1 damage")
 	return true
 
 
@@ -128,7 +128,7 @@ func test_pushes_do_not_depend_on_player_order() -> bool:
 		var from_b = m.players[0 if swapped else 1]
 		results.append([from_a.pos, from_a.hull, from_b.pos, from_b.hull])
 	check_eq(results[0], results[1], "same result in both player orders")
-	check_eq(results[0], [Vector2i(0, -1), 11, Vector2i(1, -1), 11], "collision: both stay, 1 damage each")
+	check_eq(results[0], [Vector2i(0, -1), 7, Vector2i(1, -1), 7], "collision: both stay, 1 damage each")
 	return true
 
 
@@ -141,8 +141,8 @@ func test_independent_pushes_all_happen() -> bool:
 	run_tick(m, ["", ""])
 	check_eq(m.players[0].pos, Vector2i(1, -1), "p0 pushed SE")
 	check_eq(m.players[1].pos, Vector2i(2, 0), "p1 pushed SW")
-	check_eq(m.players[0].hull, 12, "no damage")
-	check_eq(m.players[1].hull, 12, "no damage")
+	check_eq(m.players[0].hull, 8, "no damage")
+	check_eq(m.players[1].hull, 8, "no damage")
 	return true
 
 
@@ -158,7 +158,7 @@ func test_three_ship_push_chain_all_stay() -> bool:
 	var events := run_tick(m, ["heave_to__hold", "heave_to__hold", "heave_to__hold"])
 	for i in range(3):
 		check_eq(m.players[i].pos, cells[i], "p%d stays" % i)
-		check_eq(m.players[i].hull, 11, "p%d 1 damage" % i)
+		check_eq(m.players[i].hull, 7, "p%d 1 damage" % i)
 	var cols := _collisions(events)
 	check_eq(cols.size(), 1, "one collision")
 	if cols.size() == 1:
@@ -173,8 +173,8 @@ func test_push_into_hex_vacated_during_movement() -> bool:
 	var events := run_tick(m, ["", ""])  # p1 drifts away to (1,-2)
 	check_eq(m.players[1].pos, Vector2i(1, -2), "p1 moved away")
 	check_eq(m.players[0].pos, Vector2i(1, -1), "p0 pushed into the vacated hex")
-	check_eq(m.players[0].hull, 12, "no damage")
-	check_eq(m.players[1].hull, 12, "no damage")
+	check_eq(m.players[0].hull, 8, "no damage")
+	check_eq(m.players[1].hull, 8, "no damage")
 	check_eq(_collisions(events).size(), 0, "no collision")
 	return true
 
@@ -186,7 +186,7 @@ func test_push_onto_mine_laid_this_tick() -> bool:
 	m.board.terrain[Vector2i(0, -1)] = {"kind": "current", "dir": 2}  # -> (1,-1)
 	var events := run_tick(m, ["", "lay_mines__gp"])  # p1 leaves (1,-1), mine drops there
 	check_eq(m.players[0].pos, Vector2i(1, -1), "p0 pushed onto the new mine")
-	check_eq(m.players[0].hull, 12, "unarmed mine: no damage")
+	check_eq(m.players[0].hull, 8, "unarmed mine: no damage")
 	check(m.mines.has(Vector2i(1, -1)), "mine stays")
 	if m.mines.has(Vector2i(1, -1)):
 		check(not m.mines[Vector2i(1, -1)]["armed"], "not armed until next tick")
@@ -205,8 +205,8 @@ func test_island_blocked_ship_hit_by_another_push() -> bool:
 	var events := run_tick(m, ["", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "p0 stays")
 	check_eq(m.players[1].pos, Vector2i(1, -1), "p1 stays")
-	check_eq(m.players[0].hull, 11, "p0 collision 1")
-	check_eq(m.players[1].hull, 10, "p1 island 1 + collision 1")
+	check_eq(m.players[0].hull, 7, "p0 collision 1")
+	check_eq(m.players[1].hull, 6, "p1 island 1 + collision 1")
 	var cols := _collisions(events)
 	check_eq(cols.size(), 1, "one collision")
 	if cols.size() == 1:
@@ -228,8 +228,8 @@ func test_push_into_rammer_bow_takes_ram_damage() -> bool:
 	var events := run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "rammer where it ended")
 	check_eq(m.players[1].pos, Vector2i(0, -1), "pushed ship stays")
-	check_eq(m.players[0].hull, 11, "rammer self-damage 1")
-	check_eq(m.players[1].hull, 8, "ram damage 4")
+	check_eq(m.players[0].hull, 7, "rammer self-damage 1")
+	check_eq(m.players[1].hull, 4, "ram damage 4")
 	check(_collisions(events).size() == 1 and _collisions(events)[0]["push"], "one push collision")
 	return true
 
@@ -239,8 +239,8 @@ func test_push_into_rammer_side_takes_one() -> bool:
 	var m = duel(Vector2i(0, 3), 0, Vector2i(1, -1), 0)
 	m.board.terrain[Vector2i(1, -1)] = {"kind": "current", "dir": 4}  # -> (0,0)
 	run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
-	check_eq(m.players[0].hull, 11, "rammer self-damage 1")
-	check_eq(m.players[1].hull, 11, "side push: 1")
+	check_eq(m.players[0].hull, 7, "rammer self-damage 1")
+	check_eq(m.players[1].hull, 7, "side push: 1")
 	return true
 
 
@@ -254,8 +254,8 @@ func test_push_into_rammer_stern_takes_one() -> bool:
 	run_tick(m, ["ramming_speed__s3", ""])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "rammer stopped by the island")
 	check_eq(m.players[1].pos, Vector2i(-1, 0), "pushed ship stays")
-	check_eq(m.players[0].hull, 10, "rammer island 1 + self-damage 1")
-	check_eq(m.players[1].hull, 11, "stern push: 1")
+	check_eq(m.players[0].hull, 6, "rammer island 1 + self-damage 1")
+	check_eq(m.players[1].hull, 7, "stern push: 1")
 	return true
 
 
@@ -265,8 +265,8 @@ func test_rammer_pushed_bow_first_deals_ram_damage() -> bool:
 	m.board.terrain[Vector2i(0, 0)] = {"kind": "current", "dir": 0}  # -> (0,-1)
 	run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "rammer stays")
-	check_eq(m.players[0].hull, 11, "rammer self-damage 1")
-	check_eq(m.players[1].hull, 8, "ram damage 4")
+	check_eq(m.players[0].hull, 7, "rammer self-damage 1")
+	check_eq(m.players[1].hull, 4, "ram damage 4")
 	return true
 
 
@@ -276,8 +276,8 @@ func test_rammer_pushed_sideways_deals_one() -> bool:
 	m.board.terrain[Vector2i(0, 0)] = {"kind": "current", "dir": 2}  # -> (1,0)
 	run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "rammer stays")
-	check_eq(m.players[0].hull, 11, "rammer self-damage 1")
-	check_eq(m.players[1].hull, 11, "sideways push: 1")
+	check_eq(m.players[0].hull, 7, "rammer self-damage 1")
+	check_eq(m.players[1].hull, 7, "sideways push: 1")
 	return true
 
 
@@ -293,9 +293,9 @@ func test_rammer_sideways_push_after_ram_takes_normal_one() -> bool:
 	m.board.terrain[Vector2i(0, 1)] = {"kind": "current", "dir": 2}  # -> (1,1)
 	var events := run_tick(m, ["ramming_speed__s3", "heave_to__hold", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, 1), "rammer stopped and not pushed")
-	check_eq(m.players[0].hull, 10, "self-damage 1 + sideways push collision 1")
-	check_eq(m.players[1].hull, 8, "rammed while moving: 4")
-	check_eq(m.players[2].hull, 11, "sideways push: 1")
+	check_eq(m.players[0].hull, 6, "self-damage 1 + sideways push collision 1")
+	check_eq(m.players[1].hull, 4, "rammed while moving: 4")
+	check_eq(m.players[2].hull, 7, "sideways push: 1")
 	check_eq(_collisions(events).size(), 2, "a move collision and a push collision")
 	return true
 
@@ -309,8 +309,8 @@ func test_ram_self_damage_once_across_move_and_push() -> bool:
 	m.board.terrain[Vector2i(0, 1)] = {"kind": "current", "dir": 0}  # -> (0,0)
 	var events := run_tick(m, ["ramming_speed__s3", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, 1), "rammer stopped, push blocked")
-	check_eq(m.players[0].hull, 11, "self-damage 1 in total")
-	check_eq(m.players[1].hull, 4, "rammed twice: 4 + 4")
+	check_eq(m.players[0].hull, 7, "self-damage 1 in total")
+	check_eq(m.players[1].hull, 0, "rammed twice: 4 + 4 sinks it")
 	check_eq(_collisions(events).size(), 2, "a move collision and a push collision")
 	return true
 
@@ -325,8 +325,8 @@ func test_rammer_rammed_in_push_without_ramming_takes_one_plus_ram() -> bool:
 	run_tick(m, ["ramming_speed__s3", "ramming_speed__s3"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 where it ended")
 	check_eq(m.players[1].pos, Vector2i(0, -1), "p1 pushed ship stays")
-	check_eq(m.players[0].hull, 11, "p0 rams: self-damage 1")
-	check_eq(m.players[1].hull, 7, "p1 normal 1 + rammed 4")
+	check_eq(m.players[0].hull, 7, "p0 rams: self-damage 1")
+	check_eq(m.players[1].hull, 3, "p1 normal 1 + rammed 4")
 	return true
 
 

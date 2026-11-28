@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cvamuyqfu8obp"
-path="res://.godot/imported/patch_the_hull__gs.png-13f26f5b0e038fa282173f3379a2dfc1.ctex"
+uid="uid://be177bfg2f2lp"
+path="res://.godot/imported/deck_market_9x6_53cards.png-6fd6093f08ed679a645189e726aa45e0.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/market/patch_the_hull__gs.png"
-dest_files=["res://.godot/imported/patch_the_hull__gs.png-13f26f5b0e038fa282173f3379a2dfc1.ctex"]
+source_file="res://assets/cards/deck_market_9x6_53cards.png"
+dest_files=["res://.godot/imported/deck_market_9x6_53cards.png-6fd6093f08ed679a645189e726aa45e0.ctex"]
 
 [params]
 

@@ -25,7 +25,7 @@ func test_gentle_starboard_into_island_still_turns() -> bool:
 	var ev := run_tick(m, ["bear_to_starboard__gs", "heave_to__hold"])  # F (island), R
 	check_eq(m.players[0].pos, Vector2i.ZERO, "stays in its hex")
 	check_eq(m.players[0].facing, 1, "then turns starboard")
-	check_eq(m.players[0].hull, 11, "1 island damage")
+	check_eq(m.players[0].hull, 7, "1 island damage")
 	check_eq(_move(ev, 0)["facing"], 1, "move event facing after the turn")
 	check_eq(_move(ev, 0)["path"], [Vector2i.ZERO], "move event path: no hex entered")
 	return true
@@ -36,7 +36,7 @@ func test_gentle_starboard_off_the_edge_still_turns() -> bool:
 	run_tick(m, ["bear_to_starboard__gs", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -7), "stays on the edge hex")
 	check_eq(m.players[0].facing, 1, "then turns starboard")
-	check_eq(m.players[0].hull, 11, "1 edge damage")
+	check_eq(m.players[0].hull, 7, "1 edge damage")
 	return true
 
 
@@ -46,7 +46,7 @@ func test_zigzag_blocked_on_first_step_turns_both_ways() -> bool:
 	run_tick(m, ["evasive_zigzag__zz", "heave_to__hold"])  # F (island) L F (skipped) R
 	check_eq(m.players[0].pos, Vector2i.ZERO, "stays in its hex")
 	check_eq(m.players[0].facing, 0, "turned port then starboard: original facing")
-	check_eq(m.players[0].hull, 11, "1 damage, only once")
+	check_eq(m.players[0].hull, 7, "1 damage, only once")
 	return true
 
 
@@ -56,7 +56,7 @@ func test_zigzag_blocked_on_second_step() -> bool:
 	run_tick(m, ["evasive_zigzag__zz", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "made its first hex")
 	check_eq(m.players[0].facing, 0, "the final starboard turn is made")
-	check_eq(m.players[0].hull, 11, "1 island damage")
+	check_eq(m.players[0].hull, 7, "1 island damage")
 	return true
 
 
@@ -66,7 +66,7 @@ func test_sweeping_blocked_on_second_step_moves_then_turns() -> bool:
 	run_tick(m, ["sweeping_turn__ws", "heave_to__hold"])  # F, F (island), R
 	check_eq(m.players[0].pos, Vector2i(0, -1), "moved 1")
 	check_eq(m.players[0].facing, 1, "then turned starboard")
-	check_eq(m.players[0].hull, 11, "1 island damage")
+	check_eq(m.players[0].hull, 7, "1 island damage")
 	return true
 
 
@@ -78,7 +78,7 @@ func test_head_of_steam_bonus_lost_after_island_stop() -> bool:
 	var ev := run_tick(m, ["bear_to_starboard__gs", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "did not move on after turning")
 	check_eq(m.players[0].facing, 1, "turned starboard")
-	check_eq(m.players[0].hull, 11, "only the island damage")
+	check_eq(m.players[0].hull, 7, "only the island damage")
 	check(not m.players[0].status.has("head_of_steam"), "bonus used up")
 	check_eq(_move(ev, 0)["path"], [Vector2i.ZERO], "no hex entered")
 	return true
@@ -91,7 +91,7 @@ func test_head_of_steam_extra_hex_blocked_after_full_maneuver() -> bool:
 	run_tick(m, ["bear_to_starboard__gs", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "maneuver done, extra hex blocked")
 	check_eq(m.players[0].facing, 1, "facing NE")
-	check_eq(m.players[0].hull, 11, "1 island damage")
+	check_eq(m.players[0].hull, 7, "1 island damage")
 	return true
 
 
@@ -102,14 +102,14 @@ func test_slingshot_blocked_still_faces_the_current() -> bool:
 	run_tick(m, ["slingshot__cur", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(1, 0), "rode 1 hex")
 	check_eq(m.players[0].facing, 2, "faces the current's way")
-	check_eq(m.players[0].hull, 11, "1 island damage")
+	check_eq(m.players[0].hull, 7, "1 island damage")
 	var m2 = duel(Vector2i.ZERO, 0, FAR, 0)
 	m2.board.terrain[Vector2i.ZERO] = {"kind": "current", "dir": 2}
 	_island(m2, Vector2i(1, 0))  # blocked at once; the current push is blocked too
 	run_tick(m2, ["slingshot__cur", "heave_to__hold"])
 	check_eq(m2.players[0].pos, Vector2i.ZERO, "stays")
 	check_eq(m2.players[0].facing, 2, "still turned to the current's way")
-	check_eq(m2.players[0].hull, 10, "island 1 + blocked push 1")
+	check_eq(m2.players[0].hull, 6, "island 1 + blocked push 1")
 	return true
 
 
@@ -132,7 +132,7 @@ func test_preview_matches_island_turns() -> bool:
 		check_eq(pv[t]["path"], mv["path"], "tick %d path" % t)
 		check_eq(pv[t]["facing_after"], mv["facing"], "tick %d facing" % t)
 		check_eq(pv[t]["end_pos"], m.players[0].pos, "tick %d end" % t)
-	check_eq(12 - m.players[0].hull, pv[0]["damage"] + pv[1]["damage"] + pv[2]["damage"], "same damage")
+	check_eq(8 - m.players[0].hull, pv[0]["damage"] + pv[1]["damage"] + pv[2]["damage"], "same damage")
 	return true
 
 
@@ -143,7 +143,7 @@ func test_ship_collision_also_makes_turns() -> bool:
 	run_tick(m, ["sweeping_turn__ws", "heave_to__hold"])  # F, F into p1, R
 	check_eq(m.players[0].pos, Vector2i(0, -1), "stopped before p1")
 	check_eq(m.players[0].facing, 1, "starboard turn made")
-	check_eq(m.players[0].hull, 11, "collision 1")
+	check_eq(m.players[0].hull, 7, "collision 1")
 	return true
 
 
@@ -159,9 +159,9 @@ func test_island_stop_and_collision_same_step_still_turns() -> bool:
 	run_tick(m, ["sweeping_turn__ws", "full_ahead__s2"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "p0 made its first hex")
 	check_eq(m.players[0].facing, 1, "p0's starboard turn is made")
-	check_eq(m.players[0].hull, 10, "p0 island 1 + collision 1")
+	check_eq(m.players[0].hull, 6, "p0 island 1 + collision 1")
 	check_eq(m.players[1].pos, Vector2i.ZERO, "p1 stopped behind p0")
-	check_eq(m.players[1].hull, 11, "p1 collision 1")
+	check_eq(m.players[1].hull, 7, "p1 collision 1")
 	return true
 
 
@@ -174,6 +174,6 @@ func test_island_stop_then_later_collision_keeps_turns() -> bool:
 	run_tick(m, ["bear_to_starboard__gs", "full_ahead__s2"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 stayed")
 	check_eq(m.players[0].facing, 1, "p0 keeps its starboard turn")
-	check_eq(m.players[0].hull, 10, "p0 island 1 + collision 1")
+	check_eq(m.players[0].hull, 6, "p0 island 1 + collision 1")
 	check_eq(m.players[1].pos, Vector2i(0, 1), "p1 stopped behind p0")
 	return true

@@ -21,7 +21,9 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 
 const Match = preload("res://scripts/core/match.gd")
 const PLANNING: int = Match.Phase.PLANNING
-const MAX_HULL := 12
+const CATCH_UP_HULL: int = Match.CATCH_UP_HULL
+# Hull below this counts extra (half of full hull; v0.24 hull is 8).
+const LOW_HULL: float = PlayerState.MAX_HULL * 0.5
 const WIN := 1000.0
 const TURN_LIMIT: int = Match.TURN_LIMIT
 
@@ -200,7 +202,7 @@ func _ci(id: String) -> Dictionary:
 
 
 ## Public facts for one plan() call: attack density of every player's known
-## cards (own exact, others from public holdings), buoys.
+## cards (own exact, others from public holdings), trade buoys.
 func _context(m, i: int) -> Dictionary:
 	var hold: Array = m.public_holdings(i)
 	var att := []
@@ -214,7 +216,7 @@ func _context(m, i: int) -> Dictionary:
 				a += cnt
 		att.append(float(a) / max(1, n))
 	return {"me": i, "att": att, "n": m.players.size(),
-		"port": m.board.buoys("port"), "trade": m.board.buoys("trade"), "board": m.board,
+		"trade": m.board.buoys("trade"), "board": m.board,
 		# Optional turn limit: after this turn the most hull wins.
 		"last": bool(m.use_turn_limit) and int(m.turn) >= TURN_LIMIT}
 
@@ -245,10 +247,9 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 		return -WIN
 	if not me.alive:
 		return -WIN
-	# Hull after the turn, plus the port buoy repair end_turn() will give.
 	var hulls := []
 	for p in d.players:
-		hulls.append(p.hull + _port_repair(d, p, ctx) if p.alive else 0)
+		hulls.append(p.hull if p.alive else 0)
 	if ctx.get("last", false):
 		var best_enemy := 0
 		for p in d.players:
@@ -259,10 +260,8 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 	var s := 0.0
 	var lost: int = int(hull_before[i]) - int(hulls[i])
 	var my_hull: int = hulls[i]
-	# Hull matters more when low.
-	s -= float(lost) * (float(params["self_weight"]) + max(0.0, 6.0 - my_hull) * 0.25)
-	if lost < 0:
-		s -= float(lost) * 0.2   # repairs count a little less than damage avoided
+	# Hull matters more when low (same ramp as at 12 hull: +1.5 at 0 hull).
+	s -= float(lost) * (float(params["self_weight"]) + max(0.0, LOW_HULL - my_hull) * 1.5 / LOW_HULL)
 	var dmg_w: float = float(params["dmg_weight"]) * (1.0 if ctx["n"] <= 2 else 0.8)
 	for p in d.players:
 		if p.index == i:
@@ -272,31 +271,16 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 				s += 30.0
 			continue
 		var dl: int = int(hull_before[p.index]) - int(hulls[p.index])
-		s += float(dl) * dmg_w * (1.0 + max(0.0, 6.0 - int(hulls[p.index])) * 0.15)
-	# Coin: what was earned (cards + buoys), not the "below half hull" bonus.
-	var coin: int = me.coin - (1 if me.hull * 2 < MAX_HULL else 0)
+		s += float(dl) * dmg_w * (1.0 + max(0.0, LOW_HULL - int(hulls[p.index])) * 0.9 / LOW_HULL)
+	# Coin: what was earned (cards + trade buoys), not the catch-up bonus.
+	var coin: int = me.coin - (1 if me.hull <= CATCH_UP_HULL else 0)
 	s += 0.35 * coin
 	s += float(params["position"]) * _position(d, i, ctx)
 	return s
 
 
-## Port buoy repair player p gets at end_turn() (rules: on or next to an
-## uncontested port buoy, 2 hull, capped at full hull).
-func _port_repair(d, p, ctx: Dictionary) -> int:
-	for b in ctx["port"]:
-		if Hex.distance(p.pos, b) > 1:
-			continue
-		var contested := false
-		for q in d.players:
-			if q.index != p.index and q.alive and Hex.distance(q.pos, b) <= 1:
-				contested = true
-		if not contested:
-			return mini(2, MAX_HULL - p.hull)
-	return 0
-
-
 ## Position after the turn: enemies in my arcs vs me in theirs, distance,
-## board edge / island ahead, port buoy when hurt, trade buoys.
+## board edge / island ahead, trade buoys.
 func _position(d, i: int, ctx: Dictionary) -> float:
 	var me = d.players[i]
 	var P: Vector2i = me.pos
@@ -338,12 +322,6 @@ func _position(d, i: int, ctx: Dictionary) -> float:
 		s -= 0.35
 	if Hex.distance(P) >= 6:
 		s -= 0.3
-	# Port buoy when hurt.
-	if me.hull <= 8 and not ctx["port"].is_empty():
-		var dp := 99
-		for b in ctx["port"]:
-			dp = mini(dp, Hex.distance(P, b))
-		s -= 0.08 * float(9 - me.hull) * max(0, dp - 1)
 	if not ctx["trade"].is_empty():
 		var dt := 99
 		for b in ctx["trade"]:
@@ -477,19 +455,37 @@ func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 # ================================================================== shopping
 
 ## Base value of a market card in "hull points" (before deck needs).
+## Keys are card names without the side ("raking_pass_port" -> "raking_pass").
 const CARD_VALUE := {
 	"heavy_broadside": 8.0, "crossing_the_t": 7.5, "raking_pass": 5.5, "chain_shot": 3.5,
 	"boarding_party": 3.5, "ramming_speed": 4.5, "full_steam": 1.0, "hard_to_port": 1.5,
 	"hard_to_starboard": 1.5, "slingshot": 2.0, "head_of_steam": 2.0, "evasive_zigzag": 3.0,
-	"wheel_over": 2.0, "sweeping_turn": 1.5, "damage_control": 3.0, "patch_the_hull": 2.0,
+	"wheel_over": 2.0, "sweeping_turn": 1.5,
 	"lay_mines": 3.0, "refit": 2.5, "smoke_screen": 3.5, "intercepted_signals": 1.5,
 	"change_orders": 2.0, "feint": 2.5,
+	# v0.24 Gunnery cards.
+	"opening_salvo": 5.0,    # hard turn, one side 2, cost 2, coin 1
+	"running_fire": 3.5,     # S2, both sides 1, cost 2
+	"stand_and_fire": 5.5,   # Hold, one side 3, cost 2, coin 1
+	"heavy_gun": 6.0,        # gentle turn, one side 3, cost 3, coin 1
+	"grapeshot": 3.0,        # spin 120, both sides 1, cost 2
 }
 
 
-func _card_value(m, id: String, deck: Dictionary, hull: int) -> float:
+## CARD_VALUE key for a card id: the name, without a trailing _port /
+## _starboard when that is how the table lists it (Hard to Port keeps its).
+static func _value_key(id: String) -> String:
 	var name := id.split("__")[0]
-	var v: float = float(CARD_VALUE.get(name, 1.5))
+	if CARD_VALUE.has(name):
+		return name
+	for side in ["_port", "_starboard"]:
+		if name.ends_with(side):
+			return name.trim_suffix(side)
+	return name
+
+
+func _card_value(m, id: String, deck: Dictionary, hull: int) -> float:
+	var v: float = float(CARD_VALUE.get(_value_key(id), 1.5))
 	var ci := _ci(id)
 	var n := 0
 	var att := 0
@@ -500,8 +496,6 @@ func _card_value(m, id: String, deck: Dictionary, hull: int) -> float:
 	var frac: float = float(att) / maxi(1, n)
 	if ci["attack"]:
 		v *= 1.4 if frac < 0.25 else (1.0 if frac < 0.45 else 0.7)
-	if ci["type"] == "repair":
-		v *= 1.0 + max(0.0, float(MAX_HULL - hull)) / 5.0
 	v += 0.4 * float(ci["coin"])
 	return v
 

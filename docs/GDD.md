@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.23 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23). RULES.md is the authority on exact rules; this doc explains intent.
+v0.24 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -45,7 +45,7 @@ Each player commands one Flagship, and the last one afloat wins. Every other pla
 
 | Stat | Value |
 | --- | --- |
-| Hull | 12, tracked on the hull track of your command mat |
+| Hull | 8, tracked on the hull track of your command mat. Nothing repairs it |
 | Broadside | Card damage to every enemy in the arc: 5 hexes per side, the 2 beside the ship plus the 3 just beyond them; nothing blocks a shot |
 
 Every attack card shades its arc in red on the maneuver diagram, measured from where the ship ends its move. Hexes directly ahead and astern are never in an arc.
@@ -59,7 +59,7 @@ Every card is an order: you use both its maneuver and its action when you play i
 | Part | What it is |
 | --- | --- |
 | Maneuver (top) | The movement path: straight, gentle turn, hard turn, reverse, hold |
-| Action (bottom) | What the ship does after moving: fire port/starboard, ram, mine, smoke, repair |
+| Action (bottom) | What the ship does after moving: fire port/starboard, ram, mine, smoke |
 | Coin value | Coin earned when played, 0–2 |
 | Doctrine | Gunnery, Speed, Engineering or Deception |
 
@@ -90,15 +90,15 @@ Market cards are single-shot power plays: after a market card is revealed and re
 
 - Coin value of the cards you played.
 - Trade buoys: +1 coin each if your Flagship is on or next to it and no other Flagship is.
-- Catch-up: +1 coin while your Flagship is below half hull.
+- Catch-up: +1 coin while your Flagship has 4 hull or less.
 
-**Pricing.** Because each card fires once, costs are low: 1 for simple maneuvers, 2 for most attacks and tricks, 3–4 for the strongest. A typical 3-coin turn buys one or two cards. Attack cards earn 1 coin when played, hit or miss. Cards that fire both sides (Crossing the T, Chain Shot, Heavy Broadside) earn 0, since they are already the strongest shots.
+**Pricing.** Because each card fires once, costs are low: 1 for simple maneuvers, 2 for most attacks and tricks, 3–4 for the strongest. A typical 3-coin turn buys one or two cards. Attack cards earn 1 coin when played, hit or miss. Cards that fire both sides (Crossing the T, Chain Shot, Heavy Broadside, Running Fire, Grapeshot) earn 0, since they are already the strongest shots.
 
-**Turns first.** 40 of the 45 market cards turn, hold or reverse; only Full Steam, Ramming Speed and Slingshot move straight. Most cards come as a port/starboard pair with the same effect.
+**Turns first.** 46 of the 53 market cards turn, hold or reverse; only Full Steam, Ramming Speed, Slingshot and Running Fire move straight. Most cards come as a port/starboard pair with the same effect.
 
 **Doctrines.** Market cards are color-coded as Gunnery, Speed, Engineering or Deception to signal their style of play. Doctrines have no rules effect.
 
-**Market cards (v0.18)**
+**Market cards (v0.24)**
 
 | Card | Doctrine | Count | Maneuver | Action | Cost | Coin |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -108,6 +108,14 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Chain Shot | Gunnery | 2 | Hard port / starboard | Fire both sides: 1 dmg; target's later maneuvers this turn become Straight 1 | 2 | 0 |
 | Heavy Broadside | Gunnery | 2 | Hold | Fire both sides: 4 dmg | 3 | 0 |
 | Boarding Party | Gunnery | 2 | Gentle port / starboard | If adjacent: 1 dmg and steal the top card of the enemy discard | 2 | 1 |
+| Opening Salvo Port | Gunnery | 2 | Hard port / starboard | Fire port: 2 dmg | 2 | 1 |
+| Opening Salvo Starboard | Gunnery | 2 | Hard port / starboard | Fire starboard: 2 dmg | 2 | 1 |
+| Running Fire | Gunnery | 2 | Straight 2 | Fire both sides: 1 dmg | 2 | 0 |
+| Stand and Fire Port | Gunnery | 1 | Hold | Fire port: 3 dmg | 2 | 1 |
+| Stand and Fire Starboard | Gunnery | 1 | Hold | Fire starboard: 3 dmg | 2 | 1 |
+| Heavy Gun Port | Gunnery | 1 | Gentle port | Fire port: 3 dmg | 3 | 1 |
+| Heavy Gun Starboard | Gunnery | 1 | Gentle starboard | Fire starboard: 3 dmg | 3 | 1 |
+| Grapeshot | Gunnery | 2 | Spin 120° port / starboard in place | Fire both sides: 1 dmg | 2 | 0 |
 | Full Steam | Speed | 1 | Straight 3 | — | 1 | 0 |
 | Ramming Speed | Speed | 2 | Straight 3 | Ram: 4 dmg if you collide; you take 1 | 3 | 1 |
 | Hard to Port | Speed | 2 | Turn port, then Straight 2 | — | 1 | 0 |
@@ -117,8 +125,6 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Evasive Zigzag | Speed | 2 | Zigzag | Attacks on you deal 1 less this tick | 2 | 0 |
 | Wheel Over | Speed | 2 | Spin 120° port / starboard in place | — | 1 | 1 |
 | Sweeping Turn | Speed | 2 | Straight 2, then turn port / starboard | — | 1 | 1 |
-| Damage Control | Engineering | 2 | Hold | Repair 2 hull | 2 | 1 |
-| Patch the Hull | Engineering | 2 | Gentle port / starboard | Repair 1 hull | 1 | 1 |
 | Lay Mines | Engineering | 2 | Gentle port / starboard | Mine in the hex you left; arms next tick; 3 dmg | 2 | 1 |
 | Refit | Engineering | 2 | Hard port / starboard | Remove a card in your hand from the game | 2 | 1 |
 | Smoke Screen | Deception | 2 | Gentle port / starboard | Attacks on you deal 1 less this tick and next | 2 | 1 |
@@ -136,7 +142,7 @@ A hexagon of 169 hexes (radius 7). Each of the six edges is a colored home zone 
 
 Variety comes from systems layered on one tileset, not from handmade content.
 
-- **Maps.** 3 preset maps plus a build-your-own setup: islands, reefs, currents, trade buoys and a port buoy on a hexagonal board with six colored home edges, laid out the same from every edge so any seat is fair.
+- **Maps.** 3 preset maps plus a build-your-own setup: islands (every preset map has one in the centre hex), reefs, currents and trade buoys on a hexagonal board (no port buoy since v0.24) with six colored home edges, laid out the same from every edge so any seat is fair.
 - **Captains (DLC).** 8 passive-perk captains are designed and held back for a later DLC. The base game has none. (Their text is kept in `tools/asset_gen/cards.py` as `CAPTAINS_DLC`.)
 - **Market order.** A different market row every game changes which builds are available.
 - **Objectives.** Later: rotate between sink the Flagship, hold the treasure buoy and escort a supply barge.
@@ -156,7 +162,7 @@ Simultaneous turns let the game run both live and async, which protects against 
 
 ## Scope, risks and tuning
 
-**Content scope:** 10 starting cards, 45 market cards, 1 ship, 1 tileset, 7 terrain token types. Card art shares one template: maneuver diagram plus action text.
+**Content scope:** 10 starting cards, 53 market cards, 1 ship, 1 tileset, 6 terrain token types (the port buoy token was cut in v0.24). Card art shares one template: maneuver diagram plus action text.
 
 | Risk | Mitigation |
 | --- | --- |
@@ -164,14 +170,14 @@ Simultaneous turns let the game run both live and async, which protects against 
 | Ships never meet | The 169-hex board is sized for 6; with 2–3 players, ships may take several turns to meet. Test a smaller hexagon for small games |
 | Too shallow with one ship | Watch whether 3 cards a turn gives enough decisions; escorts can return as a fleet mode |
 | Confusing playback | Card pop-up over each ship as its tick resolves; slow-motion near misses |
-| Runaway leader | Income from buoys, not damage; catch-up coin for a wounded Flagship |
+| Runaway leader | Income from buoys, not damage; catch-up coin for a Flagship at 4 hull or less. There is no repair (cut in v0.24), so a wounded Flagship cannot heal; catch-up coin is the only help it gets |
 | Market runs dry | Addressed in v0.19: played market cards recycle through the market discard (random-bot 6-player sims had sold out the market every game) |
 
 **Tuning levers to test**
 
 - Hand size vs. slots: 5 cards for 3 slots; try 4 or 6 if buying feels too weak or too strong.
 - Coin balance: watch whether 0-coin double broadsides still get bought, and whether 1-coin attacks crowd out movement cards.
-- Hull: 12 may make games too long or too short.
+- Hull: 8 (down from 12 in v0.24, with all repair removed) may make games too long or too short.
 
 ## Open questions
 

@@ -49,7 +49,8 @@ must stay last (no panel calls `move_to_front()`).
 | Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards, "Your deck (N)" / "Your discard (N)" (Esc closes the browser) |
 | Spy result | "Got it" (ignores clicks in the first 0.6 s, so a double-click on "Look" can't skip the result) |
 | Playback (while it plays) | 1 / 2 / 3 = speed 1x / 2x / Instant, P = pause each tick on/off, Space = Continue (next tick), Enter = skip the rest of the turn |
-| Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
+| Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser; click the shopper's discard pile to look through it |
+| Any player's discard (any time) | click "Discard N" in a player strip (top left) or "Discard (N)" on the end screen; tabs switch player, Esc / Close / click outside closes |
 | Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
 
 ## The controller seam (`game/game_controller.gd`)
@@ -76,8 +77,8 @@ Other signals:
 | `waiting_changed(kind, i)` | the request now open: `"placement" "handoff" "plan" "choice" "playback" "shopping"`, or `""` (nobody) |
 | `request_closed(kind, i)` | a request was answered: panels hide on this (and must drop private info) |
 | `state_changed` | anything in the match may have changed: redraw HUD / board. **Not** emitted between `resolve_turn()` / `end_turn()` and the end of the playback of their events |
-| `playback_shown(event)` | the playback has just shown this public `damage`, `repair` or `sink` (the playback calls `controller.report_shown(e)`) |
-| `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, port buoy `repair`, turn-limit `game_over`) |
+| `playback_shown(event)` | the playback has just shown this public `damage` or `sink` (the playback calls `controller.report_shown(e)`) |
+| `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, turn-limit `game_over`) |
 | `turn_started(turn)` | after `m.start_turn()` |
 | `game_over(winners)` | the loop ended (`m.is_over()`) |
 | `game_aborted(message)` | the loop cannot go on (a player has no legal placement hex): `finished` is true, `aborted` holds the message, `push_error` was called; the HUD shows "Game stopped: ..." |
@@ -139,8 +140,8 @@ Turn loop: placement (manual: one request per human, in `m.placement_order()`) �
 behind a handoff; then the bots' plans are submitted in seat order) → `resolve_turn`
 → playback → while `is_choosing()`: choices (handoff + request per human, plus the
 Spy result acknowledgement) → `resolve_turn` → playback … → market
-(`current_shopper()` order) → `end_turn` → playback of port buoy repairs (a short
-segment of history-only `repair` events with no `tick`) → repeat.
+(`current_shopper()` order) → `end_turn` (nothing to animate; its history-only
+events are logged) → repeat.
 
 Privacy: only public events (`m.events_for(-1, events)`, through the thin
 wrapper `EventFilter.public(m, events)`) reach playback and the log. A panel may
@@ -163,7 +164,9 @@ large. "Lock in" asks to confirm if a slot is empty (drift Straight 1); the
 `submit_plan` error, if any, is shown in red. "Hide cards" folds the tray.
 "Your deck (N)" opens a card browser with the deck's contents **sorted by card
 name** (`player_view(i).me.deck_cards`, never draw order); "Your discard (N)"
-shows the whole discard pile in order (`me.discard`, top card last). Both read
+shows the whole discard pile in order (`me.discard`, top card last and
+outlined). Other players' discards (all public since rules v0.24) open from the
+HUD (see "Discard browser" below). Both read
 only `m.player_view(player)`, open only while that player's plan request is
 open (`toggle_pile()` refuses otherwise), and are closed and freed on
 `request_closed("plan")` and when the tray is folded. Readable for tests:
@@ -234,11 +237,10 @@ and on any `waiting_changed` to another request or player. Readable for tests:
 
 Animates each public segment tick by tick (reveal pop-ups, moves along `path`
 with `pushed` current hops, collisions, mines, arcs, shots, steals, `-N` damage,
-`+N` repairs from `repair` events, "Changed orders: slot N" from `replan_slot`,
+"Changed orders: slot N" from `replan_slot`,
 "Scrapped a card" from the public `scrapped` event (never the card), a blue
 shake + "Current: island / edge" from `move.push_blocked`, sinks, banners),
 then calls `board_view.sync()` and `controller.playback_done()`.
-Port buoy repairs (history only, after `end_turn()`) are their own short segment.
 Bar at the bottom while playing: speed, "Pause each tick", Continue, Skip turn.
 Settings are static (`PlaybackPlayer.speed`, `PlaybackPlayer.step_mode`) and set
 from the setup menu. "Pause each tick" only waits while a human seat's Flagship
@@ -254,10 +256,27 @@ leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
 per player (seat kind "Human" / "Hard bot", hull pips, coin and card counts,
 status chips, First Buyer, activity or an animated "Thinking..." while its bot
 thinks, which slots hold a card). Top-right: `event_log.gd` (public events incl.
-`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card",
-card / port buoy repairs). Under the phase line: "Cards scrapped (Refit): N"
+`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card"). Unknown event types are skipped. Under the phase line: "Cards scrapped (Refit): N"
 (`scrapped_count`) once any card was scrapped.
-`end_screen.gd`: results, Rematch, Main menu.
+`end_screen.gd`: results, Rematch, Main menu, and a "Discard (N)" button per player.
+
+## Discard browser (`hud/discard_browser.gd`, scene `scenes/game/discard_browser.tscn`)
+
+Rules v0.24: every player's discard pile is public and face up; anyone may look
+through anyone's discard at any time. Opened by clicking "Discard N" in a HUD
+player strip, a player's "Discard (N)" on the end screen, or the shopper's pile
+in the market drawer (all emit `discard_requested(i)`; the browser's `setup()`
+connects every sibling under `UI/Root` that has that signal). A modal with a tab
+per player ("Red (7)"), the cards top first (outlined, captioned "Top") down to
+the bottom card, hover to zoom; Esc / Close / click outside closes it, and it
+closes when a handoff cover goes up. Works in every phase and on the end screen.
+Reads only `player_view(viewer)["players"][j]["discard"]`, where the viewer is the
+human being served now (planning / choosing / shopping / placing seat, or the
+only human), else -1; during playback it reads `controller.playback_view` (the
+view from before the events) so steals aren't spoiled. Never reads hands, decks
+or deck order. Readable for tests: `shown_player`, `shown_cards` (bottom to
+top), `shown_viewer`, `drawn_ids()` (top first). It sits after `MarketPanel` and
+before `HandoffScreen` in `UI/Root`.
 
 ## Market (`market/market_panel.gd`, U5)
 

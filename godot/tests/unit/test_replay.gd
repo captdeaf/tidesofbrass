@@ -354,7 +354,7 @@ func test_resume_mid_game_from_partial_log() -> bool:
 	for extra in range(5, 25):
 		games.append([6, extra])
 	for game in games:
-		if int(game[1]) > 4 and points.has("choosing1") and points.has("market1") and points.has("between"):
+		if int(game[1]) > 4 and points.has("choosing") and points.has("market") and points.has("between"):
 			break
 		var s: int = game[1]
 		var m = _play(game[0], s, true)
@@ -368,6 +368,7 @@ func test_resume_mid_game_from_partial_log() -> bool:
 			# Right after a resolve_turn that paused for choices.
 			if t[k - 1] == "resolve_turn" and t[k] == "choice" and not points.has("choosing%d" % s):
 				points["choosing%d" % s] = true
+				points["choosing"] = true
 				_resume(m, lg, k, "seed %d in CHOOSING" % s, Match.Phase.CHOOSING)
 			# Between two answers of the same pause (one answered, one open).
 			if t[k - 1] == "choice" and t[k] == "choice" and not points.has("between%d" % s):
@@ -377,9 +378,10 @@ func test_resume_mid_game_from_partial_log() -> bool:
 			# In the market after a purchase.
 			if t[k - 1] == "buy" and not points.has("market%d" % s):
 				points["market%d" % s] = true
+				points["market"] = true
 				_resume(m, lg, k, "seed %d in the market" % s, Match.Phase.MARKET)
 		_resume(m, lg, lg.size(), "seed %d whole log" % s)
-	for key in ["choosing1", "market1", "between"]:
+	for key in ["choosing", "market", "between"]:
 		check(points.has(key), "resume point covered: " + key)
 	return true
 
@@ -534,10 +536,18 @@ func test_tampered_logs_fail_cleanly() -> bool:
 
 
 func test_tampered_choice_fails_cleanly() -> bool:
-	var m = _play(3, 1)
+	# Which seeded game reaches a choice depends on the rules: use the first.
+	var m
+	var ci := -1
+	for s in range(1, 30):
+		m = _play(3, s)
+		ci = _types(m).find("choice")
+		if ci > 0:
+			break
+	check(ci > 0, "some game has a choice")
+	if ci <= 0:
+		return true
 	var lg: Array = _json(m.actions)
-	var ci := _types(m).find("choice")
-	check(ci > 0, "game has a choice")
 	var bad: Array = lg.duplicate(true)
 	bad[ci]["tick"] = int(bad[ci]["tick"]) + 1
 	_fails(bad, "choice for the wrong tick", ci)

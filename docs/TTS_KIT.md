@@ -14,7 +14,7 @@ Leave "Unique backs" unchecked.
 | Deck | Face image | Back image | Width | Height | Number |
 |---|---|---|---|---|---|
 | Starter (make one per player) | cards/deck_starter_5x2_10cards.png | cards/back_fleet.png | 5 | 2 | 10 |
-| Market | cards/deck_market_9x5_45cards.png | cards/back_fleet.png | 9 | 5 | 45 |
+| Market | cards/deck_market_9x6_53cards.png | cards/back_fleet.png | 9 | 6 | 53 |
 
 Starter and market cards share one back on purpose, because bought cards shuffle into your own deck.
 
@@ -31,13 +31,13 @@ TTS cuts each token's shape from the transparent PNG. Set Thickness to about 0.2
 
 - **Flagships:** `tokens/ship_<color>_flagship.png` for Red, Orange, Yellow, Blue, Green and Purple. The brass notch marks the bow.
 - **First Buyer:** `tokens/first_buyer.png`. Whoever holds it shops first; pass it clockwise each turn.
-- **Terrain:** island, reef, current (rotate it to set direction), trade buoy, port buoy, treasure buoy, mine.
+- **Terrain:** island, reef, current (rotate it to set direction), trade buoy, treasure buoy, mine. The centre hex of every map is an island (use an island token there on the blank board).
 
 Scale one Flagship token until it fills a board hex, then copy that scale to the other tokens. Right-click a token and choose **Save Object** to keep it in your saved objects.
 
 ## 4. Mats (Objects > Components > Custom > Board, or Custom Tile)
 
-- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, deck and discard spots, and your Flagship's hull track (0 to 12).
+- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, deck and discard spots, and your Flagship's hull track (0 to 8).
 
 For the hull marker, use a small cube (Objects > Components > Blocks) on your command mat's hull track.
 ## 5. Reference

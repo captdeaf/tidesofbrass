@@ -147,7 +147,7 @@ func test_random_games_keep_invariants() -> bool:
 			var bot_rng := RandomNumberGenerator.new()
 			bot_rng.seed = match_seed * 101
 			var expected: int = total_cards(m)
-			check_eq(expected, 10 * count + 45, "all cards accounted for at start")
+			check_eq(expected, 10 * count + 53, "all cards accounted for at start")
 			for _turn in range(40):
 				if m.is_over():
 					break
@@ -166,7 +166,7 @@ func test_random_games_keep_invariants() -> bool:
 				m.end_turn()
 				check_eq(total_cards(m), expected, "cards conserved (%d players, seed %d)" % [count, match_seed])
 				for p in m.players:
-					check(p.hull >= 0 and p.hull <= 12, "hull in range")
+					check(p.hull >= 0 and p.hull <= 8, "hull in range")
 	return true
 
 
@@ -294,7 +294,7 @@ func test_turn_limit_off_game_continues_past_15() -> bool:
 func test_turn_limit_ends_after_turn_15_most_hull_wins() -> bool:
 	var m = _limit_match(2)
 	m.use_turn_limit = true
-	m.players[0].hull = 9
+	m.players[0].hull = 5
 	_drift_turns(m, 14)
 	check(not m.is_over(), "not over after turn 14")
 	_drift_turns(m, 1)
@@ -326,7 +326,7 @@ func test_turn_limit_sunk_players_never_win() -> bool:
 	var m = _limit_match(3)
 	m.use_turn_limit = true
 	# Player 2 sank earlier with the most hull it ever had; it is out.
-	m.players[2].hull = 12
+	m.players[2].hull = 8
 	m.players[2].alive = false
 	m.players[0].hull = 4
 	m.players[1].hull = 6
@@ -354,11 +354,13 @@ func test_sinking_before_limit_is_unaffected() -> bool:
 	return true
 
 
-## The limit is checked after the end-of-turn port buoy repair, so a repair
-## on turn 15 counts toward the final hull.
-func test_turn_limit_counts_turn_15_port_repair() -> bool:
+## Rules v0.24: there is no port buoy and no clean-up repair, so the turn-15
+## hulls are compared exactly as the turn left them, even for a Flagship
+## beside the centre island.
+func test_turn_limit_compares_hull_with_no_clean_up_repair() -> bool:
 	var m = _limit_match(2)
 	m.use_turn_limit = true
+	m.board.terrain[Vector2i.ZERO] = {"kind": "island", "dir": 0}
 	_drift_turns(m, 14)
 	check(not m.is_over(), "not over after turn 14")
 	m.start_turn()
@@ -367,15 +369,14 @@ func test_turn_limit_counts_turn_15_port_repair() -> bool:
 	m.resolve_turn()
 	for i in m.shopping_order():
 		m.finish_shopping(i)
-	m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
-	m.place(0, Vector2i(0, 1), 0)    # next to the port buoy, uncontested
+	m.place(0, Vector2i(0, 1), 0)    # beside the centre, uncontested
 	m.place(1, Vector2i(5, 0), 0)
-	m.players[0].hull = 9
-	m.players[1].hull = 10
+	m.players[0].hull = 5
+	m.players[1].hull = 6
 	m.end_turn()
 	check(m.is_over(), "over after turn 15")
-	check_eq(m.players[0].hull, 11, "turn-15 port repair applied")
-	check_eq(m.winners(), [0], "repaired Flagship has the most hull")
+	check_eq(m.players[0].hull, 5, "no clean-up repair")
+	check_eq(m.winners(), [1], "most hull wins")
 	return true
 
 
@@ -454,44 +455,30 @@ func test_trade_buoy_income_held_vs_contested_and_low_hull() -> bool:
 	m.place(1, Vector2i(5, 1), 0)
 	m.place(2, Vector2i(6, 0), 0)
 	m.start_turn()
-	m.players[0].hull = 6
-	m.players[1].hull = 5
+	m.players[0].hull = 5
+	m.players[1].hull = 4
 	for i in range(3):
 		m.submit_plan(i, ["", "", ""])
 	m.resolve_turn()
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 on its buoy")
-	check_eq(m.players[0].coin, 1, "held buoy +1; hull 6 is not below half")
-	check_eq(m.players[1].coin, 1, "contested buoy 0; hull 5 is below half +1")
+	check_eq(m.players[0].coin, 1, "held buoy +1; hull 5 gets no catch-up")
+	check_eq(m.players[1].coin, 1, "contested buoy 0; hull 4 gets catch-up +1")
 	check_eq(m.players[2].coin, 0, "contested buoy earns nothing")
 	return true
 
 
-## p0 ends on the port buoy at (0,0); p1 ends next to it (contested) or far away.
-func _port_match(contested: bool):
-	var m = Match.create(2, "blank", 7)
-	m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
-	m.place(0, Vector2i(0, 3), 0)
-	m.place(1, Vector2i(1, 2) if contested else Vector2i(5, 2), 0)
-	m.start_turn()
-	m.players[0].hull = 8
-	m.players[1].hull = 8
-	m.submit_plan(0, ["", "", ""])
-	m.submit_plan(1, ["", "", ""])
-	m.resolve_turn()
-	for i in m.shopping_order():
-		m.finish_shopping(i)
-	m.end_turn()
-	return m
-
-
-func test_contested_port_buoy_does_not_repair() -> bool:
-	var m = _port_match(true)
-	check_eq(m.players[1].pos, Vector2i(1, -1), "p1 next to the buoy")
-	check_eq(m.players[0].hull, 8, "contested: no repair")
-	check_eq(m.players[1].hull, 8, "contested: no repair")
-	var m2 = _port_match(false)
-	check_eq(m2.players[0].hull, 10, "uncontested: repair 2")
-	check_eq(m2.players[1].hull, 8, "far away: no repair")
+## Rules v0.24: catch-up coin is +1 while the Flagship has 4 hull or less
+## (a fixed number, not half of the 8 max hull). Drifting earns nothing else.
+func test_catch_up_coin_at_four_hull_or_less() -> bool:
+	for c in [[8, 0], [5, 0], [4, 1], [1, 1]]:
+		var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
+		m.start_turn()
+		m.players[0].hull = c[0]
+		m.submit_plan(0, ["", "", ""])
+		m.submit_plan(1, ["", "", ""])
+		m.resolve_turn()
+		check_eq(m.players[0].coin, c[1], "hull %d earns %d" % c)
+		check_eq(m.players[1].coin, 0, "full hull earns no catch-up")
 	return true
 
 
@@ -560,27 +547,50 @@ func test_draw_reshuffles_discard_when_deck_runs_out() -> bool:
 	return true
 
 
-## Engine (v0.22): the end-of-turn port buoy repair is recorded in history as
-## a repair event with the hull actually restored.
-func test_port_buoy_repair_event_in_history() -> bool:
-	for start_hull in [11, 12]:
-		var m = _limit_match(2)
+
+# ---------------------------------------------------------------- v0.24
+
+func test_flagships_start_with_8_hull() -> bool:
+	var PlayerState = load("res://scripts/core/player_state.gd")
+	check_eq(PlayerState.MAX_HULL, 8, "max hull")
+	for count in [2, 3, 4, 5, 6]:
+		var m = Match.create(count, "map1", 4)
+		for p in m.players:
+			check_eq(p.hull, 8, "%d players: p%d starts with 8 hull" % [count, p.index])
+	return true
+
+
+## Rules v0.24: no port buoy. The centre of every preset map is an island, and
+## a damaged Flagship holding beside it all turn, uncontested, gets no repair
+## and no hull change at clean-up.
+func test_no_clean_up_repair_beside_the_map_centre() -> bool:
+	for map_name in ["map1", "map2", "map3"]:
+		var m = Match.create(2, map_name, 3)
+		check_eq(m.board.kind_at(Vector2i.ZERO), "island", "%s: centre is an island" % map_name)
+		check(m.board.buoys("port").is_empty(), "%s: no port buoy" % map_name)
+		var far := Vector2i(-1, -1)
+		for c in m.board.all_cells():
+			if Hex.distance(c) == 5 and m.board.kind_at(c) == "":
+				far = c
+				break
+		check_eq(m.board.kind_at(Vector2i(0, 1)), "", "%s: (0,1) is open sea" % map_name)
+		m.place(0, Vector2i(0, 1), 0)    # beside the centre
+		m.place(1, far, 0)
 		m.start_turn()
-		for p in m.alive_players():
-			m.submit_plan(p.index, ["", "", ""])
+		var hold := ["heave_to__hold", "heave_to__hold", "heave_to__hold"]
+		m.players[0].hand = hold.duplicate()
+		m.players[1].hand = hold.duplicate()
+		m.players[0].hull = 5
+		var before: int = m.history.size()
+		check_eq(m.submit_plan(0, hold), "", "%s: p0 plan" % map_name)
+		check_eq(m.submit_plan(1, hold), "", "%s: p1 plan" % map_name)
 		m.resolve_turn()
 		for i in m.shopping_order():
 			m.finish_shopping(i)
-		m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
-		m.place(0, Vector2i(0, 1), 0)    # next to the port buoy, uncontested
-		m.place(1, Vector2i(5, 0), 0)
-		m.players[0].hull = start_hull
-		var before: int = m.history.size()
 		m.end_turn()
-		var reps: Array = m.history.slice(before).filter(func(e): return e["type"] == "repair")
-		if start_hull == 11:
-			check_eq(reps, [{"type": "repair", "turn": 1, "player": 0, "amount": 1, "hull": 12, "cause": "port_buoy"}],
-				"capped repair recorded with the hull actually restored")
-		else:
-			check(reps.is_empty(), "nothing restored at full hull: no event")
+		check_eq(m.players[0].pos, Vector2i(0, 1), "%s: held beside the centre" % map_name)
+		check_eq(m.players[0].hull, 5, "%s: no repair" % map_name)
+		check_eq(m.players[1].hull, 8, "%s: no change" % map_name)
+		check(not m.history.slice(before).any(func(e): return e["type"] == "repair"),
+			"%s: no repair event" % map_name)
 	return true

@@ -133,6 +133,14 @@ func _ms(arr: Array) -> Dictionary:
 	return out
 
 
+## Multiset ms minus one copy of each id in arr.
+func _sub(ms: Dictionary, arr: Array) -> Dictionary:
+	var out: Dictionary = ms.duplicate()
+	for id in arr:
+		Match._take(out, id)
+	return out
+
+
 ## Every card id the match knows about, as a multiset (for conservation).
 func _all_market_cards(m) -> Dictionary:
 	var all: Array = m.market_deck + m.market_row + m.market_discard + m.scrapped
@@ -287,7 +295,7 @@ func test_holdings_track_buys() -> bool:
 	var want := _ms(m.db.starter_deck())
 	want[id] = 1
 	check_eq(h["known_cards"], want, "bought card is known")
-	check_eq(h["discard_known"], [id], "and public on the discard")
+	check_eq(h["discard"], [id], "and public on the discard")
 	check_eq(h["discard_top"], id, "top")
 	check_eq(h["hidden"], _ms(m.db.starter_deck()), "hand and deck are the starters")
 	return true
@@ -319,12 +327,12 @@ func test_holdings_track_plays_and_clean_up() -> bool:
 	want.erase(MARKET_CARD)
 	check_eq(h["known_cards"], want, "played market card left at clean-up")
 	check(m.market_discard.has(MARKET_CARD), "to the market discard")
-	# Discard: played starter A (public), then the hand B, C, D face down,
-	# only its top card (D) shows.
+	# Discard: played starter A, then the hand B, C, D, all face up (v0.24).
 	check_eq(p.discard, [A, B, C, D], "real discard")
-	check_eq(h["discard_known"], [A, null, null, D], "played starter and top are public")
+	check_eq(h["discard"], [A, B, C, D], "the enemy sees the whole discard")
+	check_eq(h["hidden"], _sub(base, [MARKET_CARD, A, B, C, D]), "discarded cards are not hidden")
+	check_eq(h["hidden_count"], p.deck.size(), "only the deck is hidden")
 	var me: Dictionary = m.public_holdings(0)[0]
-	check_eq(me["discard_known"], [A, B, C, D], "own discard is fully known")
 	check_eq(me["discard"], [A, B, C, D], "own discard in order")
 	return true
 
@@ -335,11 +343,12 @@ func test_holdings_track_steals() -> bool:
 	m.market_row.erase(BOARD)
 	m.market_deck.erase(BOARD)
 	m.players[0].hand = [BOARD, A, B, C, D]
-	m.players[1].discard_add_hidden([C, E])   # 2 cards, E on top (public)
-	m.players[1].discard_add(B)               # then B on top
+	m.players[1].discard_add(C)
+	m.players[1].discard_add(E)
+	m.players[1].discard_add(B)               # B on top
 	var h0: Dictionary = m.public_holdings(1)[0]["known_cards"].duplicate()
 	var h1: Dictionary = m.public_holdings(0)[1]["known_cards"].duplicate()
-	check_eq(m.public_holdings(0)[1]["discard_known"], [null, E, B], "earlier top stays known")
+	check_eq(m.public_holdings(0)[1]["discard"], [C, E, B], "the whole discard is public")
 	m.submit_plan(0, [BOARD, "", ""])
 	m.submit_plan(1, ["", "", ""])
 	m.resolve_turn()
@@ -350,7 +359,7 @@ func test_holdings_track_steals() -> bool:
 	check_eq(after0["known_cards"], h0, "thief gains the stolen card")
 	check_eq(after1["known_cards"], h1, "victim loses it")
 	check_eq(after0["discard_top"], B, "on the thief's discard")
-	check_eq(after1["discard_known"], [null, E], "victim's new top is public")
+	check_eq(after1["discard"], [C, E], "victim's discard after the steal")
 	return true
 
 
@@ -401,8 +410,8 @@ func test_holdings_add_up_in_random_games() -> bool:
 					for id in h["known_cards"]:
 						known += int(h["known_cards"][id])
 					check_eq(known - int(h["unknown_removed"]), size_sum, "holdings match card counts")
-					check_eq(h["discard_known"].back() if h["discard_size"] > 0 else null, h["discard_top"],
-						"top card is public")
+					check_eq(h["discard"], m.players[h["player"]].discard, "the whole discard is public")
+					check_eq(h["hidden_count"], h["hand_size"] + h["deck_size"], "hidden = hand + deck")
 	return true
 
 
@@ -436,7 +445,7 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 	var in_hand := 0
 	var not_in_hand := 0
 	var scrap_cases := 0
-	var mixed_discards := 0
+	var nonempty_discards := 0
 	for n in [2, 3, 6]:
 		for s in range(1, 9):
 			var m = _game(n, s, 5)
@@ -471,14 +480,11 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 							check_eq(p.plan, o.plan, "own plan exact")
 							check_eq(_ms(p.deck), _ms(o.deck), "own deck contents exact")
 							continue
-						for k2 in range(p.discard.size()):
-							if h["discard_known"][k2] != null:
-								check_eq(p.discard[k2], h["discard_known"][k2], "public discard cards stay")
-						# The redealt hidden cards come from the candidates.
+						check_eq(p.discard, o.discard, "n%d s%d: discard kept exactly (public)" % [n, s])
+						if not o.discard.is_empty():
+							nonempty_discards += 1
+						# The redealt hidden cards (hand + deck) come from the candidates.
 						var hidden_now: Array = p.hand + p.deck
-						for k2 in range(p.discard.size()):
-							if h["discard_known"][k2] == null:
-								hidden_now.append(p.discard[k2])
 						var cand: Dictionary = h["hidden"].duplicate()
 						for id in hidden_now:
 							check(Match._take(cand, id), "n%d s%d: %s is a candidate" % [n, s, id])
@@ -488,8 +494,6 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 						check_eq(left, int(h["unknown_removed"]), "exactly the unknown scraps are left out")
 						if int(h["unknown_removed"]) > 0:
 							scrap_cases += 1
-						if h["discard_known"].has(null) and h["discard_known"].count(null) < p.discard.size() - 1:
-							mixed_discards += 1
 						check_eq(p.plan, ["", "", ""], "enemy plans empty while planning")
 						# A market card hidden somewhere: sometimes sampled into the hand.
 						for id in h["hidden"]:
@@ -501,7 +505,7 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 								break
 			check_eq(m.to_dict(), before, "n%d s%d: original unchanged (rng included)" % [n, s])
 	check(scrap_cases > 0, "covers secret scraps (%d)" % scrap_cases)
-	check(mixed_discards > 0, "covers discards with public cards below the top (%d)" % mixed_discards)
+	check(nonempty_discards > 0, "covers non-empty enemy discards (%d)" % nonempty_discards)
 	check(in_hand > 0 and not_in_hand > 0, "hidden market cards land in and out of the hand (%d / %d)" % [
 		in_hand, not_in_hand])
 	return true
@@ -645,9 +649,35 @@ func test_simulate_turn_summary_and_errors() -> bool:
 	check_eq(r["error"], "", "ok")
 	check_eq(r["damage_dealt"][0], 1, "boarding hit counted")
 	check_eq(r["damage_taken"][1], 1, "damage taken counted")
-	check_eq(r["hull_before"], [12, 12], "hull before")
+	check_eq(r["hull_before"], [8, 8], "hull before")
 	check(r.has("events") and not r["events"].is_empty(), "events on request")
 	check_eq(c.phase, Match.Phase.MARKET, "market next")
 	check(c.simulate_turn([[], []]).get("error", "") != "", "only while planning")
-	check(m.phase == Match.Phase.PLANNING and m.players[1].hull == 12, "original untouched")
+	check(m.phase == Match.Phase.PLANNING and m.players[1].hull == 8, "original untouched")
+	return true
+
+
+## Rules v0.24: discards are public, so clone_for() never redeals them: every
+## player's discard is copied exactly (order included), for every viewer.
+func test_clone_for_keeps_discards_exactly() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
+	m.start_turn()
+	m.players[1].discard = [C, E, B, A]
+	m.players[0].discard = [D, B]
+	# Keep the card counts consistent: these cards leave the decks.
+	for id in [C, E, B, A]:
+		m.players[1].deck.erase(id)
+	for id in [D, B]:
+		m.players[0].deck.erase(id)
+	for viewer in [0, 1, -1]:
+		for s in range(10):
+			var rng := RandomNumberGenerator.new()
+			rng.seed = s
+			var c = m.clone_for(viewer, rng)
+			check_eq(c.players[1].discard, [C, E, B, A], "v%d s%d: p1 discard exact" % [viewer, s])
+			check_eq(c.players[0].discard, [D, B], "v%d s%d: p0 discard exact" % [viewer, s])
+			var h: Dictionary = m.public_holdings(viewer)[1]
+			check_eq(h["discard"], [C, E, B, A], "holdings list the whole discard")
+			check_eq(h["hidden_count"], m.players[1].hand.size() + m.players[1].deck.size(),
+				"only hand and deck are hidden")
 	return true

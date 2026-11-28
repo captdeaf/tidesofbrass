@@ -122,10 +122,6 @@ func describe(e: Dictionary) -> String:
 		"scrapped":
 			# Public: that a card was scrapped, never which one.
 			return "    %s scrapped a card" % _pn(e["player"])
-		"repair":
-			if str(e.get("cause", "")) == "port_buoy":
-				return "%s repairs %d at the port buoy, hull %d" % [_pn(e["player"]), int(e["amount"]), int(e["hull"])]
-			return "    %s repairs %d, hull %d" % [_pn(e["player"]), int(e["amount"]), int(e["hull"])]
 		"sink":
 			return "[b]%s's Flagship sinks![/b]" % _pn(e["player"])
 		"place":

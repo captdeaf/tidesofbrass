@@ -46,7 +46,7 @@ STARTER = [
 OFFICER_PRE = "On reveal this ship holds and this card attaches to it for the rest of the game: "
 
 MARKET = [
-    # Gunnery (12)
+    # Gunnery (24)
     C('Crossing the T', 'Gunnery', 'GP', 'Fire both sides: 2 dmg', "4 damage instead to a ship whose bow points at you.", 0, 0, 4, 1),
     C('Crossing the T', 'Gunnery', 'GS', 'Fire both sides: 2 dmg', "4 damage instead to a ship whose bow points at you.", 0, 0, 4, 1),
     C('Raking Pass Port', 'Gunnery', 'GP', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
@@ -59,6 +59,18 @@ MARKET = [
     C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 4 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 3, 1),
     C('Boarding Party', 'Gunnery', 'GP', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.", 0, 1, 2, 1),
     C('Boarding Party', 'Gunnery', 'GS', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.", 0, 1, 2, 1),
+    C('Opening Salvo Port', 'Gunnery', 'HP', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
+    C('Opening Salvo Port', 'Gunnery', 'HS', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
+    C('Opening Salvo Starboard', 'Gunnery', 'HP', 'Fire starboard: 2 dmg', '', 0, 1, 2, 1),
+    C('Opening Salvo Starboard', 'Gunnery', 'HS', 'Fire starboard: 2 dmg', '', 0, 1, 2, 1),
+    C('Running Fire', 'Gunnery', 'S2', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
+    C('Running Fire', 'Gunnery', 'S2', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
+    C('Stand and Fire Port', 'Gunnery', 'HOLD', 'Fire port: 3 dmg', '', 0, 1, 2, 1),
+    C('Stand and Fire Starboard', 'Gunnery', 'HOLD', 'Fire starboard: 3 dmg', '', 0, 1, 2, 1),
+    C('Heavy Gun Port', 'Gunnery', 'GP', 'Fire port: 3 dmg', '', 0, 1, 3, 1),
+    C('Heavy Gun Starboard', 'Gunnery', 'GS', 'Fire starboard: 3 dmg', '', 0, 1, 3, 1),
+    C('Grapeshot', 'Gunnery', 'SP', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
+    C('Grapeshot', 'Gunnery', 'SS', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
     # Speed (17)
     C("Full Steam", "Speed", "S3", "", "", 0, 0, 1, 1),
     C('Ramming Speed', 'Speed', 'S3', 'Ram: 4 dmg', 'If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.', 0, 1, 3, 1),
@@ -77,11 +89,7 @@ MARKET = [
     C('Wheel Over', 'Speed', 'SS', '', 'Turn 120 degrees without moving.', 0, 1, 1, 1),
     C('Sweeping Turn', 'Speed', 'WP', '', '', 0, 1, 1, 1),
     C('Sweeping Turn', 'Speed', 'WS', '', '', 0, 1, 1, 1),
-    # Engineering (8)
-    C('Damage Control', 'Engineering', 'HOLD', 'Repair', 'Repair 2 hull.', 0, 1, 2, 1),
-    C('Damage Control', 'Engineering', 'HOLD', 'Repair', 'Repair 2 hull.', 0, 1, 2, 1),
-    C('Patch the Hull', 'Engineering', 'GP', 'Repair', 'Repair 1 hull.', 0, 1, 1, 1),
-    C('Patch the Hull', 'Engineering', 'GS', 'Repair', 'Repair 1 hull.', 0, 1, 1, 1),
+    # Engineering (4)
     C('Lay Mines', 'Engineering', 'GP', 'Drop a mine: 3 dmg', 'Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.', 0, 1, 2, 1),
     C('Lay Mines', 'Engineering', 'GS', 'Drop a mine: 3 dmg', 'Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.', 0, 1, 2, 1),
     C('Refit', 'Engineering', 'HP', 'Scrap', 'Remove one card in your hand from the game.', 0, 1, 2, 1),
@@ -110,7 +118,7 @@ CAPTAINS_DLC = [
     ("Gunlayer Vance", "Your first broadside each turn ignores Brace."),
     ("Pilot Mara", "Your Flagship ignores currents and reefs."),
     ("Quartermaster Okafor", "+1 coin in every market phase."),
-    ("Commodore Hale", "Your Flagship has +3 hull (15)."),
+    ("Commodore Hale", "Your Flagship has +3 hull (11)."),
     ("Tidecaller Wren", "Once per game, before planning, turn one current strip to point any direction."),
     ("Scrapper Doyle", "Once per market phase, scrap a card from your discard pile."),
     ("Admiral Sato", "Once per turn, after both players lock in, swap two of your face-down cards on the same ship."),
@@ -118,7 +126,7 @@ CAPTAINS_DLC = [
 ]
 
 SHIPS = [
-    ("Flagship", 12, "FL", "Your only ship. Sink the enemy Flagship to win."),
+    ("Flagship", 8, "FL", "Your only ship. Sink the enemy Flagship to win."),
 ]
 
 
@@ -127,3 +135,10 @@ def expand(cards):
     for c in cards:
         out += [c] * c["count"]
     return out
+
+
+# TTS sheet for the market deck: 9 columns, as many rows as needed (max 10 columns for TTS).
+MARKET_COLS = 9
+MARKET_COUNT = len(expand(MARKET))
+MARKET_ROWS = -(-MARKET_COUNT // MARKET_COLS)
+MARKET_SHEET = f"deck_market_{MARKET_COLS}x{MARKET_ROWS}_{MARKET_COUNT}cards.png"

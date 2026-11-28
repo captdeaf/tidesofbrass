@@ -49,7 +49,7 @@ func _normalise(c: Dictionary) -> void:
 		if c.has(key):
 			c[key] = int(c[key])
 	var a: Dictionary = c.get("action", {})
-	for key in ["damage", "self_damage", "amount", "reduce", "ticks", "extra", "distance", "bow_bonus_damage"]:
+	for key in ["damage", "self_damage", "reduce", "ticks", "extra", "distance", "bow_bonus_damage"]:
 		if a.has(key):
 			a[key] = int(a[key])
 
