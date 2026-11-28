@@ -1,188 +1,312 @@
 extends Control
-## PLACEHOLDER HUD (U1; U6 replaces this file and its scene).
-## Top-left: turn, phase, whose action it is, each player's hull / coin.
-## Right: log of public events. Game over: winners + "Main menu".
+## In-game HUD (M2 task U6).
+##   Top-left:  turn (and turn limit), phase and whose action it is, Menu
+##              button; under it one strip per player (player_strip.gd).
+##   Top-right: scrollable event log (event_log.gd), collapsible.
+##   End:       end screen (end_screen.gd) with Rematch / Main menu.
 ## Seams used: controller.state_changed, waiting_changed, events_logged,
-## game_over. Reads only public state (hull, coin, alive, first_buyer).
+## turn_started, game_over; controller.waiting_kind / waiting_player /
+## player_name() / is_human() / config. Reads the match ONLY through
+## m.player_view(-1) (public info), so no hand, plan or deck order of anybody
+## can leak onto the shared screen.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
+const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
+const EventLog = preload("res://scripts/ui/hud/event_log.gd")
+const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
 
-const LOG_MAX := 14
+const MARGIN := 12
+const LEFT_MIN_W := 380
+const LOG_MIN_W := 400
+const HELP := "Camera: right / middle drag or WASD / arrows to pan,\nwheel to zoom, F or Home to reset."
 
 var controller
 var board_view
 
-var _status: Label
-var _players: VBoxContainer
-var _log: Label
-var _log_lines: Array[String] = []
-var _end: PanelContainer
-var _end_label: Label
+var _left: VBoxContainer
+var _turn: Label
+var _phase: Label
+var _menu_button: Button
+var _strips: Array = []          # PlayerStrip per player index
+var _log: EventLog
+var _end: EndScreen
+var _confirm: ConfirmationDialog
+var _refresh_queued := false
+var _sunk_turn := {}             # player index -> turn it sank
+var _ended_by_limit := false
+
+## Last public view used for drawing (tests and screenshots read it).
+var last_view: Dictionary = {}
 
 
 func setup(ctrl, bv) -> void:
 	controller = ctrl
 	board_view = bv
-	controller.state_changed.connect(_refresh)
-	controller.waiting_changed.connect(func(_k, _i): _refresh())
+	_log.m = controller.m
+	for i in range(controller.m.players.size()):
+		var s := PlayerStrip.new()
+		s.seat_color = UiTheme.seat_color(controller.m.board, controller.m.players[i].color)
+		_left.add_child(s)
+		_strips.append(s)
+	controller.state_changed.connect(queue_refresh)
+	controller.waiting_changed.connect(func(_k, _i): queue_refresh())
 	controller.events_logged.connect(_on_events)
+	controller.turn_started.connect(_on_turn_started)
 	controller.game_over.connect(_on_game_over)
+	queue_refresh()
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = UiTheme.get_theme()
-	var left := UiTheme.panel()
-	left.position = Vector2(16, 16)
-	add_child(left)
-	var v := VBoxContainer.new()
-	left.add_child(v)
-	_status = Label.new()
-	v.add_child(_status)
-	_players = VBoxContainer.new()
-	v.add_child(_players)
-	var menu := Button.new()
-	menu.name = "MenuButton"
-	menu.text = "Main menu"
-	menu.pressed.connect(func(): SceneRouter.goto_menu(get_tree()))
-	v.add_child(menu)
-	var help := Label.new()
-	help.text = "Pan: right/middle drag, WASD\nZoom: wheel   Reset: F"
-	help.add_theme_font_size_override("font_size", 16)
-	v.add_child(help)
-	var right := UiTheme.panel()
-	right.anchor_left = 1.0
-	right.anchor_right = 1.0
-	right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	right.offset_left = -16
-	right.offset_right = -16
-	right.offset_top = 16
-	right.custom_minimum_size = Vector2(440, 0)
-	add_child(right)
-	_log = Label.new()
-	_log.add_theme_font_size_override("font_size", 17)
-	_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_log.custom_minimum_size = Vector2(410, 0)
-	right.add_child(_log)
-	_end = UiTheme.panel()
-	_end.set_anchors_preset(Control.PRESET_CENTER)
-	_end.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_end.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_end.custom_minimum_size = Vector2(520, 0)
-	_end.visible = false
+
+	# ---- left column: header + player strips
+	_left = VBoxContainer.new()
+	_left.name = "Players"
+	_left.position = Vector2(MARGIN, MARGIN)
+	_left.custom_minimum_size = Vector2(LEFT_MIN_W, 0)
+	_left.add_theme_constant_override("separation", 5)
+	_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_left)
+
+	var head := UiTheme.panel()
+	head.add_theme_stylebox_override("panel", _head_style())
+	_left.add_child(head)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 0)
+	head.add_child(hv)
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 10)
+	hv.add_child(hrow)
+	_turn = Label.new()
+	_turn.add_theme_font_size_override("font_size", 26)
+	_turn.add_theme_color_override("font_color", UiTheme.ACCENT)
+	_turn.mouse_filter = Control.MOUSE_FILTER_PASS
+	hrow.add_child(_turn)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hrow.add_child(sp)
+	var help := Button.new()
+	help.text = "?"
+	help.tooltip_text = HELP
+	help.focus_mode = Control.FOCUS_NONE
+	help.add_theme_font_size_override("font_size", 17)
+	hrow.add_child(help)
+	_menu_button = Button.new()
+	_menu_button.name = "MenuButton"
+	_menu_button.text = "Menu"
+	_menu_button.focus_mode = Control.FOCUS_NONE
+	_menu_button.add_theme_font_size_override("font_size", 17)
+	_menu_button.pressed.connect(_on_menu_pressed)
+	hrow.add_child(_menu_button)
+	_phase = Label.new()
+	_phase.add_theme_font_size_override("font_size", 18)
+	_phase.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hv.add_child(_phase)
+
+	# ---- right column: event log (top half of the screen)
+	_log = EventLog.new()
+	_log.name = "EventLog"
+	_log.anchor_left = 1.0
+	_log.anchor_right = 1.0
+	_log.anchor_top = 0.0
+	_log.anchor_bottom = 0.45
+	_log.offset_left = -(LOG_MIN_W + MARGIN)
+	_log.offset_right = -MARGIN
+	_log.offset_top = MARGIN
+	_log.offset_bottom = 0
+	_log.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	add_child(_log)
+
+	# ---- end screen and the leave-game confirmation
+	_end = EndScreen.new()
+	_end.name = "EndScreen"
+	_end.rematch_pressed.connect(rematch)
+	_end.menu_pressed.connect(goto_menu)
 	add_child(_end)
-	var ev := VBoxContainer.new()
-	_end.add_child(ev)
-	_end_label = Label.new()
-	_end_label.add_theme_font_size_override("font_size", 36)
-	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ev.add_child(_end_label)
-	var back := Button.new()
-	back.text = "Main menu"
-	back.pressed.connect(func(): SceneRouter.goto_menu(get_tree()))
-	ev.add_child(back)
-	_log.text = "Log"
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "Leave game"
+	_confirm.dialog_text = "Leave this game and go back to the main menu?\nThe game will be lost."
+	_confirm.ok_button_text = "Leave"
+	_confirm.cancel_button_text = "Keep playing"
+	_confirm.theme = UiTheme.get_theme()
+	_confirm.confirmed.connect(goto_menu)
+	add_child(_confirm)
+
+
+# ---------------------------------------------------------------- actions
+
+func goto_menu() -> void:
+	SceneRouter.goto_menu(get_tree())
+
+
+## Same settings and seats, new seed.
+func rematch() -> void:
+	var cfg: Dictionary = controller.config.duplicate(true)
+	cfg.erase("seed")
+	SceneRouter.goto_game(get_tree(), cfg)
+
+
+func _on_menu_pressed() -> void:
+	if controller == null or controller.finished:
+		goto_menu()
+	else:
+		_confirm.popup_centered()
+
+
+# ---------------------------------------------------------------- refresh
+
+## Coalesce the many state_changed signals of a turn into one redraw per frame.
+func queue_refresh() -> void:
+	if not _refresh_queued:
+		_refresh_queued = true
+		_refresh.call_deferred()
 
 
 func _refresh() -> void:
-	var m = controller.m
-	if m == null:
+	_refresh_queued = false
+	if controller == null or controller.m == null:
 		return
-	var who := ""
+	var v: Dictionary = controller.m.player_view(-1)
+	last_view = v
 	var k: String = controller.waiting_kind
-	var i: int = controller.waiting_player
+	var wi: int = controller.waiting_player
+	var phase: String = v.get("phase_name", "")
+	var limit: int = controller.m.TURN_LIMIT
+	var turn := int(v.get("turn", 0))
+
+	if phase == "PLACEMENT" or turn == 0:
+		_turn.text = "Setup"
+		_turn.tooltip_text = ""
+	elif v.get("use_turn_limit", false):
+		_turn.text = "Turn %d / %d" % [turn, limit]
+		_turn.tooltip_text = "Turn limit: the game ends after turn %d (highest hull wins)." % limit
+		_turn.add_theme_color_override("font_color",
+			Color(1.0, 0.55, 0.35) if turn >= limit - 2 else UiTheme.ACCENT)
+	else:
+		_turn.text = "Turn %d" % turn
+		_turn.tooltip_text = ""
+	_phase.text = _phase_text(v, k, wi)
+
+	var players: Array = v.get("players", [])
+	for i in range(mini(players.size(), _strips.size())):
+		var p: Dictionary = players[i]
+		var act := _activity(v, i, k, wi)
+		var slots = p.get("slots_filled", null)
+		if not (slots is Array) or phase in ["PLACEMENT", "GAME_OVER"]:
+			slots = null
+		_strips[i].update_from(p, {
+			"human": controller.is_human(i),
+			"activity": act,
+			"active": act != "" and act != "Done",
+			"first_buyer": int(v.get("first_buyer", -1)) == i and bool(p.get("alive", true)) and phase != "PLACEMENT",
+			"slots": slots,
+		})
+
+
+func _name(i: int) -> String:
+	return str(controller.m.players[i].color)
+
+
+## One line under the turn: phase and who acts now.
+func _phase_text(v: Dictionary, k: String, wi: int) -> String:
+	if v.get("is_over", false):
+		var wn := PackedStringArray()
+		for w in v.get("winners", []):
+			wn.append(_name(int(w)))
+		if wn.is_empty():
+			return "Game over"
+		return "Game over: %s win%s" % [", ".join(wn), "" if wn.size() > 1 else "s"]
 	match k:
-		"placement": who = "%s is placing" % controller.player_name(i)
-		"handoff": who = "Passing to %s" % controller.player_name(i)
-		"plan": who = "%s is planning" % controller.player_name(i)
-		"choice": who = "%s is choosing" % controller.player_name(i)
-		"shopping": who = "%s is shopping" % controller.player_name(i)
-		"playback": who = "Resolving..."
-		_: who = "Game over" if m.is_over() else ""
-	_status.text = "Turn %d%s\n%s" % [m.turn, "/%d" % m.TURN_LIMIT if m.use_turn_limit else "", who]
-	for c in _players.get_children():
-		_players.remove_child(c)
-		c.queue_free()
-	for p in m.players:
-		var h := HBoxContainer.new()
-		var sw := ColorRect.new()
-		sw.color = UiTheme.seat_color(m.board, p.color)
-		sw.custom_minimum_size = Vector2(22, 22)
-		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		h.add_child(sw)
-		var tags := []
-		if not p.alive:
-			tags.append("SUNK")
-		if m.first_buyer == p.index:
-			tags.append("First Buyer")
-		if i == p.index:
-			tags.append("<")
-		var cols := [[controller.player_name(p.index), 170], ["hull %d" % p.hull, 90],
-			["coin %d" % p.coin, 80], [" ".join(PackedStringArray(tags)), 0]]
-		for col in cols:
-			var l := Label.new()
-			l.text = col[0]
-			l.custom_minimum_size = Vector2(col[1], 0)
-			h.add_child(l)
-		if not p.alive:
-			h.modulate = Color(1, 1, 1, 0.5)
-		_players.add_child(h)
+		"placement": return "Placement: %s places" % _name(wi)
+		"handoff": return "Pass the device to %s" % _name(wi)
+		"plan": return "Planning: %s plans" % _name(wi)
+		"choice": return "Choices: %s chooses" % _name(wi)
+		"shopping": return "Market: %s shops" % _name(wi)
+		"playback": return "Resolving the turn..."
+	match v.get("phase_name", ""):
+		"PLACEMENT": return "Placement"
+		"PLANNING": return "Planning"
+		"CHOOSING": return "Choices"
+		"RESOLVED", "MARKET": return "Market"
+	return ""
+
+
+## Short activity chip for player i ("" = idle).
+func _activity(v: Dictionary, i: int, k: String, wi: int) -> String:
+	if v.get("is_over", false):
+		return ""
+	if wi == i:
+		match k:
+			"placement": return "Placing"
+			"handoff": return "Next up"
+			"plan": return "Planning"
+			"choice": return "Choosing"
+			"shopping": return "Shopping"
+	match v.get("phase_name", ""):
+		"PLACEMENT":
+			if int(v.get("current_placer", -1)) == i:
+				return "Placing"
+		"MARKET":
+			if int(v.get("current_shopper", -1)) == i:
+				return "Shopping"
+		"CHOOSING":
+			for c in v.get("choices", []):
+				if int(c["player"]) == i and not c.get("answered", false):
+					return "Choosing"
+	return ""
+
+
+# ---------------------------------------------------------------- log, end
+
+func _on_turn_started(turn: int) -> void:
+	_log.add_heading("Turn %d" % turn)
+	queue_refresh()
 
 
 func _on_events(events: Array) -> void:
 	for e in events:
-		var line := describe(e)
-		if line != "":
-			_log_lines.append(line)
-	while _log_lines.size() > LOG_MAX:
-		_log_lines.pop_front()
-	_log.text = "\n".join(PackedStringArray(_log_lines))
+		match e.get("type", ""):
+			"sink":
+				_sunk_turn[int(e["player"])] = int(controller.m.turn)
+			"game_over":
+				if e.get("turn_limit", false):
+					_ended_by_limit = true
+	_log.add_events(events)
+	queue_refresh()
 
 
-## One log line for a PUBLIC event ("" to skip).
-func describe(e: Dictionary) -> String:
+func _on_game_over(_winners: Array) -> void:
 	var m = controller.m
-	var pn := func(k): return m.players[int(k)].color
-	match e.get("type", ""):
-		"reveal":
-			return "T%d %s: %s" % [int(e["tick"]) + 1, pn.call(e["player"]),
-				"drift" if e.get("card", "") == "" else m.db.get_card(e["card"]).get("name", e["card"])]
-		"hit":
-			return "   %s hits %s for %d (%s)" % [pn.call(e["source"]), pn.call(e["target"]), int(e["amount"]), e["side"]]
-		"collision":
-			var names := []
-			for k in e["players"]:
-				names.append(pn.call(k))
-			return "   collision: %s" % ", ".join(PackedStringArray(names))
-		"damage":
-			return "   %s takes %d (hull %d)" % [pn.call(e["player"]), int(e["amount"]), int(e["hull"])]
-		"mine_hit":
-			return "   %s hits a mine" % pn.call(e["player"])
-		"steal":
-			return "   %s boards %s and steals a card" % [pn.call(e["player"]), pn.call(e["from"])]
-		"needs_choice":
-			return "   %s must choose (%s)" % [pn.call(e["player"]), e["kind"]]
-		"swap":
-			return "   %s swapped two planned cards" % pn.call(e["player"])
-		"sink":
-			return "%s SANK" % pn.call(e["player"])
-		"place":
-			return "%s placed its Flagship" % pn.call(e["player"])
-		"buy":
-			return "%s bought %s" % [pn.call(e["player"]), m.db.get_card(e["card"]).get("name", e["card"])]
-		"market_reshuffle":
-			return "Market discard reshuffled (%d cards)" % int(e["cards"])
-		"game_over":
-			return "Game over%s" % (" (turn limit)" if e.get("turn_limit", false) else "")
-	return ""
-
-
-func _on_game_over(winners: Array) -> void:
+	var view: Dictionary = m.player_view(-1)
 	var names := []
-	for w in winners:
-		names.append(controller.m.players[w].color)
-	_end_label.text = "Game over\nWinner: %s" % (", ".join(PackedStringArray(names)) if not names.is_empty() else "none")
-	_end.visible = true
-	_refresh()
+	var colors := []
+	for i in range(m.players.size()):
+		names.append("%s  (%s)" % [m.players[i].color, "Human" if controller.is_human(i) else "Bot"])
+		colors.append(UiTheme.seat_color(m.board, m.players[i].color))
+	_end.show_results(view, names, _sunk_turn, _ended_by_limit, colors)
+	queue_refresh()
+
+
+func _head_style() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTheme.PANEL_BG
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 8
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 6
+	sb.border_color = Color(UiTheme.ACCENT, 0.6)
+	sb.set_border_width_all(2)
+	return sb
+
+
+## Public accessors for scripted checks.
+func log_text() -> String:
+	return _log.plain_text()
+
+
+func end_screen() -> Control:
+	return _end
