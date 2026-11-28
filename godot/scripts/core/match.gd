@@ -920,6 +920,104 @@ func winners() -> Array:
 	return last_tick_sunk
 
 
+# ---------------------------------------------------------------- UI helpers
+#
+# Read-only helpers for the planning UI and for per-player views (hotseat,
+# netcode). None of them change the match or use rng.
+
+## Planning preview: what player i's ship would do with this plan if it were
+## alone at sea (docs/ARCHITECTURE.md, "Plan preview"). plan is 3 slots like
+## submit_plan() (card id or "" = drift); cards are not checked against the
+## hand, so "what if" previews work. Simulates the ticks still to come: ticks
+## 0..2 in PLANNING (and any phase other than CHOOSING), the ticks after the
+## paused one while CHOOSING (earlier slots are ignored). Starts from the
+## ship's current position, facing and status (Chain Shot slowed, a stored
+## Head of Steam bonus), so in PLANNING call it after start_turn().
+## Returns [] for a bad player index, a sunk player, a plan that is not 3
+## Strings, or an unknown card id. Never changes the match, never uses rng.
+func preview_plan(player_index: int, plan: Array) -> Array:
+	if player_index < 0 or player_index >= players.size() or not players[player_index].alive:
+		return []
+	if plan.size() != PlayerState.TICKS:
+		return []
+	for id in plan:
+		if typeof(id) != TYPE_STRING or (id != "" and not db.has_card(id)):
+			return []
+	var from_tick := _next_tick if phase == Phase.CHOOSING else 0
+	return TickResolver.preview_solo(self, players[player_index], plan, from_tick)
+
+
+## Filter a list of events (from resolve_turn() or history) for player i:
+## events with a "private_to" field for another player are dropped. i = -1
+## (a spectator) drops every private event. Returns deep copies.
+func events_for(player_index: int, events: Array) -> Array:
+	var out: Array = []
+	for e in events:
+		if typeof(e) == TYPE_DICTIONARY and e.has("private_to") and _to_int(e["private_to"]) != player_index:
+			continue
+		out.append(e.duplicate(true) if (e is Dictionary or e is Array) else e)
+	return out
+
+
+## The match as player i may see it, JSON-safe (docs/ARCHITECTURE.md,
+## "Player view"). i = -1 gives a spectator view (no "me" section, no private
+## events). Never holds the seed, rng state, the action log, other players'
+## hands, deck orders, plans or choice details.
+func player_view(player_index: int) -> Dictionary:
+	var me := player_index if player_index >= 0 and player_index < players.size() else -1
+	var ps := []
+	for p in players:
+		var top = p.discard[p.discard.size() - 1] if not p.discard.is_empty() else null
+		ps.append({
+			"index": p.index, "color": p.color, "hull": p.hull, "alive": p.alive,
+			"pos": p.pos, "facing": p.facing, "status": p.status.duplicate(true),
+			"coin_earned": p.coin_earned, "coin": p.coin,
+			"played": p.played.duplicate(),
+			"hand_size": p.hand.size(), "deck_size": p.deck.size(), "discard_size": p.discard.size(),
+			"discard_top": top,
+		})
+	var mine_list := []
+	for cell in mines:
+		mine_list.append({"cell": cell, "armed": mines[cell]["armed"], "damage": mines[cell]["damage"]})
+	var others_choices := []
+	if phase == Phase.CHOOSING:
+		var keys := _choices.keys()
+		keys.sort()
+		for k in keys:
+			var c: Dictionary = _choices[k]
+			others_choices.append({"player": c["player"], "tick": c["tick"], "kind": c["kind"],
+				"card": c["card"], "answered": c["answered"]})
+	var cfg: Dictionary = actions[0].duplicate() if not actions.is_empty() else {}
+	cfg.erase("seed")
+	var view := {
+		"viewer": me,
+		"config": cfg,
+		"turn": turn, "phase": phase, "phase_name": Phase.keys()[phase],
+		"next_tick": _next_tick if phase == Phase.CHOOSING else 0,
+		"first_buyer": first_buyer, "use_turn_limit": use_turn_limit,
+		"current_placer": current_placer(), "placed": _placed.duplicate(),
+		"current_shopper": current_shopper(),
+		"shopping_order": shopping_order() if phase == Phase.MARKET else [],
+		"is_over": is_over(), "winners": winners() if is_over() else [],
+		"players": ps,
+		"market_row": market_row.duplicate(), "market_deck_size": market_deck.size(),
+		"market_discard": market_discard.duplicate(), "scrapped_count": scrapped.size(),
+		"mines": mine_list,
+		"choices": others_choices,
+		"history": events_for(me, history),
+	}
+	if me >= 0:
+		var p = players[me]
+		var deck_cards: Array = p.deck.duplicate()
+		deck_cards.sort()
+		view["me"] = {
+			"index": me, "hand": p.hand.duplicate(), "plan": p.plan.duplicate(),
+			"deck_cards": deck_cards, "discard": p.discard.duplicate(),
+			"choice": choice_for(me),
+		}
+	return to_json_safe(view)
+
+
 # ---------------------------------------------------------------- action log
 #
 # `actions` is the match's input log: every successful input, in order, as

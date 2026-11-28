@@ -22,7 +22,7 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 | `card_db.gd` | Loads `data/cards.json`; `get_card(id)`, `steps_for(maneuver)`, `starter_deck()`, `market_deck()` |
 | `board.gd` | Loads `data/board.json` + `data/maps/<name>.json`; terrain queries, home edges, seat sets |
 | `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, `played` (cards on the command mat this turn), coin, status effects |
-| `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules |
+| `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules; shared movement helpers (`make_order`, `walk_order`, `push_target`, `reef_hurts`, `drops_mine`, `brace_total`) and `preview_solo()` (behind `Match.preview_plan()`) |
 | `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history, the action log (`actions`, `from_actions`, `to_dict`) |
 
 ## Match API (the integration contract)
@@ -51,6 +51,11 @@ m.finish_shopping(i)    # returns "" or an error (market phase only)
 m.end_turn()            # clean-up: port repair, played cards + hand to discards, pass First Buyer
 m.is_over(); m.winners()
 
+# UI helpers (read only: never change the match, never use m.rng)
+m.preview_plan(i, ["id", "", "id"])   # solo ghost path, facing, arcs per tick (see "Plan preview")
+m.player_view(i)                        # JSON-safe state as player i may see it (i = -1: spectator)
+m.events_for(i, events)                 # drop events private to other players
+
 # saving, replays, async play (see "Action log")
 m.actions                                   # JSON-safe input log, entry 0 = config
 var m2 = Match.from_actions(log)            # replay a whole log; null if it doesn't apply
@@ -66,6 +71,70 @@ Refusals: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_er
 State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `played`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
 
 **Played cards (v0.21).** When a tick resolves, each living player's card for that tick leaves `hand` and is appended to `players[i].played` (the command mat), in tick order. They stay there through the market phase. `end_turn()` (clean-up) then, for every player in seat order (sunk players included), moves `played` in order: starters to that player's `discard`, market cards to `m.market_discard`; after that the hand is discarded (so the discard gets played starters first, then the hand). Consequences: Boarding Party can never steal a card played this turn; this turn's played market cards are not in `m.market_discard` during shopping (a reshuffle while shopping doesn't include them); a sunk player's played market cards reach the market discard at the next clean-up, its played starters go to its out-of-game discard. If the game ends mid-turn, `played` is left as is. `winners()` returns sorted player indices.
+
+## Plan preview
+
+`m.preview_plan(i, plan) -> Array` shows the planning UI where player i's ship would go with `plan` (3 slots, card id or `""` = drift, like `submit_plan()`). It is a **solo** preview: other ships are ignored (no collisions, no attacks or Chain Shot from enemies, nobody else sets off a mine first), so it equals real resolution whenever no other ship interferes (fuzz-tested on every map in `tests/unit/test_preview.gd`). Terrain, currents and mines are public, so they count: every mine on the board is treated as armed (all mines arm at the start of a tick), a mine the ship hits is gone for later ticks, and a mine it lays arms from the next tick. It uses the resolver's own helpers (`TickResolver.make_order`, `walk_order`, `push_target`, `reef_hurts`, `drops_mine`, `brace_total`), so it can't drift from the rules.
+
+- Starts from the ship's current position, facing and status (Chain Shot `slowed`, a stored Head of Steam bonus). In `PLANNING` call it after `start_turn()` (which clears last turn's slowed / Head of Steam).
+- Ticks: 0..2, except while `CHOOSING`, when it previews only the ticks after the paused one (earlier slots are ignored), from where the ship is now. Pass the plan as it will be after your answer (e.g. a Change Orders card in its new slot).
+- Cards are **not** checked against the hand ("what if" previews work). Returns `[]` for a bad player index, a sunk player, a plan that is not 3 Strings, or an unknown card id.
+- Never changes the match and never uses `m.rng` (`to_dict()` is identical before and after).
+
+One entry per previewed tick:
+
+| field | meaning |
+|---|---|
+| `tick` | 0..2 |
+| `card`, `drift` | the card id (`""` = drift) |
+| `action` | the card's action type (`"none"` for a drift) |
+| `maneuver`, `steps` | maneuver code after Chain Shot (`"S1"` when slowed, except `"HOLD"`), and the step string actually walked (Slingshot ride and Head of Steam hexes included) |
+| `start` | where the ship starts the tick |
+| `path` | Array of Vector2i, **start hex included**, then every hex entered in order, then the current push hex if pushed: exactly the `move` event's `path` |
+| `end_pos`, `facing_after` | where the ship ends (after the push) and its facing: the `move` event's last hex and `facing` |
+| `blocked` | `"island"`, `"edge"` or `""`: the maneuver was stopped by terrain (1 damage) |
+| `pushed_to`, `push_blocked` | the hex a current pushed it into (or `null`); `"island"` / `"edge"` if the push was stopped (1 damage) |
+| `hazards` | Array of `{cause ("island", "edge", "reef", "mine"), cell, amount}` for this tick |
+| `damage` | total hazard damage this tick, halved if the card is Brace (Feint): what the `damage` event would say with no enemy around |
+| `slowed`, `hold`, `slingshot` | Chain Shot applied; a Hold maneuver; the Slingshot rode the current |
+| `steam_extra`, `steam_lost`, `steam_next` | Head of Steam hexes added this tick; a bonus wasted by a Hold card; the bonus stored for the next card after this tick |
+| `fire_sides`, `arcs` | sides that fire (`[]` if the card doesn't fire) and `{"port": [...], "starboard": [...]}`: `Hex.arc_cells()` from `end_pos` / `facing_after` for the firing sides, `[]` for the others |
+| `board_cells` | Boarding Party: the on-board hexes next to `end_pos` (else `[]`) |
+| `mine_cell` | Lay Mines: the hex where the mine drops (`null` if none, e.g. the ship ended where it started) |
+
+Example (blank map, ship at (0, 0) facing north, plan `["raking_pass_port__gp", "", "heave_to__hold"]`), first entry:
+
+```gdscript
+{"tick": 0, "card": "raking_pass_port__gp", "drift": false, "action": "fire", "maneuver": "GP", "steps": "FL",
+ "start": Vector2i(0, 0), "path": [Vector2i(0, 0), Vector2i(0, -1)], "end_pos": Vector2i(0, -1), "facing_after": 5,
+ "blocked": "", "pushed_to": null, "push_blocked": "", "hazards": [], "damage": 0,
+ "slowed": false, "hold": false, "slingshot": false, "steam_extra": 0, "steam_lost": 0, "steam_next": 0,
+ "fire_sides": ["port"],
+ "arcs": {"port": [Vector2i(-1, 0), Vector2i(-2, 1), Vector2i(0, 0), Vector2i(0, 1), Vector2i(-1, 1)], "starboard": []},
+ "board_cells": [], "mine_cell": null}
+```
+
+Entries hold Vector2i; pass them through `Match.to_json_safe()` to send them.
+
+## Player view
+
+`m.player_view(i) -> Dictionary` is the match as player i may see it, already JSON-safe (cells are `[q, r]`). `i = -1` is a spectator (no `me`, no private events). It never holds the seed, the RNG state, the action log, another player's hand, plan, deck order or discard below the top card, or another player's choice details. It changes nothing.
+
+| key | contents |
+|---|---|
+| `viewer` | i (or -1) |
+| `config` | the log's config entry **without `seed`** |
+| `turn`, `phase`, `phase_name`, `next_tick` (while choosing, else 0), `first_buyer`, `use_turn_limit`, `current_placer`, `placed`, `current_shopper`, `shopping_order` (market phase only), `is_over`, `winners` (only once over) | public turn state |
+| `players` | per player: `index, color, hull, alive, pos, facing, status` (evade / slowed / head_of_steam: all from revealed cards), `coin_earned, coin, played` (cards revealed this turn, on the command mat), `hand_size, deck_size, discard_size, discard_top` (top card or null) |
+| `market_row`, `market_deck_size`, `market_discard` (full, public since v0.19), `scrapped_count` | market |
+| `mines` | `[{cell, armed, damage}]` (mine tokens are on the board) |
+| `choices` | while choosing: every open choice as `{player, tick, kind, card, answered}` only (the card that opened it was revealed) |
+| `history` | `events_for(i, m.history)` |
+| `me` (i >= 0) | `index, hand, plan` (own face-down cards), `deck_cards` (own deck contents **sorted**, never in draw order), `discard` (own, in order), `choice` (`choice_for(i)`, with its private `seen` / `answer`) |
+
+What counts as public (engine decision for M2, pending a RULES.md ruling): other players' discard piles show the **top card and the count** (Boarding Party needs the top card; RULES doesn't say discards can be searched); your own discard is shown in full; which of another player's slots hold a card is hidden (Spy shows "an empty slot as a drift", so slot occupancy is treated as secret); the number of scrapped cards is public, which card is not.
+
+`m.events_for(i, events) -> Array` returns deep copies of `events` without those whose `private_to` is another player (`private_to` may be an int or a whole float from JSON; `i = -1` drops every private event). Use it on `resolve_turn()` results and on `m.history` before showing them to player i.
 
 ## Placement
 
@@ -91,7 +160,7 @@ A choice only opens if the card can do something: no choice for Spy or Change Or
 | method | returns |
 |---|---|
 | `is_choosing()` | true while the turn is paused for choices |
-| `pending_choices()` | Array of copies of the choices still waiting for an answer, ordered by player, **without** the private `seen` and `answer` fields (safe to show to everyone) |
+| `pending_choices()` | Array of copies of the choices still waiting for an answer, ordered by player, **without** the private `seen` and `answer` fields. Not fully public: `replan` / `scrap` `cards` list that player's free hand cards, so show other players `player_view(i)["choices"]` instead |
 | `choice_for(i)` | player i's choice in this pause, answered or not (`{}` if none), including the private `seen` and `answer`. **Send it only to player i.** |
 | `answer_choice(i, answer)` | `""` or an error string; an invalid answer changes nothing; a completed answer cannot be changed |
 
@@ -182,13 +251,13 @@ The log holds secret inputs. Netcode must filter it like events:
 | `plan` (`private_to`) | that player | not during the game: the `reveal` events publish the cards actually played, but the submitted plan can expose what a Spy swap or Change Orders changed. Others may get a redacted copy `{type, turn, player}` ("locked in") |
 | `choice` (`private_to`) | that player | not during the game (like the `choice` / `spy_look` / `replan` / `scrap` events). Others may get `{type, turn, tick, player, kind}` ("answered") |
 
-Consequences for netcode (M4): only the authority (server or host) can hold and replay the full log; clients get filtered events and a filtered state and cannot re-run the game themselves. Publishing the whole log (seed included) after the game ends gives everyone a full replay. A per-player state view (`to_dict()` minus other players' hands, decks, plans, choices and the RNG) is not built yet.
+Consequences for netcode (M4): only the authority (server or host) can hold and replay the full log; clients get filtered events and a filtered state and cannot re-run the game themselves. Publishing the whole log (seed included) after the game ends gives everyone a full replay. The per-player state view is `m.player_view(i)` (see "Player view"); filter events with `m.events_for(i, events)`.
 
 ## Events
 
 Every event is a Dictionary with a `type`. The UI animates them in order; tests assert on them.
 
-**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, it may send others a redacted copy without `card`, so they see that a slot changed). The local debug viewer (`scripts/ui/main.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
+**Private events:** an event with a `private_to` field (an int player index) holds hidden information that only that player may see. They stay in `m.history` and in the returned events because replays need them. **Netcode must filter them out before sending events or history to any other player** (for `replan`, it may send others a redacted copy without `card`, so they see that a slot changed). The local debug viewer (`scripts/ui/debug/debug_viewer.gd`) shows everything; a hot-seat UI must also filter by the viewing player.
 
 | type | fields | meaning |
 |---|---|---|
@@ -242,5 +311,6 @@ Generated by `tools/asset_gen` and identical to the Tabletop Simulator kit:
 - `run_tests.gd`: headless runner for `tests/unit/test_*.gd`.
 - `test_case.gd`: base class with `check`, `check_eq`, and helpers `duel()` and `run_tick()` for single-tick scenarios on the blank map, and `random_answer()` for choices.
 - `unit/test_currents.gd`: simultaneous current pushes, push collisions and terrain in the pushed-into hex.
+- `unit/test_preview.gd`: `preview_plan()` fuzzed against real resolution on every map (random positions, plans, mines, terrain, slowed and Head of Steam states), targeted preview cases, `player_view()` leaks and `events_for()`.
 - `unit/test_replay.gd`: random 2/3/6-player games (auto and manual placement, turn limit) replayed from their JSON round-tripped action log, mid-game resume, tampered logs, `to_dict()` JSON safety.
 - `sim.gd`: bot-vs-bot simulator printing JSON stats.

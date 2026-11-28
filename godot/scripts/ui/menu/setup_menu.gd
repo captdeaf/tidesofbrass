@@ -1,0 +1,181 @@
+extends Control
+## Main menu / game setup: players, map, seats (Human / Bot), options, seed.
+## "Start game" builds the config for GameController.setup() and switches to
+## the game scene; "Debug viewer" opens the old bot-vs-bot viewer.
+
+const Board = preload("res://scripts/core/board.gd")
+const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
+const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
+
+const MAPS := ["blank", "map1", "map2", "map3"]
+
+var board  # for seat sets and colours (data/board.json)
+var seat_kinds: Array = ["human", "bot", "bot", "bot", "bot", "bot"]
+
+var players_opt: OptionButton
+var map_opt: OptionButton
+var turn_limit_box: CheckBox
+var manual_box: CheckBox
+var seed_edit: LineEdit
+var seats_box: VBoxContainer
+var map_preview: TextureRect
+var start_button: Button
+
+
+func _ready() -> void:
+	board = Board.load_map("blank")
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = UiTheme.get_theme()
+	var bg := ColorRect.new()
+	bg.color = Color(0.06, 0.08, 0.12)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var centre := CenterContainer.new()
+	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(centre)
+	var outer := HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 48)
+	centre.add_child(outer)
+
+	var panel := UiTheme.panel()
+	outer.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	v.custom_minimum_size = Vector2(620, 0)
+	panel.add_child(v)
+	var title := Label.new()
+	title.text = "Tides of Brass"
+	title.add_theme_font_size_override("font_size", 56)
+	title.add_theme_color_override("font_color", UiTheme.ACCENT)
+	v.add_child(title)
+	var sub := Label.new()
+	sub.text = "Hot-seat game setup"
+	v.add_child(sub)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 20)
+	v.add_child(grid)
+	players_opt = OptionButton.new()
+	players_opt.name = "Players"
+	for n in range(2, 7):
+		players_opt.add_item("%d players" % n, n)
+	players_opt.item_selected.connect(func(_i): _rebuild_seats())
+	_row(grid, "Players", players_opt)
+	map_opt = OptionButton.new()
+	map_opt.name = "Map"
+	for mp in MAPS:
+		map_opt.add_item(mp)
+	map_opt.select(1)
+	map_opt.item_selected.connect(func(_i): _update_preview())
+	_row(grid, "Map", map_opt)
+	turn_limit_box = CheckBox.new()
+	turn_limit_box.text = "End after turn 15 (most hull wins)"
+	_row(grid, "Turn limit", turn_limit_box)
+	manual_box = CheckBox.new()
+	manual_box.text = "Humans place their Flagships"
+	manual_box.button_pressed = true
+	_row(grid, "Placement", manual_box)
+	seed_edit = LineEdit.new()
+	seed_edit.placeholder_text = "random"
+	seed_edit.custom_minimum_size = Vector2(240, 0)
+	_row(grid, "Seed", seed_edit)
+
+	var sl := Label.new()
+	sl.text = "Seats"
+	sl.add_theme_color_override("font_color", UiTheme.ACCENT)
+	v.add_child(sl)
+	seats_box = VBoxContainer.new()
+	v.add_child(seats_box)
+
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 16)
+	v.add_child(buttons)
+	start_button = Button.new()
+	start_button.name = "Start"
+	start_button.text = "Start game"
+	start_button.custom_minimum_size = Vector2(220, 56)
+	start_button.pressed.connect(_on_start)
+	buttons.add_child(start_button)
+	var dbg := Button.new()
+	dbg.name = "DebugViewer"
+	dbg.text = "Debug viewer"
+	dbg.pressed.connect(func(): SceneRouter.goto_debug(get_tree()))
+	buttons.add_child(dbg)
+	var quit := Button.new()
+	quit.text = "Quit"
+	quit.pressed.connect(func(): get_tree().quit())
+	buttons.add_child(quit)
+
+	map_preview = TextureRect.new()
+	map_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	map_preview.custom_minimum_size = Vector2(620, 690)
+	outer.add_child(map_preview)
+
+	_rebuild_seats()
+	_update_preview()
+
+
+func _row(grid: GridContainer, label: String, ctl: Control) -> void:
+	var l := Label.new()
+	l.text = label
+	grid.add_child(l)
+	grid.add_child(ctl)
+
+
+func player_count() -> int:
+	return players_opt.get_selected_id()
+
+
+func _rebuild_seats() -> void:
+	for c in seats_box.get_children():
+		seats_box.remove_child(c)
+		c.queue_free()
+	var colors: Array = board.seats_for(player_count())
+	for i in range(colors.size()):
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		var sw := ColorRect.new()
+		sw.color = UiTheme.seat_color(board, colors[i])
+		sw.custom_minimum_size = Vector2(28, 28)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(sw)
+		var l := Label.new()
+		l.text = colors[i]
+		l.custom_minimum_size = Vector2(110, 0)
+		h.add_child(l)
+		var opt := OptionButton.new()
+		opt.name = "Seat%d" % i
+		opt.add_item("Human")
+		opt.add_item("Bot")
+		opt.select(0 if seat_kinds[i] == "human" else 1)
+		opt.item_selected.connect(func(k): seat_kinds[i] = "human" if k == 0 else "bot")
+		h.add_child(opt)
+		seats_box.add_child(h)
+
+
+func _update_preview() -> void:
+	map_preview.texture = load("res://assets/boards/board_%s.png" % MAPS[map_opt.selected])
+
+
+## The config passed to GameController.setup().
+func build_config() -> Dictionary:
+	var n := player_count()
+	var cfg := {
+		"player_count": n,
+		"map": MAPS[map_opt.selected],
+		"turn_limit": turn_limit_box.button_pressed,
+		"manual_placement": manual_box.button_pressed,
+		"seats": seat_kinds.slice(0, n),
+	}
+	var s := seed_edit.text.strip_edges()
+	if s.is_valid_int():
+		cfg["seed"] = s.to_int()
+	elif s != "":
+		cfg["seed"] = s.hash()  # any text works as a seed
+	return cfg
+
+
+func _on_start() -> void:
+	SceneRouter.goto_game(get_tree(), build_config())

@@ -28,14 +28,18 @@ The starter code was written and checked outside Godot (GDScript parser plus a P
 
 ## M2 — Hotseat playable
 
-| Task | Owner | Done when |
-|---|---|---|
-| Board view: camera pan/zoom, hex hover with coordinates | godot-ui | Manual check |
-| Planning UI: hand of 5 cards, drag into 3 tick slots, empty slot = drift, lock in | godot-ui | Two players can plan on one PC with a "pass the device" screen |
-| Plan preview: ghost path and red fire arcs for the slotted cards | godot-ui (+ rules-engine preview helper) | Preview matches resolved movement |
-| Resolution playback: tick-by-tick, card pop-ups over ships, hit flashes, sink | godot-ui | Plays the events from `resolve_turn()` |
-| Market screen: row of 5, coin, shopping order, First Buyer token | godot-ui | Buying works in clockwise order |
-| HUD: hull tracks, coin, turn, end screen | godot-ui | Manual check |
+Designer decisions: hotseat on one PC with "pass the device" cover screens before each human's planning and private choices (shopping is public); any seat can be Human or Bot (RandomBot); mouse only; 1920x1080, scaling.
+
+| Task | Owner | Done when | Status |
+|---|---|---|---|
+| R1: `m.preview_plan(i, plan)` (solo ghost path, facing, arcs per tick, reusing resolver code) and `m.player_view(i)` / `m.events_for(i, events)` (hidden info stripped) | rules-engine | Preview matches resolved movement for a lone ship; no leaks | |
+| U1: Setup menu (players, map, turn limit, Human/Bot seats), game shell, GameController with seams for the panels below, board view: camera pan/zoom, hex hover with coordinates | godot-ui | A full game plays end to end with placeholder panels | |
+| U2: Planning UI: hand of 5 cards, drag into 3 tick slots, empty slot = drift, lock in; placement and choice prompts; pass-the-device screens | godot-ui | Two players can plan on one PC without seeing each other's cards | |
+| U3: Plan preview: ghost path and red fire arcs for the slotted cards | godot-ui (uses R1) | Preview matches resolved movement | |
+| U4: Resolution playback: tick-by-tick, card pop-ups over ships, collisions, pushes, hit flashes, mines, sink; pauses for choices | godot-ui | Plays every event type from `resolve_turn()` | |
+| U5: Market screen: row of 5, coin, shopping order, First Buyer token, market discard | godot-ui | Buying works in clockwise order | |
+| U6: HUD: hull tracks, coin, turn, deck/discard counts, end screen, rematch | godot-ui | Manual check | |
+| Q: Review (no rules in UI, no private-info leaks) and scripted full hotseat games | rules-reviewer + main session | No leaks; full games play through | |
 
 ## M3 — AI opponent
 
@@ -59,3 +63,4 @@ The starter code was written and checked outside Godot (GDScript parser plus a P
 |---|---|---|
 | Final art direction pass, audio, settings menu, tutorial | godot-ui + content-pipeline | Vertical slice |
 | Steam page assets and trailer capture from real playback | content-pipeline | Assets exported |
+| Build-your-own map (RULES Setup step 1): place port buoy, then islands, reefs, currents and trade buoys in turn; deferred from M2 by the designer | rules-engine + godot-ui | Players can build a map and play on it |

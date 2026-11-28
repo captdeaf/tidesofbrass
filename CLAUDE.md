@@ -42,7 +42,7 @@ godot --headless --path godot -s res://tests/run_tests.gd
 # Balance simulation (bot vs bot)
 godot --headless --path godot -s res://tests/sim.gd -- games=200 players=2 map=map1
 
-# Run the game (debug viewer: Space plays a bot turn)
+# Run the game (opens the setup menu; "Debug viewer" there: Space plays a bot turn)
 godot --path godot
 
 # After changing cards.py or the map generator

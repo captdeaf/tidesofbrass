@@ -1,12 +1,13 @@
 extends Node2D
 ## Debug viewer: shows the board and Flagships and plays bot-vs-bot turns.
-##   Space = play one turn (random bots)   R = new match   Esc = quit
-## This is scaffolding for the godot-ui agent: the real game needs the
-## planning UI, market UI and resolution camera from docs/ROADMAP.md (M2).
+##   Space = play one turn (random bots)   R = new match   Esc = back to menu
+## Shows ALL information, private events included (debug only). The real
+## hot-seat game is scenes/game.tscn (scripts/ui/game/).
 
 const Match = preload("res://scripts/core/match.gd")
 const Hex = preload("res://scripts/core/hex.gd")
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
+const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 
 ## Must match S_HEX in tools/asset_gen/render_world.py (board images).
 const HEX_SIZE := 112.0
@@ -30,7 +31,7 @@ const LOG_MAX := 8
 
 func _ready() -> void:
 	var cam := Camera2D.new()
-	cam.zoom = Vector2(0.26, 0.26)
+	cam.zoom = Vector2(0.31, 0.31)
 	add_child(cam)
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -77,7 +78,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					match_seed += 1
 					_new_match()
 			KEY_ESCAPE:
-				get_tree().quit()
+				SceneRouter.goto_menu(get_tree())
 
 
 func _play_turn() -> void:
@@ -167,7 +168,7 @@ func _log_event(e: Dictionary) -> void:
 
 
 func _update_hud() -> void:
-	var lines := ["Turn %d   (Space: play a turn, R: new match, Esc: quit)" % m.turn]
+	var lines := ["Turn %d   (Space: play a turn, R: new match, Esc: menu)" % m.turn]
 	for p in m.players:
 		lines.append("%s  hull %d%s" % [p.color, p.hull, "" if p.alive else "  SUNK"])
 	if m.is_over():

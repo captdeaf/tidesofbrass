@@ -35,30 +35,12 @@ static func resolve_tick(m, tick: int) -> Array:
 	var orders := {}   # player index -> {card_id, action, maneuver, extra, slowed}
 	for p in live:
 		var card_id: String = p.plan[tick]
-		var card: Dictionary = {}
-		var action: Dictionary = {"type": "none"}
-		var man := DRIFT_MANEUVER
+		var o := make_order(db, card_id, p.status)
 		if card_id != "":
-			card = db.get_card(card_id)
-			action = card["action"]
-			man = card["maneuver"]
-			p.coin_earned += int(card["coin"])
-		# Chain Shot: a slowed ship's maneuver becomes Straight 1, turns
-		# included (Wheel Over, Feint and Slingshot too), but a Hold card still
-		# never moves.
-		var slowed: bool = p.status.get("slowed", false)
-		if slowed and str(man) != HOLD_MANEUVER:
-			man = DRIFT_MANEUVER
-		# Head of Steam: the next card played this turn (drifts are skipped)
-		# uses up the bonus, even another Head of Steam (which then stores a
-		# fresh bonus in its Act step). A Hold card wastes it: a holding ship
-		# never moves.
-		var extra := 0
-		if card_id != "" and p.status.has("head_of_steam"):
-			if str(card["maneuver"]) != HOLD_MANEUVER:
-				extra = int(p.status["head_of_steam"])
+			p.coin_earned += int(o["card"]["coin"])
+		if o["uses_steam"]:
 			p.status.erase("head_of_steam")
-		orders[p.index] = {"card_id": card_id, "action": action, "maneuver": man, "extra": extra, "slowed": slowed}
+		orders[p.index] = o
 		events.append({"type": "reveal", "tick": tick, "player": p.index, "card": card_id, "drift": card_id == ""})
 
 	# ---------- 2. Move ----------
@@ -66,15 +48,7 @@ static func resolve_tick(m, tick: int) -> Array:
 	var moves := {}     # player index -> {path: Array[Vector2i], facing: int, step_facing: Array}
 	for p in live:
 		dmg[p.index] = []
-		var o: Dictionary = orders[p.index]
-		var steps: String = db.steps_for(o["maneuver"])
-		var facing: int = p.facing
-		# A slowed Slingshot is just Straight 1: it does not ride the current.
-		if o["action"]["type"] == "slingshot" and not o["slowed"] and board.current_dir(p.pos) >= 0:
-			facing = board.current_dir(p.pos)
-			steps = "F".repeat(int(o["action"]["distance"]))
-		steps += "F".repeat(int(o["extra"]))
-		moves[p.index] = _walk(board, p.pos, facing, steps)
+		moves[p.index] = walk_order(db, board, p.pos, p.facing, orders[p.index])
 
 	var ram_self_paid := {}  # Ramming Speed self-damage is paid once per tick
 	_resolve_collisions(live, orders, moves, dmg, events, tick, ram_self_paid)
@@ -91,7 +65,7 @@ static func resolve_tick(m, tick: int) -> Array:
 	for p in live:
 		var path: Array = moves[p.index]["path"]
 		for i in range(1, path.size()):
-			if board.is_reef(path[i]) and not p.status.get("ignore_reefs", false):
+			if reef_hurts(board, path[i], p.status):
 				dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": "reef"})
 	# Mines: the ship that enters an armed mine first (earliest step) sets it
 	# off. Two ships can't enter the same hex at the same step (collision).
@@ -154,7 +128,7 @@ static func resolve_tick(m, tick: int) -> Array:
 			"mine":
 				# Dropped in the hex the ship left; none if it ended where it
 				# started. A mine may be dropped under another ship.
-				if board.is_valid(start) and not board.is_island(start) and start != p.pos:
+				if drops_mine(board, start, p.pos):
 					new_mines.append({"cell": start, "damage": int(a["damage"])})
 			"repair":
 				repairs[p.index] = int(repairs.get(p.index, 0)) + int(a["amount"])
@@ -193,7 +167,7 @@ static func resolve_tick(m, tick: int) -> Array:
 				amount = maxi(0, amount - reduce)
 			total += amount
 		if braced.get(p.index, false):
-			total = int(floor(total / 2.0))
+			total = brace_total(total)
 		p.hull -= total
 		if repairs.has(p.index):
 			p.hull = mini(PlayerState.MAX_HULL, p.hull + int(repairs[p.index]))
@@ -216,6 +190,197 @@ static func resolve_tick(m, tick: int) -> Array:
 			if ev.is_empty():
 				p.status.erase("evade")
 	return events
+
+
+# ---------------------------------------------------------------- shared helpers
+#
+# Used by resolve_tick() and by preview_solo() (Match.preview_plan()), so the
+# planning preview follows exactly the same movement rules as resolution.
+
+## What a ship does this tick with card_id ("" = drift), given its status
+## (read only; never changed here). Returns {card_id, card ({} for a drift),
+## action, maneuver (after Chain Shot), extra (Head of Steam hexes added after
+## the maneuver), slowed, uses_steam (true if this card uses up a stored Head
+## of Steam bonus: any card, even a Hold card, which wastes it)}.
+static func make_order(db, card_id: String, status: Dictionary) -> Dictionary:
+	var card: Dictionary = {}
+	var action: Dictionary = {"type": "none"}
+	var man := DRIFT_MANEUVER
+	if card_id != "":
+		card = db.get_card(card_id)
+		action = card["action"]
+		man = card["maneuver"]
+	# Chain Shot: a slowed ship's maneuver becomes Straight 1, turns included
+	# (Wheel Over, Feint and Slingshot too), but a Hold card still never moves.
+	var slowed: bool = status.get("slowed", false)
+	if slowed and str(man) != HOLD_MANEUVER:
+		man = DRIFT_MANEUVER
+	# Head of Steam: the next card played this turn (drifts are skipped) uses
+	# up the bonus, even another Head of Steam (which then stores a fresh bonus
+	# in its Act step). A Hold card wastes it: a holding ship never moves.
+	var extra := 0
+	var uses_steam: bool = card_id != "" and status.has("head_of_steam")
+	if uses_steam and str(card["maneuver"]) != HOLD_MANEUVER:
+		extra = int(status["head_of_steam"])
+	return {"card_id": card_id, "card": card, "action": action, "maneuver": man, "extra": extra,
+		"slowed": slowed, "uses_steam": uses_steam}
+
+
+## The maneuver an order makes from (pos, facing), walked against terrain only
+## (islands and the board edge; no ships, no damage): the _walk() result plus
+## "steps" (the step string actually walked) and "slingshot" (true if it rode
+## the current). A Slingshot on a current turns to the current's direction and
+## goes `distance` hexes; a slowed Slingshot is just Straight 1.
+static func walk_order(db, board, pos: Vector2i, facing: int, order: Dictionary) -> Dictionary:
+	var steps: String = db.steps_for(order["maneuver"])
+	var f := facing
+	var sling := false
+	if order["action"]["type"] == "slingshot" and not order["slowed"] and board.current_dir(pos) >= 0:
+		f = board.current_dir(pos)
+		steps = "F".repeat(int(order["action"]["distance"]))
+		sling = true
+	steps += "F".repeat(int(order["extra"]))
+	var mv := _walk(board, pos, f, steps)
+	mv["steps"] = steps
+	mv["slingshot"] = sling
+	return mv
+
+
+## The current push for a ship that ended its move at cell: {} if cell is not
+## a current, else {"dir", "to" (the hex it is pushed into), "blocked"
+## ("edge" | "island" | "": an island or the edge stops the push, 1 damage)}.
+## Other ships are not considered here (see _resolve_pushes for collisions).
+static func push_target(board, cell: Vector2i) -> Dictionary:
+	var cd: int = board.current_dir(cell)
+	if cd < 0:
+		return {}
+	var t: Vector2i = cell + Hex.dir(cd)
+	var blocked := ""
+	if not board.is_valid(t):
+		blocked = "edge"
+	elif board.is_island(t):
+		blocked = "island"
+	return {"dir": cd, "to": t, "blocked": blocked}
+
+
+## True if entering cell costs this ship reef damage.
+static func reef_hurts(board, cell: Vector2i, status: Dictionary) -> bool:
+	return board.is_reef(cell) and not status.get("ignore_reefs", false)
+
+
+## Lay Mines: true if a ship that started the tick at start and ended at end
+## drops a mine in start (none if it ended where it started).
+static func drops_mine(board, start: Vector2i, end: Vector2i) -> bool:
+	return board.is_valid(start) and not board.is_island(start) and start != end
+
+
+## Brace: half the tick's total damage, rounded down.
+static func brace_total(total: int) -> int:
+	return int(floor(total / 2.0))
+
+
+# ---------------------------------------------------------------- solo preview
+
+## Planning preview for one ship alone (Match.preview_plan() wraps this).
+## Simulates ticks from_tick..2 of plan for player p from its current
+## position, facing and status, with the same helpers resolve_tick() uses.
+## Solo: other ships are ignored (no collisions, no attacks on it, no Chain
+## Shot from enemies, no one else setting off a mine). Terrain, currents and
+## mines are public, so they count: every mine already on the board is armed
+## (all mines arm at the start of a tick), a mine hit is removed, and a mine
+## this ship lays arms from the next tick. Pure: reads m and p, never changes
+## them, never uses m.rng. One entry per simulated tick (see ARCHITECTURE.md).
+static func preview_solo(m, p, plan: Array, from_tick: int) -> Array:
+	var db = m.db
+	var board = m.board
+	var out: Array = []
+	var pos: Vector2i = p.pos
+	var facing: int = p.facing
+	var status: Dictionary = p.status.duplicate(true)
+	var mines := {}   # cell -> damage, all armed
+	for c in m.mines:
+		mines[c] = int(m.mines[c]["damage"])
+	var new_mines := {}
+	for tick in range(from_tick, PlayerState.TICKS):
+		for c in new_mines:
+			mines[c] = new_mines[c]
+		new_mines.clear()
+		var card_id: String = plan[tick]
+		var o := make_order(db, card_id, status)
+		var steam_lost := 0
+		if o["uses_steam"]:
+			if int(o["extra"]) == 0:
+				steam_lost = int(status["head_of_steam"])
+			status.erase("head_of_steam")
+		var mv := walk_order(db, board, pos, facing, o)
+		var path: Array = mv["path"]
+		var hazards: Array = []
+		if mv["blocked"] != "":
+			hazards.append({"cause": mv["blocked"], "cell": path[path.size() - 1], "amount": TERRAIN_DAMAGE})
+		for i in range(1, path.size()):
+			if reef_hurts(board, path[i], status):
+				hazards.append({"cause": "reef", "cell": path[i], "amount": TERRAIN_DAMAGE})
+			if mines.has(path[i]):
+				hazards.append({"cause": "mine", "cell": path[i], "amount": mines[path[i]]})
+				mines.erase(path[i])
+		var end: Vector2i = path[path.size() - 1]
+		var pushed_to = null
+		var push_blocked := ""
+		var pt := push_target(board, end)
+		if not pt.is_empty():
+			if pt["blocked"] != "":
+				push_blocked = pt["blocked"]
+				hazards.append({"cause": pt["blocked"], "cell": end, "amount": TERRAIN_DAMAGE})
+			else:
+				var t: Vector2i = pt["to"]
+				pushed_to = t
+				path.append(t)
+				if reef_hurts(board, t, status):
+					hazards.append({"cause": "reef", "cell": t, "amount": TERRAIN_DAMAGE})
+				if mines.has(t):
+					hazards.append({"cause": "mine", "cell": t, "amount": mines[t]})
+					mines.erase(t)
+		var start := pos
+		pos = path[path.size() - 1]
+		facing = int(mv["facing"])
+		var a: Dictionary = o["action"]
+		var arcs := {"port": [], "starboard": []}
+		var fire_sides: Array = []
+		var board_cells: Array = []
+		var mine_cell = null
+		var total := 0
+		for h in hazards:
+			total += int(h["amount"])
+		match a["type"]:
+			"fire":
+				for side in a["sides"]:
+					fire_sides.append(side)
+					arcs[side] = Hex.arc_cells(pos, facing, side)
+			"board":
+				for c in Hex.neighbors(pos):
+					if board.is_valid(c):
+						board_cells.append(c)
+			"mine":
+				if drops_mine(board, start, pos):
+					mine_cell = start
+					new_mines[start] = int(a["damage"])
+			"brace":
+				total = brace_total(total)
+			"head_of_steam":
+				status["head_of_steam"] = int(a["extra"])
+		out.append({
+			"tick": tick, "card": card_id, "drift": card_id == "", "action": str(a["type"]),
+			"maneuver": str(o["maneuver"]), "steps": str(mv["steps"]),
+			"start": start, "path": path, "end_pos": pos, "facing_after": facing,
+			"blocked": str(mv["blocked"]), "pushed_to": pushed_to, "push_blocked": push_blocked,
+			"hazards": hazards, "damage": total,
+			"slowed": bool(o["slowed"]), "hold": str(o["maneuver"]) == HOLD_MANEUVER,
+			"slingshot": bool(mv["slingshot"]),
+			"steam_extra": int(o["extra"]), "steam_lost": steam_lost,
+			"steam_next": int(status.get("head_of_steam", 0)),
+			"fire_sides": fire_sides, "arcs": arcs, "board_cells": board_cells, "mine_cell": mine_cell,
+		})
+	return out
 
 
 ## Walk a maneuver step by step. Returns {path, facing, step_facing, blocked,
@@ -312,16 +477,13 @@ static func _resolve_pushes(m, live: Array, orders: Dictionary, moves: Dictionar
 		ends[p.index] = path[path.size() - 1]
 	var targets := {}   # player index -> hex it is pushed into
 	for p in live:
-		var cd: int = board.current_dir(ends[p.index])
-		if cd < 0:
+		var pt := push_target(board, ends[p.index])
+		if pt.is_empty():
 			continue
-		var t: Vector2i = ends[p.index] + Hex.dir(cd)
-		if not board.is_valid(t):
-			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": "edge"})
-		elif board.is_island(t):
-			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": "island"})
+		if pt["blocked"] != "":
+			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": pt["blocked"]})
 		else:
-			targets[p.index] = t
+			targets[p.index] = pt["to"]
 	var parent := {}
 	for p in live:
 		parent[p.index] = p.index
@@ -349,7 +511,7 @@ static func _resolve_pushes(m, live: Array, orders: Dictionary, moves: Dictionar
 			continue
 		var t: Vector2i = targets[p.index]
 		moves[p.index]["path"].append(t)
-		if board.is_reef(t) and not p.status.get("ignore_reefs", false):
+		if reef_hurts(board, t, p.status):
 			dmg[p.index].append({"amount": TERRAIN_DAMAGE, "cause": "reef"})
 		if m.mines.has(t) and m.mines[t]["armed"]:
 			dmg[p.index].append({"amount": int(m.mines[t]["damage"]), "cause": "mine"})
