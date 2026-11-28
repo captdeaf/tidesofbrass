@@ -18,6 +18,11 @@ var deck: Array = []      # card ids, top of deck = last element
 var hand: Array = []
 var discard: Array = []   # top = last element
 var plan: Array = ["", "", ""]  # card id per tick, "" = drift
+## Cards played (revealed) this turn, in tick order: they stay on the command
+## mat until clean-up (Match.end_turn()), then starters go to `discard` and
+## market cards to Match.market_discard. Never in `discard` during the turn,
+## so Boarding Party can't steal a card played this turn.
+var played: Array = []
 
 var coin_earned: int = 0  # coin from cards played this turn
 var coin: int = 0         # coin available in this turn's market phase
@@ -63,6 +68,6 @@ func to_dict() -> Dictionary:
 		"index": index, "color": color, "hull": hull, "alive": alive,
 		"pos": [pos.x, pos.y], "facing": facing,
 		"deck": deck.duplicate(), "hand": hand.duplicate(), "discard": discard.duplicate(),
-		"plan": plan.duplicate(), "coin_earned": coin_earned, "coin": coin,
+		"plan": plan.duplicate(), "played": played.duplicate(), "coin_earned": coin_earned, "coin": coin,
 		"status": status.duplicate(true),
 	}

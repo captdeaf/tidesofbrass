@@ -369,19 +369,16 @@ func resolve_turn() -> Array:
 		var tick_events: Array = TickResolver.resolve_tick(self, t)
 		events.append_array(tick_events)
 		history.append_array(tick_events)
-		# Played cards: starters go to the player's discard, market cards to
-		# the shared market discard (they still earned their coin this turn).
+		# Played cards leave the hand and stay on the command mat
+		# (PlayerState.played) until clean-up in end_turn(). Cards leave the
+		# hand only when played, so a ship that sinks mid-turn keeps its
+		# unplayed planned cards in hand.
 		for p in live_before:
 			var id: String = p.plan[t]
 			if id == "":
 				continue
-			# Cards leave the hand only when played, so a ship that sinks
-			# mid-turn keeps its unplayed planned cards in hand.
 			p.hand.erase(id)
-			if db.is_market_card(id):
-				market_discard.append(id)
-			else:
-				p.discard.append(id)
+			p.played.append(id)
 		if _check_game_over(events):
 			break
 		if _open_choices(t, live_before, events):
@@ -723,7 +720,7 @@ func _apply_choices(events: Array) -> void:
 				if a.has("card"):
 					p.hand.erase(a["card"])
 					scrapped.append(a["card"])
-					# Private pending a designer ruling (see docs/ARCHITECTURE.md).
+					# Private: rules v0.20 say the scrapped card is secret.
 					out.append({"type": "scrap", "tick": t, "player": i, "card": a["card"], "private_to": i})
 		events.append_array(out)
 		history.append_array(out)
@@ -828,7 +825,12 @@ func _reshuffle_market_discard() -> void:
 
 # ---------------------------------------------------------------- end of turn
 
-## Port repair, discard hands, pass the First Buyer token. Refused
+## Clean-up: port repair, played cards and hands to the discard piles, pass
+## the First Buyer token. Each player's played cards go first, in tick order
+## (starters to their discard, market cards to the market discard), then
+## their hand. A sunk player's played market cards still go to the market
+## discard (they resolved); their starters go to their out-of-game discard.
+## Players are cleaned up in seat order. Refused
 ## (push_error, nothing changes) while placing, choosing or after game over.
 func end_turn() -> void:
 	var err := _end_turn_error()
@@ -836,6 +838,8 @@ func end_turn() -> void:
 		push_error("end_turn(): " + err)
 		return
 	actions.append({"type": "end_turn", "turn": turn})
+	for p in players:
+		_clean_up_played(p)
 	for p in alive_players():
 		# Port buoy: uncontested Flagship on or next to it repairs 2.
 		for b in board.buoys("port"):
@@ -852,6 +856,16 @@ func end_turn() -> void:
 		history.append({"type": "game_over", "winners": winners(), "turn_limit": true})
 	if phase != Phase.GAME_OVER:
 		phase = Phase.PLANNING
+
+
+## Move a player's played cards off the command mat (see end_turn()).
+func _clean_up_played(p) -> void:
+	for id in p.played:
+		if db.is_market_card(id):
+			market_discard.append(id)
+		else:
+			p.discard.append(id)
+	p.played.clear()
 
 
 func _end_turn_error() -> String:
@@ -877,8 +891,9 @@ func is_over() -> bool:
 	return phase == Phase.GAME_OVER
 
 
-## Winners: the last Flagship afloat; if the last ones sank together, all of
-## them share the win; with the turn limit, the most hull wins.
+## Winners (player indices, sorted): the last Flagship afloat; if the last
+## ones sank together, all of them share the win; with the turn limit, the
+## most hull wins.
 func winners() -> Array:
 	var live := alive_players()
 	if live.size() == 1:
@@ -901,6 +916,7 @@ func winners() -> Array:
 			last_tick_sunk.append(e["player"])
 		elif e["type"] == "reveal" and not last_tick_sunk.is_empty():
 			break
+	last_tick_sunk.sort()
 	return last_tick_sunk
 
 

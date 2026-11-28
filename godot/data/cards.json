@@ -315,7 +315,7 @@
         "slow_target": true
       },
       "action_text": "Fire both sides: 1 dmg",
-      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1.",
+      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1, with no turns. Hold cards still hold.",
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/chain_shot__hp.png",
@@ -338,7 +338,7 @@
         "slow_target": true
       },
       "action_text": "Fire both sides: 1 dmg",
-      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1.",
+      "rules_text": "Each ship hit has its later maneuvers this turn become Straight 1, with no turns. Hold cards still hold.",
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/chain_shot__hs.png",

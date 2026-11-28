@@ -54,8 +54,13 @@ func test_pixel_round_trip() -> bool:
 	return true
 
 
-func test_bow_line() -> bool:
-	check(Hex.is_on_bow_line(Vector2i.ZERO, 0, Vector2i(0, -3)), "straight ahead is on the bow line")
-	check(not Hex.is_on_bow_line(Vector2i.ZERO, 0, Vector2i(1, -3)), "off to the side is not")
-	check(not Hex.is_on_bow_line(Vector2i.ZERO, 0, Vector2i(0, 2)), "astern is not")
+func test_bow_points_toward() -> bool:
+	check(Hex.bow_points_toward(Vector2i.ZERO, 0, Vector2i(0, -3)), "straight ahead")
+	check(Hex.bow_points_toward(Vector2i.ZERO, 0, Vector2i(0, -1)), "adjacent ahead")
+	check(not Hex.bow_points_toward(Vector2i.ZERO, 0, Vector2i(0, 2)), "astern is not")
+	check(not Hex.bow_points_toward(Vector2i.ZERO, 0, Vector2i(2, 0)), "abeam (same distance after a step) is not")
+	# (1,-2) is between two hex lines from the origin: facings 0 (N) and 1 (NE) both close in.
+	for f in range(6):
+		var want: bool = f == 3 or f == 4  # from (1,-2), S and SW step toward the origin
+		check_eq(Hex.bow_points_toward(Vector2i(1, -2), f, Vector2i.ZERO), want, "middle hex facing %d" % f)
 	return true

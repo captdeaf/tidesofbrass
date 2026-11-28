@@ -24,7 +24,7 @@ The starter code was written and checked outside Godot (GDScript parser plus a P
 | Placement phase: clockwise from Red on the home edge, any facing | rules-engine | API + test; auto_place stays as default | Done |
 | Optional turn-15 limit (most hull wins) | rules-engine | Test | Done |
 | Serialization: `to_dict()` / `from_actions(seed, actions)` replay | rules-engine (with netcode) | Replay test reproduces final state | Done |
-| Rules audit | rules-reviewer | `/rules-check` table all ok | |
+| Rules audit | rules-reviewer | `/rules-check` table all ok | Done |
 
 ## M2 — Hotseat playable
 

@@ -97,12 +97,11 @@ static func arc_cells(pos: Vector2i, facing: int, side: String) -> Array:
 	return [pos + da, pos + da * 2, pos + db, pos + db * 2, pos + da + db]
 
 
-## True if target lies on the straight line out of origin's bow (any distance).
-## Used by Crossing the T: "a ship whose bow points at you".
-static func is_on_bow_line(origin: Vector2i, facing: int, target: Vector2i) -> bool:
-	var d := dir(facing)
-	var delta := target - origin
-	for n in range(1, 40):
-		if d * n == delta:
-			return true
-	return false
+## True if the hex directly ahead of the ship's bow (at pos, facing) is
+## closer to target than the ship is: one step forward brings it nearer.
+## Used by Crossing the T: "a ship whose bow points at you" (rules v0.21).
+## On a straight hex line from target this is the one facing that points
+## straight at it; from a hex between two lines (e.g. the middle hex of a
+## broadside arc) both facings angled toward target count.
+static func bow_points_toward(pos: Vector2i, facing: int, target: Vector2i) -> bool:
+	return distance(pos + dir(facing), target) < distance(pos, target)

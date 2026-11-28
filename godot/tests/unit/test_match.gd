@@ -7,7 +7,7 @@ func total_cards(m) -> int:
 	var n: int = m.market_deck.size() + m.market_row.size() + m.market_discard.size()
 	n += m.scrapped.size()  # removed from the game by Refit
 	for p in m.players:
-		n += p.deck.size() + p.hand.size() + p.discard.size()
+		n += p.deck.size() + p.hand.size() + p.discard.size() + p.played.size()
 	return n
 
 
@@ -30,10 +30,16 @@ func test_played_market_card_goes_to_market_discard_and_earns_coin() -> bool:
 	check_eq(m.submit_plan(0, ["raking_pass_port__gp", "", ""]), "", "plan accepted")
 	check_eq(m.submit_plan(1, ["", "", ""]), "", "drift plan accepted")
 	m.resolve_turn()
-	check_eq(m.market_discard, ["raking_pass_port__gp"], "market card went to the market discard")
-	check(not p0.discard.has("raking_pass_port__gp"), "not in the player's discard")
+	check_eq(p0.played, ["raking_pass_port__gp"], "on the command mat until clean-up")
+	check(m.market_discard.is_empty(), "not in the market discard during the market phase")
 	check(not p0.hand.has("raking_pass_port__gp"), "left the hand")
 	check_eq(p0.coin, 1, "attack earned 1 coin")
+	m.finish_shopping(0)
+	m.finish_shopping(1)
+	m.end_turn()
+	check_eq(m.market_discard, ["raking_pass_port__gp"], "market card went to the market discard at clean-up")
+	check(not p0.discard.has("raking_pass_port__gp"), "not in the player's discard")
+	check(p0.played.is_empty(), "mat cleared")
 	return true
 
 
@@ -100,8 +106,14 @@ func test_starter_card_goes_to_discard() -> bool:
 	check_eq(m.submit_plan(0, [card, "", ""]), "", "plan accepted")
 	m.submit_plan(1, ["", "", ""])
 	m.resolve_turn()
-	check(p0.discard.has(card), "starter card discarded")
+	check(p0.discard.is_empty(), "nothing discarded before clean-up")
+	check_eq(p0.played, [card], "on the mat")
 	check_eq(p0.hand.size(), 4, "played card left the hand")
+	m.finish_shopping(0)
+	m.finish_shopping(1)
+	m.end_turn()
+	check_eq(p0.discard.size(), 5, "played card and hand discarded at clean-up")
+	check_eq(p0.discard[0], card, "played cards go first, then the hand")
 	return true
 
 
@@ -183,6 +195,10 @@ func test_market_card_played_in_sinking_tick_goes_to_market_discard() -> bool:
 	var p1 = m.players[1]
 	check(not p1.alive, "player 1 sank")
 	check(not m.is_over(), "game continues with 2 ships")
+	check(p1.played.has("heavy_broadside__hold_2"), "on the sunk ship's mat until clean-up")
+	for i in m.shopping_order():
+		m.finish_shopping(i)
+	m.end_turn()
 	check(m.market_discard.has("heavy_broadside__hold_2"), "sinking ship's played market card resolved and went to the market discard")
 	check(not p1.hand.has("heavy_broadside__hold_2"), "not left in the sunk player's hand")
 	check(not p1.discard.has("heavy_broadside__hold_2"), "not in the sunk player's discard")
@@ -360,4 +376,185 @@ func test_turn_limit_counts_turn_15_port_repair() -> bool:
 	check(m.is_over(), "over after turn 15")
 	check_eq(m.players[0].hull, 11, "turn-15 port repair applied")
 	check_eq(m.winners(), [0], "repaired Flagship has the most hull")
+	return true
+
+
+# ---------------------------------------------------------------- v0.21 clean-up
+
+## Fix 5: played cards stay on the mat until clean-up, so Boarding Party in
+## tick 2 can't steal the starter its victim played in tick 1.
+func test_boarding_cannot_steal_card_played_this_turn() -> bool:
+	var m = Match.create(2, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(-1, -1), 0)
+	m.start_turn()
+	m.players[0].hand = ["heave_to__hold", "boarding_party__gp", "full_ahead__s2"]
+	m.players[1].hand = ["heave_to__hold", "heave_to__hold"]
+	m.players[1].discard = []
+	check_eq(m.submit_plan(0, ["heave_to__hold", "boarding_party__gp", ""]), "", "p0 plan")
+	check_eq(m.submit_plan(1, ["heave_to__hold", "heave_to__hold", ""]), "", "p1 plan")
+	var events: Array = m.resolve_turn()
+	check(events.any(func(e): return e["type"] == "hit" and e["side"] == "board"), "boarded in tick 2")
+	check(not events.any(func(e): return e["type"] == "steal"), "nothing stolen")
+	check(m.players[0].discard.is_empty(), "p0 got nothing")
+	check_eq(m.players[1].played, ["heave_to__hold", "heave_to__hold"], "p1's cards on its mat")
+	m.finish_shopping(0)
+	m.finish_shopping(1)
+	m.end_turn()
+	check_eq(m.players[1].discard, ["heave_to__hold", "heave_to__hold"], "discarded at clean-up")
+	check(m.players[1].played.is_empty(), "mat cleared")
+	check(m.market_discard.has("boarding_party__gp"), "market card to the market discard at clean-up")
+	return true
+
+
+## A sunk player's played starter leaves the game with the rest of its cards.
+func test_sunk_players_played_starter_leaves_game() -> bool:
+	var m = Match.create(3, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(2, -1), 0)
+	m.place(2, Vector2i(-5, 5), 0)
+	m.start_turn()
+	m.players[0].hand.append("heavy_broadside__hold")
+	m.players[1].hull = 1
+	var starter: String = m.players[1].hand[0]
+	check_eq(m.submit_plan(0, ["heavy_broadside__hold", "", ""]), "", "p0 plan")
+	check_eq(m.submit_plan(1, [starter, "", ""]), "", "p1 plan")
+	m.submit_plan(2, ["", "", ""])
+	m.resolve_turn()
+	check(not m.players[1].alive, "p1 sank")
+	for i in m.shopping_order():
+		m.finish_shopping(i)
+	m.end_turn()
+	check(m.players[1].played.is_empty(), "mat cleared")
+	check(m.players[1].discard.has(starter), "starter in the sunk player's (out of game) discard")
+	check(not m.market_discard.has(starter), "not in the market")
+	return true
+
+
+func test_to_dict_includes_played_cards() -> bool:
+	var m = Match.create(2, "blank", 3)
+	m.start_turn()
+	var card: String = m.players[0].hand[0]
+	m.submit_plan(0, [card, "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	check_eq(m.to_dict()["players"][0]["played"], [card], "played list in the snapshot")
+	return true
+
+
+# ---------------------------------------------------------------- economy
+
+## Three ships drift 3 hexes north. p0 ends alone on trade buoy (0,0); p1 ends
+## on trade buoy (5,-2) and p2 ends next to it, so that buoy is contested.
+func test_trade_buoy_income_held_vs_contested_and_low_hull() -> bool:
+	var m = Match.create(3, "blank", 7)
+	m.board.terrain[Vector2i.ZERO] = {"kind": "trade", "dir": 0}
+	m.board.terrain[Vector2i(5, -2)] = {"kind": "trade", "dir": 0}
+	m.place(0, Vector2i(0, 3), 0)
+	m.place(1, Vector2i(5, 1), 0)
+	m.place(2, Vector2i(6, 0), 0)
+	m.start_turn()
+	m.players[0].hull = 6
+	m.players[1].hull = 5
+	for i in range(3):
+		m.submit_plan(i, ["", "", ""])
+	m.resolve_turn()
+	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 on its buoy")
+	check_eq(m.players[0].coin, 1, "held buoy +1; hull 6 is not below half")
+	check_eq(m.players[1].coin, 1, "contested buoy 0; hull 5 is below half +1")
+	check_eq(m.players[2].coin, 0, "contested buoy earns nothing")
+	return true
+
+
+## p0 ends on the port buoy at (0,0); p1 ends next to it (contested) or far away.
+func _port_match(contested: bool):
+	var m = Match.create(2, "blank", 7)
+	m.board.terrain[Vector2i.ZERO] = {"kind": "port", "dir": 0}
+	m.place(0, Vector2i(0, 3), 0)
+	m.place(1, Vector2i(1, 2) if contested else Vector2i(5, 2), 0)
+	m.start_turn()
+	m.players[0].hull = 8
+	m.players[1].hull = 8
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	for i in m.shopping_order():
+		m.finish_shopping(i)
+	m.end_turn()
+	return m
+
+
+func test_contested_port_buoy_does_not_repair() -> bool:
+	var m = _port_match(true)
+	check_eq(m.players[1].pos, Vector2i(1, -1), "p1 next to the buoy")
+	check_eq(m.players[0].hull, 8, "contested: no repair")
+	check_eq(m.players[1].hull, 8, "contested: no repair")
+	var m2 = _port_match(false)
+	check_eq(m2.players[0].hull, 10, "uncontested: repair 2")
+	check_eq(m2.players[1].hull, 8, "far away: no repair")
+	return true
+
+
+func test_unspent_coin_is_lost() -> bool:
+	var m = Match.create(2, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(5, 0), 0)
+	m.start_turn()
+	m.players[0].hand = ["heave_to__hold"]
+	m.submit_plan(0, ["heave_to__hold", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	check_eq(m.players[0].coin, 2, "Heave To earns 2")
+	m.finish_shopping(m.shopping_order()[0])
+	m.finish_shopping(m.shopping_order()[1])
+	m.end_turn()
+	check_eq(m.players[0].coin, 0, "coin gone at clean-up")
+	m.start_turn()
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	check_eq(m.players[0].coin, 0, "nothing carried over to the next market")
+	return true
+
+
+# ---------------------------------------------------------------- victory, drawing
+
+## The last two Flagships sink in the same tick through resolve_turn(): shared win.
+func test_last_ships_sinking_together_share_the_win() -> bool:
+	var m = Match.create(2, "blank", 7)
+	m.place(0, Vector2i.ZERO, 0)
+	m.place(1, Vector2i(2, -1), 3)
+	m.start_turn()
+	m.players[0].hand.append("heavy_broadside__hold")
+	m.players[1].hand.append("heavy_broadside__hold_2")
+	m.players[0].hull = 3
+	m.players[1].hull = 3
+	m.submit_plan(0, ["heavy_broadside__hold", "", ""])
+	m.submit_plan(1, ["heavy_broadside__hold_2", "", ""])
+	var events: Array = m.resolve_turn()
+	check(m.is_over(), "game over")
+	check_eq(m.winners(), [0, 1], "shared win, sorted")
+	var go: Array = events.filter(func(e): return e["type"] == "game_over")
+	check_eq(go.size(), 1, "one game_over event")
+	if go.size() == 1:
+		check_eq(go[0]["winners"], [0, 1], "event winners sorted")
+	return true
+
+
+func test_draw_reshuffles_discard_when_deck_runs_out() -> bool:
+	var PlayerState = load("res://scripts/core/player_state.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var p = PlayerState.new()
+	p.deck = ["a", "b"]
+	p.discard = ["c", "d", "e", "f", "g"]
+	p.draw(5, rng)
+	check_eq(p.hand.size(), 5, "drew 5")
+	check_eq(p.hand[0], "b", "top of the deck first")
+	check_eq(p.hand[1], "a", "then the rest of the deck")
+	check_eq(p.deck.size(), 2, "2 left of the reshuffled discard")
+	check(p.discard.is_empty(), "discard became the deck")
+	var all: Array = p.hand + p.deck
+	all.sort()
+	check_eq(all, ["a", "b", "c", "d", "e", "f", "g"], "no card lost")
 	return true

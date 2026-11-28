@@ -137,7 +137,11 @@ func test_spy_in_tick_3_does_nothing() -> bool:
 	check(not m.is_choosing(), "no pause")
 	check(not _types(ev).has("needs_choice"), "no choice opened")
 	check_eq(m.phase, Match.Phase.MARKET, "turn finished")
-	check(m.market_discard.has(SPY), "card still played and discarded")
+	check(m.players[0].played.has(SPY), "card still played (on the mat until clean-up)")
+	m.finish_shopping(0)
+	m.finish_shopping(1)
+	m.end_turn()
+	check(m.market_discard.has(SPY), "market discard at clean-up")
 	return true
 
 
@@ -206,11 +210,12 @@ func test_replan_replaces_later_card() -> bool:
 	check_eq(_reveal(ev, 1, 0), E, "new card revealed in tick 2")
 	var p0 = m.players[0]
 	check(p0.hand.has(A), "replaced card went back to hand")
-	check(p0.discard.has(E) and not p0.discard.has(A), "new card played instead")
+	check(p0.played.has(E) and not p0.played.has(A), "new card played instead")
 	m.finish_shopping(0)
 	m.finish_shopping(1)
 	m.end_turn()
 	check(p0.discard.has(A), "returned card discarded with the hand at clean-up")
+	check(p0.discard.has(E), "played card discarded at clean-up")
 	return true
 
 

@@ -18,10 +18,10 @@ Load with `const X = preload("res://scripts/core/x.gd")` (no `class_name`; see C
 
 | Script | Role |
 |---|---|
-| `hex.gd` | Static hex math: directions, distance, rotation, pixel conversion, `arc_cells()`, `is_on_bow_line()` |
+| `hex.gd` | Static hex math: directions, distance, rotation, pixel conversion, `arc_cells()`, `bow_points_toward()` (Crossing the T, v0.21) |
 | `card_db.gd` | Loads `data/cards.json`; `get_card(id)`, `steps_for(maneuver)`, `starter_deck()`, `market_deck()` |
 | `board.gd` | Loads `data/board.json` + `data/maps/<name>.json`; terrain queries, home edges, seat sets |
-| `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, coin, status effects |
+| `player_state.gd` | One admiral: hull, position, facing, deck/hand/discard, 3-slot plan, `played` (cards on the command mat this turn), coin, status effects |
 | `tick_resolver.gd` | `resolve_tick(match, tick) -> Array[events]`: the whole simultaneous-resolution rules |
 | `match.gd` | Setup, turn flow, player choices (Spy, Re-plan, Scrap), market, end of turn, victory; owns RNG, mines, market deck/row, history, the action log (`actions`, `from_actions`, `to_dict`) |
 
@@ -48,7 +48,7 @@ m.shopping_order()      # clockwise from m.first_buyer
 m.current_shopper()     # index or -1 when all done
 m.buy(i, row_index)     # returns "" or an error string
 m.finish_shopping(i)    # returns "" or an error (market phase only)
-m.end_turn()            # port repair, discard hand, pass First Buyer
+m.end_turn()            # clean-up: port repair, played cards + hand to discards, pass First Buyer
 m.is_over(); m.winners()
 
 # saving, replays, async play (see "Action log")
@@ -63,7 +63,9 @@ Match.to_json_safe(events)                  # Vector2i -> [q, r] etc., for sendi
 
 Refusals: `start_turn()`, `resolve_turn()` and `end_turn()` refuse with `push_error` and change nothing while placing, while choosing (`resolve_turn()` while answers are missing just returns `[]`, no error) and after the game is over; `resolve_turn()` also refuses in the market phase (the turn is already resolved). `submit_plan()` returns an error after the game is over, for a bad player index or for a slot that is not a String; `finish_shopping()` returns an error for a bad player index.
 
-State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
+State worth reading: `m.players[i]` (`hull`, `pos`, `facing`, `hand`, `discard`, `deck`, `plan`, `played`, `coin`, `status`, `alive`, `color`), `m.market_row`, `m.market_deck` (top = last element), `m.market_discard` (played market cards, shared; reshuffled into `market_deck` with `m.rng` when the deck runs out during a refill), `m.scrapped` (cards removed from the game by Refit), `m.mines`, `m.board`, `m.history` (all events, purchases and market reshuffles, in order). Since v0.19 there is no `m.removed`: played market cards are no longer removed from the game.
+
+**Played cards (v0.21).** When a tick resolves, each living player's card for that tick leaves `hand` and is appended to `players[i].played` (the command mat), in tick order. They stay there through the market phase. `end_turn()` (clean-up) then, for every player in seat order (sunk players included), moves `played` in order: starters to that player's `discard`, market cards to `m.market_discard`; after that the hand is discarded (so the discard gets played starters first, then the hand). Consequences: Boarding Party can never steal a card played this turn; this turn's played market cards are not in `m.market_discard` during shopping (a reshuffle while shopping doesn't include them); a sunk player's played market cards reach the market discard at the next clean-up, its played starters go to its out-of-game discard. If the game ends mid-turn, `played` is left as is. `winners()` returns sorted player indices.
 
 ## Placement
 
@@ -167,7 +169,7 @@ Example (2 players, map1, manual placement; card ids and hexes are illustrative)
 
 **Mid-game resume.** `from_actions(log, null, k)` stops after `k` entries and returns a live match in whatever phase that is (placement, planning with some plans in, a `CHOOSING` pause with some answers in, or the market part-way through shopping). It accepts the next input through the normal API or `apply_action()`, and continuing with the rest of the original log gives the identical final state. An async server stores the log; on each request it replays the log and applies the new input with `apply_action()` (on `""`, append the new last entry of `m.actions` to the stored log).
 
-**`to_dict()`** holds: `config`, `turn`, `phase` (int) and `phase_name`, `first_buyer`, `use_turn_limit`, `replayable`, `players` (`PlayerState.to_dict()`: index, color, hull, alive, pos, facing, deck/hand/discard in order, plan, coin_earned, coin, status with evade/slowed/head_of_steam), `market_deck` / `market_row` / `market_discard` (in order), `scrapped`, `mines` (Array of `{cell, armed, damage}` in insertion order), `placed`, `next_tick`, `choices` (the open choices **with** the private `seen` / `answer`), `shopping_done` (sorted player indices), `rng_seed` and `rng_state` (decimal Strings: 64-bit values don't survive JSON as numbers), `history` (JSON-safe) and `actions`. It holds every secret (decks, hands, plans, choices, RNG state): use it for comparisons, debugging and the server, never send it to a player.
+**`to_dict()`** holds: `config`, `turn`, `phase` (int) and `phase_name`, `first_buyer`, `use_turn_limit`, `replayable`, `players` (`PlayerState.to_dict()`: index, color, hull, alive, pos, facing, deck/hand/discard in order, plan, played, coin_earned, coin, status with evade/slowed/head_of_steam), `market_deck` / `market_row` / `market_discard` (in order), `scrapped`, `mines` (Array of `{cell, armed, damage}` in insertion order), `placed`, `next_tick`, `choices` (the open choices **with** the private `seen` / `answer`), `shopping_done` (sorted player indices), `rng_seed` and `rng_state` (decimal Strings: 64-bit values don't survive JSON as numbers), `history` (JSON-safe) and `actions`. It holds every secret (decks, hands, plans, choices, RNG state): use it for comparisons, debugging and the server, never send it to a player.
 
 ### Privacy of the log
 
@@ -191,14 +193,14 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 | type | fields | meaning |
 |---|---|---|
 | `reveal` | tick, player, card, drift | a card (or a drift) is revealed |
-| `move` | tick, player, path (Array of Vector2i), facing | the hexes the ship moved through, ending where it stops |
-| `collision` | players [a, b], cell | two ships collided (damage arrives in `damage`) |
+| `move` | tick, player, path (Array of Vector2i), facing | the hexes the ship moved through, ending where it stops; a successful current push is the last hex of the path (a blocked push adds nothing) |
+| `collision` | tick, players (sorted, 2 or more), cell, push | ships collided (damage arrives in `damage`). `push: false`: during movement; all `players` stopped short and `cell` is where the first of them tried to go. `push: true`: a current push was blocked by a ship or another push (v0.21); the pushed ships stay where they ended their move, and `cell` is the hex the first pushed ship was pushed toward. In a push collision a Ramming ship only deals ram damage to a ship in the hex ahead of its bow that it meets head-on (it is pushed bow-first into it, or that ship is pushed into it from there); others take 1. A Ramming ship that deals no ram damage in a collision takes the normal 1 (its once-per-tick self-damage only covers collisions where it rams). Chained pushes (A into B, B into C) form one collision |
 | `hit` | tick, source, target, amount, side ("port", "starboard", "board") | an attack landed (before brace/evade) |
-| `mine_hit` | player, cell | a ship hit an armed mine |
+| `mine_hit` | tick, player, cell | a ship hit an armed mine (while moving or when pushed into it) |
 | `damage` | tick, player, amount, hull | total damage taken this tick after brace/evade, and hull after repairs |
 | `sink` | tick, player | a Flagship sank |
 | `mine_placed` | tick, cell | a mine was laid (arms next tick) |
-| `steal` | player, from, card | Boarding Party took a card |
+| `steal` | tick, player, from, card | Boarding Party took a card (all steals of a tick are applied together, after every `hit`). One boarder's steals are emitted, and land on its discard, in clockwise seat order from the boarder (`posmod(from - player, n)`), so the last one is its new top card |
 | `needs_choice` | tick, player, kind ("spy", "replan", "scrap"), card | emitted by `Match` (not `TickResolver`) when a choice opens after this tick; `resolve_turn()` returns right after it |
 | `choice` | turn, tick, player, kind, answer, private_to | **private to `player`**: a completed choice, recorded for replays (first events of the continued `resolve_turn()`) |
 | `spy_look` | tick, player, target, card, drift, private_to | **private to `player`**: the enemy's planned card for the next tick (`""` / drift for an empty slot) |
@@ -239,5 +241,6 @@ Generated by `tools/asset_gen` and identical to the Tabletop Simulator kit:
 
 - `run_tests.gd`: headless runner for `tests/unit/test_*.gd`.
 - `test_case.gd`: base class with `check`, `check_eq`, and helpers `duel()` and `run_tick()` for single-tick scenarios on the blank map, and `random_answer()` for choices.
+- `unit/test_currents.gd`: simultaneous current pushes, push collisions and terrain in the pushed-into hex.
 - `unit/test_replay.gd`: random 2/3/6-player games (auto and manual placement, turn limit) replayed from their JSON round-tripped action log, mid-game resume, tampered logs, `to_dict()` JSON safety.
 - `sim.gd`: bot-vs-bot simulator printing JSON stats.

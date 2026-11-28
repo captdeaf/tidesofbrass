@@ -258,3 +258,44 @@ func test_smoke_and_zigzag_stack() -> bool:
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
 	check_eq(m.players[1].hull, 6, "both expired: full 4")
 	return true
+
+
+# ---------------------------------------------------------------- Chain Shot (v0.21)
+## Chain Shot makes every later maneuver Straight 1, turns included.
+
+func test_slowed_wheel_over_moves_straight_one_without_turning() -> bool:
+	var m = duel(Vector2i.ZERO, 0, FAR, 0)
+	m.players[0].status["slowed"] = true
+	run_tick(m, ["wheel_over__sp", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i(0, -1), "Straight 1")
+	check_eq(m.players[0].facing, 0, "no turn")
+	return true
+
+
+func test_slowed_feint_moves_straight_one_forward() -> bool:
+	var m = duel(Vector2i.ZERO, 0, FAR, 0)
+	m.players[0].status["slowed"] = true
+	run_tick(m, ["feint__rev", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i(0, -1), "forward, not back")
+	check_eq(m.players[0].facing, 0, "facing unchanged")
+	return true
+
+
+func test_slowed_slingshot_does_not_ride_the_current() -> bool:
+	var m = duel(Vector2i.ZERO, 0, FAR, 0)
+	m.board.terrain[Vector2i.ZERO] = {"kind": "current", "dir": 2}  # SE
+	m.players[0].status["slowed"] = true
+	run_tick(m, ["slingshot__cur", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i(0, -1), "Straight 1 north, no ride")
+	check_eq(m.players[0].facing, 0, "keeps its own facing")
+	return true
+
+
+func test_slowed_turning_card_with_head_of_steam() -> bool:
+	var m = duel(Vector2i.ZERO, 0, FAR, 0)
+	m.players[0].status["slowed"] = true
+	m.players[0].status["head_of_steam"] = 1
+	run_tick(m, ["hard_to_port__hp2", "heave_to__hold"])
+	check_eq(m.players[0].pos, Vector2i(0, -2), "Straight 1 plus the bonus hex, no turn")
+	check_eq(m.players[0].facing, 0, "no turn")
+	return true
