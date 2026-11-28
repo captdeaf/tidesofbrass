@@ -7,8 +7,9 @@ extends Control
 ##     body     shopping order (First Buyer token, done / shopping / waiting)
 ##              and the buys of this turn | 5 row slots (card, Buy button;
 ##              dimmed with the reason when unaffordable; empty slots) |
-##              the shopper's discard pile (bought cards fly there; click
-##              it to look through the whole pile: discard_requested(i)),
+##              the shopper's hand (rules v0.26: bought cards go straight
+##              to the hand and fly there; shows the last card the shopper
+##              bought this turn and the public hand size),
 ##              feedback / error text, Done shopping
 ##   Tab "Market (M)" (bottom left) when the drawer is closed: browse the row
 ##     and the market discard at any time (view only).
@@ -23,10 +24,7 @@ extends Control
 ## number of times) then controller.finish_shopping(i). Reads the match only
 ## (public fields: market_row, market_deck, market_discard, coin,
 ## first_buyer, shopping_order(), current_shopper()) and the shopper's
-## discard from player_view(shopper). Never mutates it.
-
-## Click on the shopper's discard pile: the DiscardBrowser opens it.
-signal discard_requested(player: int)
+## public hand_size from player_view(-1). Never mutates it.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
@@ -226,7 +224,7 @@ func _build_drawer() -> void:
 	_row.add_theme_constant_override("separation", SLOT_SEP)
 	_body.add_child(_row)
 
-	# Right: the shopper's discard pile, feedback, Done.
+	# Right: the shopper's hand (where bought cards go), feedback, Done.
 	var right := VBoxContainer.new()
 	right.custom_minimum_size = Vector2(SIDE_W, 0)
 	right.add_theme_constant_override("separation", 6)
@@ -240,8 +238,6 @@ func _build_drawer() -> void:
 	_pile = CardView.make("", PILE_W)
 	_pile.name = "Pile"
 	_pile.mouse_filter = Control.MOUSE_FILTER_STOP
-	_pile.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_pile.gui_input.connect(_on_pile_input)
 	_pile.mouse_entered.connect(_on_pile_hover)
 	_pile.mouse_exited.connect(_hide_zoom)
 	ph.add_child(_pile)
@@ -599,7 +595,7 @@ func _fill_row() -> void:
 			b.disabled = true
 		elif afford:
 			b.text = "Buy: %d coin" % cost
-			b.tooltip_text = "Buy %s for %d coin (goes to your discard pile)" % [_card_name(id), cost]
+			b.tooltip_text = "Buy %s for %d coin (goes to your hand)" % [_card_name(id), cost]
 		else:
 			b.text = _buy_error_text(why, cost, coin)
 			b.tooltip_text = "%s (costs %d coin; %s has %d)" % [why, cost, controller.player_name(shopper), coin]
@@ -642,23 +638,30 @@ func _empty_slot(sz: Vector2) -> Control:
 func _fill_pile() -> void:
 	if _flying > 0:
 		return  # updated when the flying card lands
-	var m = controller.m
 	if shopper < 0:
-		_pile_title.text = "Market cards bought go to the buyer's discard pile."
+		_pile_title.text = "Market cards bought go straight to the buyer's hand."
 		_pile_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_pile.visible = false
 		_pile_count.text = ""
 		return
 	_pile_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_pile.visible = true
-	# Every discard pile is public (rules v0.24, player_view players[i].discard).
-	var p: Dictionary = m.player_view(shopper)["players"][shopper]
-	var pile: Array = p.get("discard", [])
-	_pile_title.text = "%s's discard pile" % p["color"]
-	_pile.card_id = str(pile[pile.size() - 1]) if not pile.is_empty() and pile[-1] != null else ""
-	_pile.tooltip_text = ""
-	_pile_count.text = "%d card%s
-(click to look through)" % [pile.size(), "" if pile.size() == 1 else "s"]
+	# Rules v0.26: bought cards go to the hand. Hands are hidden but their
+	# size is public, and so is every purchase: show the shopper's last buy
+	# this turn (or a card back) and the hand size.
+	var p: Dictionary = controller.m.player_view(-1)["players"][shopper]
+	var last := ""
+	var bought := 0
+	for e in _turn_buys:
+		if str(e.get("type", "")) == "buy" and int(e.get("player", -1)) == shopper:
+			last = str(e["card"])
+			bought += 1
+	_pile_title.text = "%s's hand" % p["color"]
+	_pile.card_id = last
+	_pile.tooltip_text = ("Last bought: %s" % _card_name(last)) if last != "" else "Bought cards go to the hand"
+	var n := int(p.get("hand_size", 0))
+	_pile_count.text = "%d card%s in hand\n%s" % [n, "" if n == 1 else "s",
+		"bought %d this turn" % bought if bought > 0 else "Bought cards go here"]
 
 
 # ---------------------------------------------------------------- buying
@@ -767,14 +770,6 @@ func _on_dim_input(e: InputEvent) -> void:
 func _on_pile_hover() -> void:
 	if _pile.card_id != "":
 		_show_zoom(_pile.card_id, _pile)
-
-
-func _on_pile_input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and shopper >= 0:
-		_hide_zoom()
-		discard_requested.emit(shopper)
-		if is_inside_tree():
-			accept_event()
 
 
 func _close_discard() -> void:

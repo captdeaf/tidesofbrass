@@ -145,7 +145,7 @@ func _sub(ms: Dictionary, arr: Array) -> Dictionary:
 func _all_market_cards(m) -> Dictionary:
 	var all: Array = m.market_deck + m.market_row + m.market_discard + m.scrapped
 	for p in m.players:
-		all += p.deck + p.hand + p.discard + p.played
+		all += p.hand + p.played
 	var out := {}
 	for id in all:
 		if m.db.is_market_card(id):
@@ -221,8 +221,7 @@ func test_mutating_clone_leaves_original_unchanged() -> bool:
 		# Edit everything reachable by hand...
 		for p in c.players:
 			p.hand.append("x")
-			p.deck.clear()
-			p.discard.append("y")
+			p.hand.pop_front()
 			p.plan[0] = "z"
 			p.played.append("w")
 			p.status["evade"] = [9]
@@ -281,9 +280,9 @@ func test_holdings_track_buys() -> bool:
 	var m = Match.create(2, "blank", 5)
 	m.start_turn()
 	var start: Array = m.public_holdings(1)
-	check_eq(start[0]["known_cards"], _ms(m.db.starter_deck()), "starts with the starter deck")
+	check_eq(start[0]["known_cards"], _ms(m.db.starter_hand()), "starts with the 6 starters")
 	check_eq(start[0]["unknown_removed"], 0, "nothing scrapped")
-	check_eq(start[0]["hidden_count"], 10, "all 10 hidden")
+	check_eq(start[0]["hidden_count"], 6, "all 6 in the hidden hand")
 	m.submit_plan(0, ["", "", ""])
 	m.submit_plan(1, ["", "", ""])
 	m.resolve_turn()
@@ -292,12 +291,12 @@ func test_holdings_track_buys() -> bool:
 	var id: String = m.market_row[0]
 	check_eq(m.buy(shopper, 0), "", "buy")
 	var h: Dictionary = m.public_holdings(1 - shopper)[shopper]
-	var want := _ms(m.db.starter_deck())
+	var want := _ms(m.db.starter_hand())
 	want[id] = 1
 	check_eq(h["known_cards"], want, "bought card is known")
-	check_eq(h["discard"], [id], "and public on the discard")
-	check_eq(h["discard_top"], id, "top")
-	check_eq(h["hidden"], _ms(m.db.starter_deck()), "hand and deck are the starters")
+	check_eq(h["hidden"], want, "it went into the (hidden) hand")
+	check_eq(h["hand_size"], 7, "hand size grows")
+	check(not h.has("discard") and not h.has("deck_size"), "no discard or deck fields (rules v0.26)")
 	return true
 
 
@@ -318,7 +317,7 @@ func test_holdings_track_plays_and_clean_up() -> bool:
 	check_eq(h["played"], [MARKET_CARD, A], "played cards on the mat")
 	check_eq(h["known_cards"], base, "still owned during the turn")
 	check(not h["hidden"].has(MARKET_CARD), "a played card is not hidden")
-	check_eq(h["hidden_count"], 3 + p.deck.size(), "B, C, D in hand + deck")
+	check_eq(h["hidden_count"], 3, "B, C, D in hand")
 	m.finish_shopping(m.current_shopper())
 	m.finish_shopping(m.current_shopper())
 	m.end_turn()
@@ -327,13 +326,12 @@ func test_holdings_track_plays_and_clean_up() -> bool:
 	want.erase(MARKET_CARD)
 	check_eq(h["known_cards"], want, "played market card left at clean-up")
 	check(m.market_discard.has(MARKET_CARD), "to the market discard")
-	# Discard: played starter A, then the hand B, C, D, all face up (v0.24).
-	check_eq(p.discard, [A, B, C, D], "real discard")
-	check_eq(h["discard"], [A, B, C, D], "the enemy sees the whole discard")
-	check_eq(h["hidden"], _sub(base, [MARKET_CARD, A, B, C, D]), "discarded cards are not hidden")
-	check_eq(h["hidden_count"], p.deck.size(), "only the deck is hidden")
+	# Rules v0.26: the played starter A returns to the hand; B, C, D stay.
+	check_eq(p.hand, [B, C, D, A], "real hand")
+	check_eq(h["hidden"], want, "everything owned is in the hidden hand")
+	check_eq(h["hidden_count"], 4, "hand size")
 	var me: Dictionary = m.public_holdings(0)[0]
-	check_eq(me["discard"], [A, B, C, D], "own discard in order")
+	check_eq(me["hand"], [B, C, D, A], "own hand exact")
 	return true
 
 
@@ -343,23 +341,22 @@ func test_holdings_track_steals() -> bool:
 	m.market_row.erase(BOARD)
 	m.market_deck.erase(BOARD)
 	m.players[0].hand = [BOARD, A, B, C, D]
-	m.players[1].discard_add(C)
-	m.players[1].discard_add(E)
-	m.players[1].discard_add(B)               # B on top
+	m.market_row.erase(MARKET_CARD)
+	m.market_deck.erase(MARKET_CARD)
+	m.players[1].hand.append(MARKET_CARD)     # the only market card it holds
 	var h0: Dictionary = m.public_holdings(1)[0]["known_cards"].duplicate()
 	var h1: Dictionary = m.public_holdings(0)[1]["known_cards"].duplicate()
-	check_eq(m.public_holdings(0)[1]["discard"], [C, E, B], "the whole discard is public")
 	m.submit_plan(0, [BOARD, "", ""])
 	m.submit_plan(1, ["", "", ""])
 	m.resolve_turn()
 	var after0: Dictionary = m.public_holdings(1)[0]
 	var after1: Dictionary = m.public_holdings(0)[1]
-	h0[B] = int(h0.get(B, 0)) + 1
-	Match._take(h1, B)
+	h0[MARKET_CARD] = 1
+	Match._take(h1, MARKET_CARD)
 	check_eq(after0["known_cards"], h0, "thief gains the stolen card")
 	check_eq(after1["known_cards"], h1, "victim loses it")
-	check_eq(after0["discard_top"], B, "on the thief's discard")
-	check_eq(after1["discard"], [C, E], "victim's discard after the steal")
+	check(after0["hidden"].has(MARKET_CARD), "into the thief's hand")
+	check_eq(after1["hand_size"], 6, "victim keeps its 6 starters")
 	return true
 
 
@@ -381,7 +378,7 @@ func test_holdings_track_scraps() -> bool:
 	check_eq(seen_by_1["known_cards"], base, "the enemy can't tell which card went")
 	check_eq(seen_by_1["unknown_removed"], 1, "but knows one did")
 	check(seen_by_1["hidden"].has(C), "C is still a candidate for the enemy")
-	check_eq(seen_by_1["hidden_count"], 3 + m.players[0].deck.size(), "A, B, D in hand + deck")
+	check_eq(seen_by_1["hidden_count"], 3, "A, B, D in hand")
 	var own: Dictionary = m.public_holdings(0)[0]
 	var want: Dictionary = base.duplicate()
 	Match._take(want, C)
@@ -405,13 +402,13 @@ func test_holdings_add_up_in_random_games() -> bool:
 						total += int(h["hidden"][id])
 					check_eq(total, int(h["hidden_count"]) + int(h["unknown_removed"]),
 						"n%d s%d v%d p%d: candidates = hidden + unknown scraps" % [n, s, viewer, h["player"]])
-					var size_sum: int = h["hand_size"] + h["deck_size"] + h["discard_size"] + h["played"].size()
+					var size_sum: int = h["hand_size"] + h["played"].size()
 					var known := 0
 					for id in h["known_cards"]:
 						known += int(h["known_cards"][id])
 					check_eq(known - int(h["unknown_removed"]), size_sum, "holdings match card counts")
-					check_eq(h["discard"], m.players[h["player"]].discard, "the whole discard is public")
-					check_eq(h["hidden_count"], h["hand_size"] + h["deck_size"], "hidden = hand + deck")
+					check_eq(h["hidden_count"], h["hand_size"], "hidden = the hand")
+					check_eq(h["hand_size"], m.players[h["player"]].hand.size(), "hand size is real")
 	return true
 
 
@@ -420,32 +417,21 @@ func test_holdings_add_up_in_random_games() -> bool:
 func test_clone_for_redeals_opponent_hand_consistently() -> bool:
 	var m = Match.create(2, "map1", 9)
 	m.start_turn()
-	var real: Array = m.players[1].hand.duplicate()
-	real.sort()
-	var differs := 0
 	for s in range(40):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = s
 		var c = m.clone_for(0, rng)
 		var q = c.players[1]
-		check_eq(q.hand.size(), 5, "hand size kept")
-		check_eq(q.deck.size(), 5, "deck size kept")
-		check_eq(_ms(q.hand + q.deck), _ms(m.db.starter_deck()), "only starter cards")
+		check_eq(q.hand.size(), 6, "hand size kept")
+		# No scraps yet: public info pins the hand down (the 6 starters).
+		check_eq(_ms(q.hand), _ms(m.db.starter_hand()), "only starter cards")
 		check_eq(q.plan, ["", "", ""], "enemy plan not submitted")
-		var h: Array = q.hand.duplicate()
-		h.sort()
-		if h != real:
-			differs += 1
 		check_eq(c.players[0].hand, m.players[0].hand, "viewer's hand exact")
-	check(differs >= 20, "sampled hands usually differ from the real one (%d / 40)" % differs)
 	return true
 
 
 func test_clone_for_respects_holdings_in_random_games() -> bool:
-	var in_hand := 0
-	var not_in_hand := 0
 	var scrap_cases := 0
-	var nonempty_discards := 0
 	for n in [2, 3, 6]:
 		for s in range(1, 9):
 			var m = _game(n, s, 5)
@@ -469,22 +455,16 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 					for p in c.players:
 						var o = m.players[p.index]
 						var h: Dictionary = hold[p.index]
-						check_eq([p.hand.size(), p.deck.size(), p.discard.size()],
-							[o.hand.size(), o.deck.size(), o.discard.size()], "sizes kept")
+						check_eq(p.hand.size(), o.hand.size(), "hand size kept")
 						check_eq(p.played, o.played, "mat kept")
 						check_eq([p.hull, p.pos, p.facing, p.status, p.alive, p.coin],
 							[o.hull, o.pos, o.facing, o.status, o.alive, o.coin], "public state kept")
 						if p.index == viewer:
 							check_eq(p.hand, o.hand, "own hand exact")
-							check_eq(p.discard, o.discard, "own discard exact")
 							check_eq(p.plan, o.plan, "own plan exact")
-							check_eq(_ms(p.deck), _ms(o.deck), "own deck contents exact")
 							continue
-						check_eq(p.discard, o.discard, "n%d s%d: discard kept exactly (public)" % [n, s])
-						if not o.discard.is_empty():
-							nonempty_discards += 1
-						# The redealt hidden cards (hand + deck) come from the candidates.
-						var hidden_now: Array = p.hand + p.deck
+						# The redealt hand comes from the candidates.
+						var hidden_now: Array = p.hand
 						var cand: Dictionary = h["hidden"].duplicate()
 						for id in hidden_now:
 							check(Match._take(cand, id), "n%d s%d: %s is a candidate" % [n, s, id])
@@ -495,19 +475,8 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 						if int(h["unknown_removed"]) > 0:
 							scrap_cases += 1
 						check_eq(p.plan, ["", "", ""], "enemy plans empty while planning")
-						# A market card hidden somewhere: sometimes sampled into the hand.
-						for id in h["hidden"]:
-							if m.db.is_market_card(id) and h["hidden_count"] > p.hand.size():
-								if id in p.hand:
-									in_hand += 1
-								else:
-									not_in_hand += 1
-								break
 			check_eq(m.to_dict(), before, "n%d s%d: original unchanged (rng included)" % [n, s])
 	check(scrap_cases > 0, "covers secret scraps (%d)" % scrap_cases)
-	check(nonempty_discards > 0, "covers non-empty enemy discards (%d)" % nonempty_discards)
-	check(in_hand > 0 and not_in_hand > 0, "hidden market cards land in and out of the hand (%d / %d)" % [
-		in_hand, not_in_hand])
 	return true
 
 
@@ -584,17 +553,14 @@ func test_clone_for_while_choosing_keeps_spy_look() -> bool:
 	return true
 
 
-func test_clone_for_reshuffles_own_deck_order_only() -> bool:
+## Rules v0.26: the viewer's own hand is copied exactly (order included).
+func test_clone_for_keeps_own_hand_exactly() -> bool:
 	var m = _game(2, 3, 2)
-	var orders := {}
-	for s in range(20):
+	for s in range(10):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = s
 		var c = m.clone_for(0, rng)
-		check_eq(_ms(c.players[0].deck), _ms(m.players[0].deck), "own deck contents")
-		orders[str(c.players[0].deck)] = true
-	if m.players[0].deck.size() >= 3:
-		check(orders.size() >= 2, "own deck order is resampled")
+		check_eq(c.players[0].hand, m.players[0].hand, "own hand exact")
 	return true
 
 
@@ -657,27 +623,45 @@ func test_simulate_turn_summary_and_errors() -> bool:
 	return true
 
 
-## Rules v0.24: discards are public, so clone_for() never redeals them: every
-## player's discard is copied exactly (order included), for every viewer.
-func test_clone_for_keeps_discards_exactly() -> bool:
-	var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
+## Rules v0.26: the only hidden cards are other players' hands, and the only
+## thing public info can't pin down is which card a Refit scrapped. The clone
+## must sample that, never copy the real hand: over many rngs the enemy's
+## redealt hand sometimes holds the card it really scrapped and sometimes
+## lacks a card it really holds.
+func test_clone_for_never_exposes_real_hidden_hand() -> bool:
+	var m = Match.create(2, "blank", 5)
+	m.place(0, Vector2i(-4, 2), 0)
+	m.place(1, Vector2i(4, -2), 0)
 	m.start_turn()
-	m.players[1].discard = [C, E, B, A]
-	m.players[0].discard = [D, B]
-	# Keep the card counts consistent: these cards leave the decks.
-	for id in [C, E, B, A]:
-		m.players[1].deck.erase(id)
-	for id in [D, B]:
-		m.players[0].deck.erase(id)
-	for viewer in [0, 1, -1]:
-		for s in range(10):
-			var rng := RandomNumberGenerator.new()
-			rng.seed = s
-			var c = m.clone_for(viewer, rng)
-			check_eq(c.players[1].discard, [C, E, B, A], "v%d s%d: p1 discard exact" % [viewer, s])
-			check_eq(c.players[0].discard, [D, B], "v%d s%d: p0 discard exact" % [viewer, s])
-			var h: Dictionary = m.public_holdings(viewer)[1]
-			check_eq(h["discard"], [C, E, B, A], "holdings list the whole discard")
-			check_eq(h["hidden_count"], m.players[1].hand.size() + m.players[1].deck.size(),
-				"only hand and deck are hidden")
+	for id in [SCRAP, MARKET_CARD, BOARD]:
+		m.market_row.erase(id)
+		m.market_deck.erase(id)
+	m.players[1].hand = [SCRAP, MARKET_CARD, BOARD, A, B]
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, [SCRAP, "", ""])
+	m.resolve_turn()
+	check_eq(m.answer_choice(1, {"card": MARKET_CARD}), "", "p1 scraps a market card in secret")
+	m.resolve_turn()
+	var real: Array = m.players[1].hand.duplicate()
+	check_eq(_ms(real), _ms([BOARD, A, B]), "real hand")
+	var with_scrapped := 0
+	var missing_real := 0
+	for s in range(40):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		var c = m.clone_for(0, rng)
+		var q = c.players[1]
+		check_eq(q.hand.size(), 3, "hand size kept")
+		for id in q.hand:
+			check(id in [MARKET_CARD, BOARD, A, B], "%s is a public candidate" % id)
+		if MARKET_CARD in q.hand:
+			with_scrapped += 1
+		for id in real:
+			if not (id in q.hand):
+				missing_real += 1
+				break
+	check(with_scrapped > 0, "the clone sometimes holds the card really scrapped (%d / 40)" % with_scrapped)
+	check(missing_real > 0, "the clone sometimes lacks a card really held (%d / 40)" % missing_real)
+	var own = m.clone_for(1, RandomNumberGenerator.new())
+	check_eq(own.players[1].hand, real, "the owner's own clone is exact")
 	return true

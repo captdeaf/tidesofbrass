@@ -46,11 +46,11 @@ must stay last (no panel calls `move_to_front()`).
 |---|---|
 | Board (any time) | right / middle drag or WASD / arrows pan, wheel zooms toward the cursor, F or Home resets the view |
 | Placement | click a highlighted hex, Q / E (or wheel over a legal hex, or the compass) turn, Enter confirms |
-| Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards, "Your deck (N)" / "Your discard (N)" (Esc closes the browser) |
+| Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards; with a big hand the hand grid scrolls (wheel) |
 | Spy result | "Got it" (ignores clicks in the first 0.6 s, so a double-click on "Look" can't skip the result) |
 | Playback (while it plays) | 1 / 2 / 3 = speed 1x / 2x / Instant, P = pause each tick on/off, Space = Continue (next tick), Enter = skip the rest of the turn |
-| Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser; click the shopper's discard pile to look through it |
-| Any player's discard (any time) | click "Discard N" in a player strip (top left) or "Discard (N)" on the end screen; tabs switch player, Esc / Close / click outside closes |
+| Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
+| Another player's cards (any time) | hover "Known N" in a player strip (top left) or the "N cards" cell on the end screen: the cards they are publicly known to own |
 | Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
 
 ## The controller seam (`game/game_controller.gd`)
@@ -162,15 +162,16 @@ slot to target it, click a hand card to fill the target (or the first empty
 slot), click / right-click a planned card to take it back. Hover shows the card
 large. "Lock in" asks to confirm if a slot is empty (drift Straight 1); the
 `submit_plan` error, if any, is shown in red. "Hide cards" folds the tray.
-"Your deck (N)" opens a card browser with the deck's contents **sorted by card
-name** (`player_view(i).me.deck_cards`, never draw order); "Your discard (N)"
-shows the whole discard pile in order (`me.discard`, top card last and
-outlined). Other players' discards (all public since rules v0.24) open from the
-HUD (see "Discard browser" below). Both read
-only `m.player_view(player)`, open only while that player's plan request is
-open (`toggle_pile()` refuses otherwise), and are closed and freed on
-`request_closed("plan")` and when the tray is folded. Readable for tests:
-`pile_shown` (`""` / `"deck"` / `"discard"`), `pile_cards`.
+Rules v0.26: there is no player deck, draw or discard; every card a player owns
+is in the hand (6 starters plus purchases), so the hand is a grid sized by
+`_layout_hand()` (maths in `common/hand_grid.gd`): one row of full-size cards
+(130 px) while they fit beside the slots, then smaller cards (down to 84 px) in
+more rows, using at most 30% of the window height, then a vertical scroll bar.
+The size is worked out for the whole hand, so it doesn't change while cards move
+to the slots, and is redone when the window resizes. The info line reads
+"Hull N   Hand N   Coin N" from `player_view(i)`. Readable for tests:
+`hand_card` (card size), `hand_columns`, `viewport_override` (lay out for a given
+window size). The choice panel's Change Orders and Refit hands use the same grid.
 
 **Placement** (`placement/placement_panel.gd`, bottom-right box). Legal hexes
 highlighted; hovering one shows the ghost; left-click picks it. Facing: Q / E,
@@ -251,32 +252,20 @@ never the already resolved match.
 ## HUD (`hud/`, U6)
 
 `hud.gd` reads the match **only** through `m.player_view(-1)` (or the controller's
-`playback_view`, itself a `player_view(-1)`), so no hand, plan or deck order can
+`playback_view`, itself a `player_view(-1)`), so no hand or plan can
 leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
-per player (seat kind "Human" / "Hard bot", hull pips, coin and card counts,
+per player (seat kind "Human" / "Hard bot", hull pips, "Coin N   Hand N" (the
+public hand size), a "Known N" chip whose tooltip lists the cards that player is
+publicly known to own (`known_cards`: starters + buys + steals - played market
+cards, market cards first; "+N unknown" when `unknown_removed` > 0, i.e. N of
+them were scrapped and which is hidden),
 status chips, First Buyer, activity or an animated "Thinking..." while its bot
 thinks, which slots hold a card). Top-right: `event_log.gd` (public events incl.
-`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card"). Unknown event types are skipped. Under the phase line: "Cards scrapped (Refit): N"
+`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card",
+`steal` "Red boards Blue and takes Grapeshot": steals are public since v0.26). Unknown event types are skipped. Under the phase line: "Cards scrapped (Refit): N"
 (`scrapped_count`) once any card was scrapped.
-`end_screen.gd`: results, Rematch, Main menu, and a "Discard (N)" button per player.
-
-## Discard browser (`hud/discard_browser.gd`, scene `scenes/game/discard_browser.tscn`)
-
-Rules v0.24: every player's discard pile is public and face up; anyone may look
-through anyone's discard at any time. Opened by clicking "Discard N" in a HUD
-player strip, a player's "Discard (N)" on the end screen, or the shopper's pile
-in the market drawer (all emit `discard_requested(i)`; the browser's `setup()`
-connects every sibling under `UI/Root` that has that signal). A modal with a tab
-per player ("Red (7)"), the cards top first (outlined, captioned "Top") down to
-the bottom card, hover to zoom; Esc / Close / click outside closes it, and it
-closes when a handoff cover goes up. Works in every phase and on the end screen.
-Reads only `player_view(viewer)["players"][j]["discard"]`, where the viewer is the
-human being served now (planning / choosing / shopping / placing seat, or the
-only human), else -1; during playback it reads `controller.playback_view` (the
-view from before the events) so steals aren't spoiled. Never reads hands, decks
-or deck order. Readable for tests: `shown_player`, `shown_cards` (bottom to
-top), `shown_viewer`, `drawn_ids()` (top first). It sits after `MarketPanel` and
-before `HandoffScreen` in `UI/Root`.
+`end_screen.gd`: results, Rematch, Main menu, and each player's hand size
+(hover for their known cards).
 
 ## Market (`market/market_panel.gd`, U5)
 
@@ -284,6 +273,9 @@ Bottom drawer while a human shops (M folds it), "Market (M)" tab to browse at an
 time, market discard browser (Esc closes), toasts for bot purchases and
 reshuffles. Answers with `buy` / `finish_shopping`. Whether a row card can be
 bought (enabled or dimmed) and the reason shown come from `m.buy_error(i, row)`.
+Bought cards go straight to the buyer's hand (v0.26): they fly to the "<Color>'s
+hand" box on the right, which shows the shopper's last buy this turn and the
+public hand size.
 
 ## Board view and camera (`board/`)
 
@@ -330,7 +322,9 @@ panels and the plan preview, outside the scene tree (a stub board view). It
 checks the request order (handoff, plan, Spy look / swap / result and its
 acknowledgement), that panels drop private data on close, that no event with
 `private_to` reaches `events_logged` / `playback_requested`, the HUD's
-pre-playback hulls, game over in tick 2, the placement abort, the deck /
-discard browser, and full hot-seat games (2, 3 and 6 seats, mixed and
+pre-playback hulls, game over in tick 2, the placement abort, the hand grid
+(every owned card shown, 15 cards at 1920x1080 and 1600x900, 59 cards scroll),
+strips showing hand size and only public known cards, the steal log line, and
+full hot-seat games (every plan checks the panel shows the whole hand) (2, 3 and 6 seats, mixed and
 all-human) to game over with a replay check. The placement abort test prints
 one expected `push_error`.

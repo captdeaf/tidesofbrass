@@ -1,5 +1,11 @@
 extends "res://tests/test_case.gd"
 
+const STARTERS := ["full_ahead__s2", "bear_to_port__gp", "bear_to_starboard__gs",
+	"come_about_port__hp", "come_about_starboard__hs", "heave_to__hold"]
+const M1 := "full_steam__s3"
+const M2 := "raking_pass_port__gp"
+const M3 := "smoke_screen__gp"
+
 
 func test_broadside_hits_ship_in_arc() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, -1), 0)
@@ -62,13 +68,85 @@ func test_ramming_speed() -> bool:
 	return true
 
 
+## Rules v0.26: Boarding Party deals 1 and takes a random MARKET card from
+## the victim's hand into the boarder's hand; starters are never taken.
 func test_boarding_party_damages_and_steals() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
-	m.players[1].discard = ["bear_to_port__gp"]
-	run_tick(m, ["boarding_party__gp", "heave_to__hold"])
+	m.players[0].hand = []
+	m.players[1].hand = STARTERS + [M1]
+	var events := run_tick(m, ["boarding_party__gp", "heave_to__hold"])
 	check_eq(m.players[1].hull, 7, "1 damage")
-	check(m.players[0].discard.has("bear_to_port__gp"), "card stolen")
-	check(m.players[1].discard.is_empty(), "victim lost it")
+	check_eq(m.players[0].hand, [M1], "the market card is stolen into the boarder's hand")
+	check_eq(m.players[1].hand, STARTERS, "victim keeps every starter")
+	var st: Array = events.filter(func(e): return e["type"] == "steal")
+	check_eq(st, [{"type": "steal", "tick": 0, "player": 0, "from": 1, "card": M1}], "public steal event")
+	check(not st[0].has("private_to"), "the stolen card is revealed to everyone")
+	return true
+
+
+## Nothing to steal: a hand of only starters loses nothing (the damage still lands).
+func test_boarding_party_steals_nothing_from_starters_only() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
+	m.players[0].hand = []
+	m.players[1].hand = STARTERS.duplicate()
+	var events := run_tick(m, ["boarding_party__gp", "heave_to__hold"])
+	check_eq(m.players[1].hull, 7, "1 damage")
+	check_eq(m.players[1].hand, STARTERS, "no starter taken")
+	check(m.players[0].hand.is_empty(), "boarder got nothing")
+	check(not events.any(func(e): return e["type"] == "steal"), "no steal event")
+	return true
+
+
+## The pick is random among the victim's market cards (Match.rng), never a
+## starter, and the same seed always picks the same card.
+func test_boarding_steal_is_random_market_card_and_deterministic() -> bool:
+	var picks := {}
+	for sd in range(1, 30):
+		var got := []
+		for _rep in range(2):
+			var m = Match.create(2, "blank", sd)
+			m.place(0, Vector2i.ZERO, 0)
+			m.place(1, Vector2i(1, -1), 0)
+			m.players[0].hand = []
+			m.players[1].hand = STARTERS + [M1, M2, M3]
+			run_tick(m, ["boarding_party__gp", "heave_to__hold"])
+			check_eq(m.players[0].hand.size(), 1, "exactly one card stolen")
+			var card: String = m.players[0].hand[0]
+			check(card in [M1, M2, M3], "a market card (%s)" % card)
+			check_eq(m.players[1].hand.size(), 8, "victim lost one card")
+			for id in STARTERS:
+				check(id in m.players[1].hand, "starter %s kept" % id)
+			got.append(card)
+		check_eq(got[0], got[1], "seed %d: same pick" % sd)
+		picks[got[0]] = true
+	check_eq(picks.size(), 3, "every market card can be picked (%s)" % str(picks.keys()))
+	return true
+
+
+## Cards face down in this or a later slot are on the command mat: they
+## can't be stolen, even market cards.
+func test_boarding_cannot_steal_planned_cards() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
+	m.players[0].hand = []
+	m.players[1].hand = STARTERS + [M1, M2]
+	m.players[0].plan = ["boarding_party__gp", "", ""]
+	m.players[1].plan = ["heave_to__hold", M1, ""]   # M1 face down for tick 2
+	TickResolver.resolve_tick(m, 0)
+	check_eq(m.players[0].hand, [M2], "only the market card in hand can be taken")
+	return true
+
+
+## Two ships boarding each other: both steals use the hands as they were
+## before either card moved.
+func test_boarding_parties_steal_simultaneously() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(1, 0), 0)
+	m.players[0].hand = [M1]
+	m.players[1].hand = [M2]
+	run_tick(m, ["boarding_party__gp", "boarding_party__gs"])  # end (0,-1) and (1,-1): adjacent
+	check_eq(m.players[0].hand, [M2], "p0 took p1's card")
+	check_eq(m.players[1].hand, [M1], "p1 took p0's card (not its own back)")
+	check_eq(m.players[0].hull, 7, "p0 boarded")
+	check_eq(m.players[1].hull, 7, "p1 boarded")
 	return true
 
 
@@ -94,48 +172,112 @@ func test_both_ships_fire_even_if_sinking() -> bool:
 	return true
 
 
-## Fix 4: Boarding Party steals are simultaneous: both top cards are read
-## before either moves, so two ships boarding each other swap them.
-func test_boarding_parties_steal_simultaneously() -> bool:
-	var m = duel(Vector2i.ZERO, 0, Vector2i(1, 0), 0)
-	m.players[0].discard = ["full_ahead__s2"]
-	m.players[1].discard = ["heave_to__hold"]
-	run_tick(m, ["boarding_party__gp", "boarding_party__gs"])  # end (0,-1) and (1,-1): adjacent
-	check_eq(m.players[0].discard, ["heave_to__hold"], "p0 took p1's top card")
-	check_eq(m.players[1].discard, ["full_ahead__s2"], "p1 took p0's top card")
-	check_eq(m.players[0].hull, 7, "p0 boarded")
-	check_eq(m.players[1].hull, 7, "p1 boarded")
-	return true
-
-
 ## Ruling A3: next to two enemies, Boarding Party damages and steals from both.
 func test_boarding_party_hits_every_adjacent_enemy() -> bool:
 	var m = Match.create(3, "blank", 7)
 	m.place(0, Vector2i.ZERO, 0)        # Gentle Port -> (0,-1)
 	m.place(1, Vector2i(-1, -1), 0)
 	m.place(2, Vector2i(1, -2), 0)
-	m.players[1].discard = ["heave_to__hold"]
-	m.players[2].discard = ["full_ahead__s2"]
+	m.players[0].hand = []
+	m.players[1].hand = [M1]
+	m.players[2].hand = [M2]
 	var events := run_tick(m, ["boarding_party__gp", "heave_to__hold", "heave_to__hold"])
 	check_eq(m.players[1].hull, 7, "p1 boarded")
 	check_eq(m.players[2].hull, 7, "p2 boarded")
-	check_eq(m.players[0].discard, ["heave_to__hold", "full_ahead__s2"], "one card from each, clockwise from the boarder")
+	check_eq(m.players[0].hand, [M1, M2], "one card from each, victims in seat order")
 	check_eq(events.filter(func(e): return e["type"] == "steal").size(), 2, "two steal events")
 	return true
 
 
-## Two Boarding Parties stealing from the same ship in one tick: the card stays.
-func test_two_boarders_on_one_ship_steal_nothing() -> bool:
-	var m = Match.create(3, "blank", 7)
+## Two boarders, one market card in the victim's hand: it stays (rules v0.26).
+func test_two_boarders_one_card_steal_nothing() -> bool:
+	var m = _two_boarders(STARTERS + [M1])
+	check_eq(m.players[0].hull, 6, "boarded twice")
+	check_eq(m.players[0].hand, STARTERS + [M1], "contested card stays")
+	check(m.players[1].hand.is_empty() and m.players[2].hand.is_empty(), "neither boarder gets it")
+	return true
+
+
+## Two boarders, two market cards: each boarder gets a different one.
+func test_two_boarders_two_cards_each_get_one() -> bool:
+	var seen := {}
+	for sd in range(1, 20):
+		var m = _two_boarders(STARTERS + [M1, M2], sd)
+		check_eq(m.players[0].hand, STARTERS, "both market cards taken, starters kept")
+		check_eq(m.players[1].hand.size(), 1, "p1 got one")
+		check_eq(m.players[2].hand.size(), 1, "p2 got one")
+		check(m.players[1].hand[0] != m.players[2].hand[0], "different cards")
+		seen[m.players[1].hand[0]] = true
+	check_eq(seen.size(), 2, "either card can go to the first boarder")
+	return true
+
+
+## Two boarders, three market cards: one each, the third stays.
+func test_two_boarders_three_cards() -> bool:
+	var m = _two_boarders([M1, M2, M3], 4)
+	check_eq(m.players[0].hand.size(), 1, "one card left with the victim")
+	var got: Array = m.players[1].hand + m.players[2].hand + m.players[0].hand
+	got.sort()
+	var want := [M1, M2, M3]
+	want.sort()
+	check_eq(got, want, "no card lost or duplicated")
+	check_eq(m.players[1].hand.size(), 1, "p1 got one")
+	check_eq(m.players[2].hand.size(), 1, "p2 got one")
+	return true
+
+
+## Three boarders, two market cards: picks go in seat order, so the two
+## lowest seats get one each and the last boarder gets nothing.
+func test_three_boarders_two_cards_last_gets_nothing() -> bool:
+	for sd in range(1, 10):
+		var m = Match.create(4, "blank", sd)
+		m.place(0, Vector2i.ZERO, 0)        # victim, holds still
+		m.place(1, Vector2i(0, 2), 0)       # Gentle Port -> (0,1)
+		m.place(2, Vector2i(0, -2), 3)      # Gentle Starboard -> (0,-1)
+		m.place(3, Vector2i(2, 0), 5)       # Gentle Port -> (1,0)
+		m.players[0].hand = [M1, M2]
+		for i in [1, 2, 3]:
+			m.players[i].hand = []
+		var events := run_tick(m, ["heave_to__hold", "boarding_party__gp", "boarding_party__gs",
+			"boarding_party__gp"])
+		var boarders: Array = events.filter(func(e): return e["type"] == "hit" and e["side"] == "board" 			and e["target"] == 0).map(func(e): return e["source"])
+		boarders.sort()
+		check_eq(boarders, [1, 2, 3], "setup: three boarders")
+		check_eq(m.players[1].hand.size(), 1, "seat 1 gets a card")
+		check_eq(m.players[2].hand.size(), 1, "seat 2 gets a card")
+		check(m.players[3].hand.is_empty(), "seat 3 gets nothing")
+		check(m.players[0].hand.is_empty(), "both cards taken")
+	return true
+
+
+## A boarder that sinks in the same tick still steals (steals happen in the
+## Act step, before damage); the card then leaves the game with its hand
+## once Match cleans up the tick.
+func test_sinking_boarder_still_steals() -> bool:
+	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)  # both board: (0,-1) and (1,-2)
+	m.players[0].hull = 1
+	m.players[0].hand = []
+	m.players[1].hand = [M1]
+	var events := run_tick(m, ["boarding_party__gp", "boarding_party__gs"])
+	check(not m.players[0].alive, "boarder sank")
+	check(events.any(func(e): return e["type"] == "steal" and e["player"] == 0 and e["card"] == M1),
+		"it still stole")
+	check(m.players[1].hand.is_empty(), "the victim lost the card")
+	return true
+
+
+## Boarders [p1, p2] next to p0 (same layout as the v0.21 test), victim hand
+## `victim_hand`.
+func _two_boarders(victim_hand: Array, sd: int = 7):
+	var m = Match.create(3, "blank", sd)
 	m.place(0, Vector2i.ZERO, 0)
 	m.place(1, Vector2i(0, 2), 0)       # Gentle Port -> (0,1)
 	m.place(2, Vector2i(0, -2), 3)      # Gentle Starboard -> (0,-1)
-	m.players[0].discard = ["heave_to__hold"]
+	m.players[0].hand = victim_hand.duplicate()
+	m.players[1].hand = []
+	m.players[2].hand = []
 	run_tick(m, ["heave_to__hold", "boarding_party__gp", "boarding_party__gs"])
-	check_eq(m.players[0].hull, 6, "boarded twice")
-	check_eq(m.players[0].discard, ["heave_to__hold"], "contested card stays")
-	check(m.players[1].discard.is_empty() and m.players[2].discard.is_empty(), "neither boarder gets it")
-	return true
+	return m
 
 
 ## Ruling A6: Crossing the T's 4 damage goes to a target whose step forward
@@ -218,37 +360,21 @@ func test_lay_mines_under_another_ship() -> bool:
 	return true
 
 
-## Designer ruling (v0.21): one boarder stealing from several ships puts the
-## cards on its discard in clockwise seat order starting from the boarder, so
-## the top card is from the victim furthest clockwise. Boarder p1: clockwise
-## is p2, then p0 (wrapping), so p0's card ends on top.
-func test_boarding_steals_land_clockwise_from_boarder() -> bool:
+## One boarder next to several victims takes one card from each; the cards
+## arrive in its hand in victim seat order (p1 boards p0 and p2: p0's first).
+func test_boarding_steals_from_several_victims_in_seat_order() -> bool:
 	var m = Match.create(3, "blank", 7)
 	m.place(1, Vector2i.ZERO, 2)         # Gentle Port facing SE -> (1,0)
 	m.place(0, Vector2i(1, -1), 0)       # adjacent to (1,0)
 	m.place(2, Vector2i(1, 1), 0)        # adjacent to (1,0)
-	m.players[0].discard = ["full_ahead__s2"]
-	m.players[1].discard = ["bear_to_port__gp"]
-	m.players[2].discard = ["heave_to__hold"]
+	m.players[0].hand = [M1]
+	m.players[1].hand = []
+	m.players[2].hand = [M2]
 	var events := run_tick(m, ["heave_to__hold", "boarding_party__gp", "heave_to__hold"])
 	check_eq(m.players[1].pos, Vector2i(1, 0), "boarder in position")
-	check_eq(m.players[1].discard, ["bear_to_port__gp", "heave_to__hold", "full_ahead__s2"],
-		"p2's card first, then p0's on top")
+	check_eq(m.players[1].hand, [M1, M2], "p0's card, then p2's")
 	var steals: Array = events.filter(func(e): return e["type"] == "steal")
-	check_eq(steals.map(func(e): return e["from"]), [2, 0], "steal events in the same order")
-	return true
-
-
-## Same layout, boarder p0: clockwise is p1 then p2, so p2's card is on top.
-func test_boarding_steals_clockwise_from_first_seat() -> bool:
-	var m = Match.create(3, "blank", 7)
-	m.place(0, Vector2i.ZERO, 2)         # -> (1,0)
-	m.place(1, Vector2i(1, 1), 0)
-	m.place(2, Vector2i(1, -1), 0)
-	m.players[1].discard = ["full_ahead__s2"]
-	m.players[2].discard = ["heave_to__hold"]
-	run_tick(m, ["boarding_party__gp", "heave_to__hold", "heave_to__hold"])
-	check_eq(m.players[0].discard, ["full_ahead__s2", "heave_to__hold"], "p1's card, then p2's on top")
+	check_eq(steals.map(func(e): return e["from"]), [0, 2], "steal events in the same order")
 	return true
 
 

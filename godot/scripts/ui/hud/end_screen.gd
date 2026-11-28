@@ -3,17 +3,17 @@ extends Control
 ## fate, turns played, and Rematch / Main menu buttons. "View board" hides the
 ## overlay so the final position can be inspected; "Results" brings it back.
 ## Reads public state only (player_view(-1)). The HUD owns the actions.
-## Each player's row has a "Discard (N)" button (discard piles are public,
-## rules v0.24): it emits discard_pressed(i) and the HUD opens the pile.
+## Each player's row ends with their hand size (rules v0.26: every card a
+## player owns is in the hand); hovering it lists their public known cards.
 ## Use via: const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const PipRow = preload("res://scripts/ui/hud/pip_row.gd")
 const PlayerState = preload("res://scripts/core/player_state.gd")
+const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
 
 signal rematch_pressed
 signal menu_pressed
-signal discard_pressed(player: int)
 
 var _dim: ColorRect
 var _panel: PanelContainer
@@ -23,6 +23,8 @@ var _grid: GridContainer
 var _reopen: Button
 var rematch_button: Button
 var menu_button: Button
+## CardDB for card names in the known-cards tooltip (set by the HUD).
+var card_db = null
 
 
 func _init() -> void:
@@ -115,7 +117,7 @@ func show_results(view: Dictionary, names: Array, sunk_turn: Dictionary, by_limi
 	for c in _grid.get_children():
 		_grid.remove_child(c)
 		c.queue_free()
-	for h in ["Player", "Hull", "", "Result", "Discard pile"]:
+	for h in ["Player", "Hull", "", "Result", "Hand"]:
 		var l := Label.new()
 		l.text = h
 		l.add_theme_font_size_override("font_size", 17)
@@ -148,15 +150,12 @@ func show_results(view: Dictionary, names: Array, sunk_turn: Dictionary, by_limi
 		else:
 			res.text = "Afloat"
 		_grid.add_child(res)
-		var db := Button.new()
-		db.name = "Discard%d" % i
-		var nd := int(p.get("discard_size", 0))
-		db.text = "Discard (%d)" % nd
-		db.tooltip_text = "Look through this player's discard pile"
-		db.focus_mode = Control.FOCUS_NONE
-		db.add_theme_font_size_override("font_size", 17)
-		db.pressed.connect(func(): discard_pressed.emit(i))
-		_grid.add_child(db)
+		var hand_l := Label.new()
+		hand_l.name = "Hand%d" % i
+		hand_l.text = "%d cards" % int(p.get("hand_size", 0))
+		hand_l.mouse_filter = Control.MOUSE_FILTER_STOP
+		hand_l.tooltip_text = PlayerStrip.known_cards_text(p, card_db)
+		_grid.add_child(hand_l)
 	visible = true
 	_set_open(true)
 	rematch_button.grab_focus.call_deferred()

@@ -19,7 +19,7 @@ You are the AI and balance owner for Tides of Brass.
 - Offer difficulty by search width and sampling, not by cheating.
 
 ## Balance work
-- Run `godot --headless --path godot -s res://tests/sim.gd -- games=500 players=2` and compare variants.
+- Run `godot --headless --path godot -s res://tests/sim.gd -- games=10 players=2` and compare variants. Limit every sim run to 10 games (designer rule); never 100 or more unless the user asks.
 - Report numbers, not impressions: win rate by seat, average game length, buy rates per card, and confidence (game count).
 - Suggest card changes to the user; card edits themselves go through `content-pipeline`.
 

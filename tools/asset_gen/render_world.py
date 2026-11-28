@@ -303,8 +303,16 @@ def command_mat(color_name, path):
     d.text((195, y + CARD_H / 2), "FLAGSHIP", font=F(SBC, 38), fill=(255, 255, 255), anchor="mm")
     for i in range(3):
         slot(d, 380 + i * 320, y, "face down")
+    # No player deck or discard pile: every card you own is in your hand.
     x0 = 1420
-    slot(d, x0, y, "DECK"); slot(d, x0 + 360, y, "DISCARD")
+    d.rounded_rectangle([x0, y, Wm - 60, y + CARD_H], radius=18, outline=(180, 168, 140), width=5)
+    d.text((x0 + 40, y + 40), "YOUR CARDS", font=F(SAB, 34), fill=col)
+    for i, ln in enumerate(["Every card you own is always in your hand.",
+                            "No deck, no draw, no discard pile.",
+                            "Clean up: played starter cards return to your hand;",
+                            "played market cards go to the market discard.",
+                            "Bought cards go straight into your hand."]):
+        d.text((x0 + 40, y + 110 + i * 50), ln, font=F(SA, 30), fill=INK)
     # hull track
     hy = 640
     d.text((60, hy + 55), "HULL", font=F(SAB, 40), fill=col, anchor="lm")
@@ -316,11 +324,12 @@ def command_mat(color_name, path):
     d.text((200 + (MAX_HULL + 1) * 112 + 20, hy + 30), f"Start at {MAX_HULL}.", font=F(SA, 30), fill=INK, anchor="lm")
     d.text((200 + (MAX_HULL + 1) * 112 + 20, hy + 80), "At 0 your Flagship sinks.", font=F(SA, 30), fill=INK, anchor="lm")
     cols_text = [
-        (60, ["TURN", "1  Draw 5", "2  Plan: one card per tick, face down.",
-              "3  Lock in, resolve ticks 1-2-3",
-              "4  Market: coin = cards played + buoys + wounded bonus;",
+        (60, ["TURN", "1  Plan: one card per tick from your hand, face down.",
+              "2  Lock in, resolve ticks 1-2-3",
+              "3  Market: coin = cards played + buoys + wounded bonus;",
               "    shop clockwise from the First Buyer",
-              "5  Discard; played market cards to market discard; pass First Buyer"]),
+              "4  Clean up: starters back to hand; market cards to",
+              "    market discard; pass First Buyer"]),
         (1420, ["TICK", "Reveal > Move > Act > Damage > Delayed", "Empty slot = drift: Straight 1, no action"]),
     ]
     for x, lines in cols_text:

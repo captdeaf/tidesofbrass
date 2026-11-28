@@ -1,5 +1,5 @@
 {
-  "version": "0.24",
+  "version": "0.26",
   "maneuvers": {
     "S1": {
       "label": "Straight 1",
@@ -83,7 +83,7 @@
       "action_text": "",
       "rules_text": "",
       "coin": 1,
-      "count": 2,
+      "count": 1,
       "image": "res://assets/cards/starter/full_ahead__s2.png",
       "sheet_index": 0
     },
@@ -99,9 +99,9 @@
       "action_text": "",
       "rules_text": "",
       "coin": 1,
-      "count": 2,
+      "count": 1,
       "image": "res://assets/cards/starter/bear_to_port__gp.png",
-      "sheet_index": 2
+      "sheet_index": 1
     },
     {
       "id": "bear_to_starboard__gs",
@@ -115,9 +115,9 @@
       "action_text": "",
       "rules_text": "",
       "coin": 1,
-      "count": 2,
+      "count": 1,
       "image": "res://assets/cards/starter/bear_to_starboard__gs.png",
-      "sheet_index": 4
+      "sheet_index": 2
     },
     {
       "id": "come_about_port__hp",
@@ -133,7 +133,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/starter/come_about_port__hp.png",
-      "sheet_index": 6
+      "sheet_index": 3
     },
     {
       "id": "come_about_starboard__hs",
@@ -149,7 +149,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/starter/come_about_starboard__hs.png",
-      "sheet_index": 7
+      "sheet_index": 4
     },
     {
       "id": "heave_to__hold",
@@ -163,9 +163,9 @@
       "action_text": "",
       "rules_text": "Stay in place, facing the same way.",
       "coin": 2,
-      "count": 2,
+      "count": 1,
       "image": "res://assets/cards/starter/heave_to__hold.png",
-      "sheet_index": 8
+      "sheet_index": 5
     }
   ],
   "market": [
@@ -398,10 +398,10 @@
       "action": {
         "type": "board",
         "damage": 1,
-        "steal_discard": true
+        "steal_hand_market": true
       },
       "action_text": "Board: 1 dmg",
-      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.",
+      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.",
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/boarding_party__gp.png",
@@ -417,10 +417,10 @@
       "action": {
         "type": "board",
         "damage": 1,
-        "steal_discard": true
+        "steal_hand_market": true
       },
       "action_text": "Board: 1 dmg",
-      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.",
+      "rules_text": "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.",
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/boarding_party__gs.png",

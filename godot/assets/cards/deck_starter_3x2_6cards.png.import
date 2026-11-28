@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dgfn01qdvvl6w"
-path="res://.godot/imported/deck_starter_5x2_10cards.png-b89530f314e1f3aec477c683e5cf477c.ctex"
+uid="uid://bcmq1ll32arw8"
+path="res://.godot/imported/deck_starter_3x2_6cards.png-b7ecc2e3d9585ce0049452b8c4dbd1be.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/deck_starter_5x2_10cards.png"
-dest_files=["res://.godot/imported/deck_starter_5x2_10cards.png-b89530f314e1f3aec477c683e5cf477c.ctex"]
+source_file="res://assets/cards/deck_starter_3x2_6cards.png"
+dest_files=["res://.godot/imported/deck_starter_3x2_6cards.png-b7ecc2e3d9585ce0049452b8c4dbd1be.ctex"]
 
 [params]
 

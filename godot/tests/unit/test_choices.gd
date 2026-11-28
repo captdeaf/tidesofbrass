@@ -214,8 +214,9 @@ func test_replan_replaces_later_card() -> bool:
 	m.finish_shopping(0)
 	m.finish_shopping(1)
 	m.end_turn()
-	check(p0.discard.has(A), "returned card discarded with the hand at clean-up")
-	check(p0.discard.has(E), "played card discarded at clean-up")
+	check(p0.hand.has(A), "returned card stays in hand at clean-up (rules v0.26)")
+	check(p0.hand.has(E), "played starter back in hand at clean-up")
+	check(p0.played.is_empty(), "command mat cleared")
 	return true
 
 
@@ -314,13 +315,26 @@ func test_scrap_starter_card_leaves_game() -> bool:
 	check_eq(_first(ev, "scrap"), {"type": "scrap", "tick": 0, "player": 0, "card": D, "private_to": 0}, "scrap event")
 	check_eq(m.scrapped, [D], "in the scrapped pile")
 	var p0 = m.players[0]
-	var before: int = p0.deck.count(D) + p0.discard.count(D)
 	m.finish_shopping(0)
 	m.finish_shopping(1)
 	m.end_turn()
-	check_eq(p0.deck.count(D) + p0.discard.count(D), before, "the scrapped copy is not discarded with the hand")
 	check(not p0.hand.has(D), "not in hand")
+	check_eq(p0.hand.size(), 4, "B, C, E and A (played, returned): no D")
 	check(m.market_discard.has(SCRAP), "the Refit card itself was played normally")
+	# Rules v0.26: a scrapped starter is gone for good; it never comes back.
+	for _t in range(3):
+		m.start_turn()
+		check(not p0.hand.has(D), "turn %d: D still gone" % m.turn)
+		m.submit_plan(0, [A, B, ""])
+		m.submit_plan(1, ["", "", ""])
+		m.resolve_turn()
+		for i in m.shopping_order():
+			m.finish_shopping(i)
+		m.end_turn()
+		check(not p0.hand.has(D), "after clean-up: D still gone")
+		check(p0.hand.has(A) and p0.hand.has(B), "played starters came back")
+	check_eq(m.public_holdings(1)[0]["unknown_removed"], 1, "the other player knows one card was scrapped")
+	check_eq(m.public_holdings(0)[0]["scrapped"], [D], "the owner knows which")
 	return true
 
 

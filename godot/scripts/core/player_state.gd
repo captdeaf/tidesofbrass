@@ -4,7 +4,6 @@ extends RefCounted
 ## Use via: const PlayerState = preload("res://scripts/core/player_state.gd")
 
 const MAX_HULL := 8
-const HAND_SIZE := 5
 const TICKS := 3
 
 var index: int = 0
@@ -14,15 +13,16 @@ var alive: bool = true
 var pos: Vector2i = Vector2i.ZERO
 var facing: int = 0
 
-var deck: Array = []      # card ids, top of deck = last element
+## Rules v0.26: there is no deck, draw or discard pile. Every card the player
+## owns is in `hand` (hidden from others; only its size is public), except the
+## cards on the command mat this turn (`played`). Cards planned face down in a
+## later slot are still listed in `hand` until they are revealed.
 var hand: Array = []
-## Face up and fully public (rules v0.24): anyone may look through it.
-var discard: Array = []   # top = last element
 var plan: Array = ["", "", ""]  # card id per tick, "" = drift
 ## Cards played (revealed) this turn, in tick order: they stay on the command
-## mat until clean-up (Match.end_turn()), then starters go to `discard` and
-## market cards to Match.market_discard. Never in `discard` during the turn,
-## so Boarding Party can't steal a card played this turn.
+## mat until clean-up (Match.end_turn()), then starters go back to `hand` and
+## market cards to Match.market_discard. Never in `hand` during the turn, so
+## Boarding Party can't steal a card played this turn.
 var played: Array = []
 
 var coin_earned: int = 0  # coin from cards played this turn
@@ -43,29 +43,6 @@ func reset_turn_state() -> void:
 	status.erase("head_of_steam")
 
 
-func draw(n: int, rng: RandomNumberGenerator) -> void:
-	for _i in range(n):
-		if deck.is_empty():
-			if discard.is_empty():
-				return
-			deck = discard.duplicate()
-			discard.clear()
-			shuffle(deck, rng)
-		hand.append(deck.pop_back())
-
-
-## Put a card on top of the discard pile.
-func discard_add(id: String) -> void:
-	discard.append(id)
-
-
-## Take the top card of the discard pile ("" if empty).
-func discard_take_top() -> String:
-	if discard.is_empty():
-		return ""
-	return discard.pop_back()
-
-
 ## An independent deep copy (Match.clone()).
 func copy():
 	var p = get_script().new()
@@ -75,9 +52,7 @@ func copy():
 	p.alive = alive
 	p.pos = pos
 	p.facing = facing
-	p.deck = deck.duplicate()
 	p.hand = hand.duplicate()
-	p.discard = discard.duplicate()
 	p.plan = plan.duplicate()
 	p.played = played.duplicate()
 	p.coin_earned = coin_earned
@@ -87,7 +62,8 @@ func copy():
 
 
 ## Deterministic Fisher-Yates using the match RNG (never use Array.shuffle():
-## it uses the global RNG and breaks replays and netcode).
+## it uses the global RNG and breaks replays and netcode). Since rules v0.26
+## player cards are never shuffled; the market deck and clone_for() use this.
 static func shuffle(arr: Array, rng: RandomNumberGenerator) -> void:
 	for i in range(arr.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
@@ -100,7 +76,7 @@ func to_dict() -> Dictionary:
 	return {
 		"index": index, "color": color, "hull": hull, "alive": alive,
 		"pos": [pos.x, pos.y], "facing": facing,
-		"deck": deck.duplicate(), "hand": hand.duplicate(), "discard": discard.duplicate(),
+		"hand": hand.duplicate(),
 		"plan": plan.duplicate(), "played": played.duplicate(), "coin_earned": coin_earned, "coin": coin,
 		"status": status.duplicate(true),
 	}

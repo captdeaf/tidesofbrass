@@ -35,12 +35,12 @@ def C(name, doctrine, man, action, text, steam, coin, cost=None, count=1, kind="
 
 
 STARTER = [
-    C("Full Ahead", "Starter", "S2", "", "", 0, 1, count=2, kind="starter"),
-    C("Bear to Port", "Starter", "GP", "", "", 0, 1, count=2, kind="starter"),
-    C("Bear to Starboard", "Starter", "GS", "", "", 0, 1, count=2, kind="starter"),
+    C("Full Ahead", "Starter", "S2", "", "", 0, 1, kind="starter"),
+    C("Bear to Port", "Starter", "GP", "", "", 0, 1, kind="starter"),
+    C("Bear to Starboard", "Starter", "GS", "", "", 0, 1, kind="starter"),
     C("Come About Port", "Starter", "HP", "", "", 0, 1, kind="starter"),
     C("Come About Starboard", "Starter", "HS", "", "", 0, 1, kind="starter"),
-    C("Heave To", "Starter", "HOLD", "", "Stay in place, facing the same way.", 0, 2, count=2, kind="starter"),
+    C("Heave To", "Starter", "HOLD", "", "Stay in place, facing the same way.", 0, 2, kind="starter"),
 ]
 
 OFFICER_PRE = "On reveal this ship holds and this card attaches to it for the rest of the game: "
@@ -57,8 +57,8 @@ MARKET = [
     C('Chain Shot', 'Gunnery', 'HS', 'Fire both sides: 1 dmg', "Each ship hit has its later maneuvers this turn become Straight 1, with no turns. Hold cards still hold.", 0, 0, 2, 1),
     C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 4 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 3, 1),
     C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 4 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 3, 1),
-    C('Boarding Party', 'Gunnery', 'GP', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.", 0, 1, 2, 1),
-    C('Boarding Party', 'Gunnery', 'GS', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and put the top card of its owner's discard pile into yours.", 0, 1, 2, 1),
+    C('Boarding Party', 'Gunnery', 'GP', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.", 0, 1, 2, 1),
+    C('Boarding Party', 'Gunnery', 'GS', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.", 0, 1, 2, 1),
     C('Opening Salvo Port', 'Gunnery', 'HP', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
     C('Opening Salvo Port', 'Gunnery', 'HS', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
     C('Opening Salvo Starboard', 'Gunnery', 'HP', 'Fire starboard: 2 dmg', '', 0, 1, 2, 1),
@@ -142,3 +142,9 @@ MARKET_COLS = 9
 MARKET_COUNT = len(expand(MARKET))
 MARKET_ROWS = -(-MARKET_COUNT // MARKET_COLS)
 MARKET_SHEET = f"deck_market_{MARKET_COLS}x{MARKET_ROWS}_{MARKET_COUNT}cards.png"
+
+# TTS sheet for the starter deck: one of each starter card (6 cards, 3x2; TTS decks need 2+ rows).
+STARTER_COLS = 3
+STARTER_COUNT = len(expand(STARTER))
+STARTER_ROWS = max(2, -(-STARTER_COUNT // STARTER_COLS))
+STARTER_SHEET = f"deck_starter_{STARTER_COLS}x{STARTER_ROWS}_{STARTER_COUNT}cards.png"

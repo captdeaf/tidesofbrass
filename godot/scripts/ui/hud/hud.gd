@@ -13,9 +13,9 @@ extends Control
 ## the public view from before the events), the strips draw that view, and
 ## each damage / sink the playback shows (controller.playback_shown)
 ## updates it, so hulls tick down as the shots land.
-## Discard piles are public (rules v0.24): "Discard N" in a strip, or a
-## player's Discard button on the end screen, emits discard_requested(i);
-## the DiscardBrowser panel (discard_browser.gd) listens and opens the pile.
+## Rules v0.26: there are no player decks or discards. A strip shows the hand
+## size and, on hover over "Known N", that player's public known cards
+## (player_view(-1) known_cards / unknown_removed), never the hand itself.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
@@ -26,9 +26,8 @@ const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
 const MARGIN := 12
 const LEFT_MIN_W := 380
 const LOG_MIN_W := 400
-signal discard_requested(player: int)
 
-const HELP := "Camera: right / middle drag or WASD / arrows to pan,\nwheel to zoom, F or Home to reset.\nClick \"Discard N\" under a player to look through their discard pile."
+const HELP := "Camera: right / middle drag or WASD / arrows to pan,\nwheel to zoom, F or Home to reset.\nEvery card you own is always in your hand; hands are hidden.\nHover \"Known N\" under a player for the cards they are known\nto own (starters, buys, steals, less played market cards)."
 
 var controller
 var board_view
@@ -59,7 +58,7 @@ func setup(ctrl, bv) -> void:
 		var s := PlayerStrip.new()
 		s.seat_color = UiTheme.seat_color(controller.m.board, controller.m.players[i].color)
 		s.index = i
-		s.discard_pressed.connect(func(j): discard_requested.emit(j))
+		s.card_db = controller.m.db
 		_left.add_child(s)
 		_strips.append(s)
 	controller.state_changed.connect(queue_refresh)
@@ -144,7 +143,6 @@ func _ready() -> void:
 	_end.name = "EndScreen"
 	_end.rematch_pressed.connect(rematch)
 	_end.menu_pressed.connect(goto_menu)
-	_end.discard_pressed.connect(func(j): discard_requested.emit(j))
 	add_child(_end)
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Leave game"
@@ -216,8 +214,7 @@ func _refresh() -> void:
 	# Scrapped cards: how many is public (RULES), which ones never.
 	var scrapped := int(v.get("scrapped_count", 0))
 	if scrapped > 0:
-		_phase.text += "
-Cards scrapped (Refit): %d" % scrapped
+		_phase.text += "\nCards scrapped (Refit): %d" % scrapped
 	var aborted: String = str(controller.get("aborted")) if controller.get("aborted") != null else ""
 	if aborted != "":
 		_phase.text = "Game stopped: %s" % aborted
@@ -383,6 +380,7 @@ func _on_game_over(_winners: Array) -> void:
 	for i in range(m.players.size()):
 		names.append("%s  (%s)" % [m.players[i].color, _kind_label(i)])
 		colors.append(UiTheme.seat_color(m.board, m.players[i].color))
+	_end.card_db = m.db
 	_end.show_results(view, names, _sunk_turn, _ended_by_limit, colors)
 	queue_refresh()
 

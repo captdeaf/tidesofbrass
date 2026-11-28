@@ -1,7 +1,11 @@
 extends Control
 ## Planning panel (M2 U2): the private "plan your 3 ticks" tray.
 ##
-## Hand of up to 5 cards on the left, the three tick slots on the right.
+## The hand on the left, the three tick slots on the right. Rules v0.26: the
+## hand is every card the player owns (6 starters plus purchases, often 10-16
+## cards), so it is laid out as a grid: one row of full-size cards while they
+## fit, then smaller cards in more rows (sized to the window, see
+## _layout_hand()), then a vertical scroll bar. Hovering any card shows it large.
 ##   - Drag a hand card onto a slot (a card already there goes back to hand),
 ##     drag between slots to swap them, drag a slot card back to the hand.
 ##   - Click fallback: click a hand card -> it goes to the selected empty slot
@@ -23,21 +27,22 @@ extends Control
 ## plan); `plan_closed(player)` when the panel closes. `plan` is a copy of the
 ## 3 slots (card id or "" = drift), ready for m.preview_plan(player, plan).
 ##
-## "Your deck (N)" / "Your discard (N)" (RULES "What players can see") open a
-## card browser: the deck's contents SORTED by card name (never draw order,
-## from player_view(i).me.deck_cards) and the whole discard pile in order
-## (player_view(i).me.discard, top card last and outlined). Esc or the
-## button closes it. Every player's discard is public (rules v0.24); other
-## players' piles open from the HUD strips (discard_browser.gd).
-## Like the hand, it exists only while this player's plan request is open.
+## The info line shows hull, hand size and coin (player_view(i)); there are
+## no player decks or discards since rules v0.26.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const CardSlot = preload("res://scripts/ui/planning/card_slot.gd")
+const HandGrid = preload("res://scripts/ui/common/hand_grid.gd")
 
 const CARD := Vector2(130, 186)
 const BIG_W := 300.0
+## Smallest hand card width before the hand scrolls instead of shrinking.
+const HAND_MIN_W := 84.0
+const HAND_SEP := 8
+## The hand grid may use at most this share of the window height.
+const HAND_MAX_H_FRAC := 0.30
 const DRIFT_TEXT := "Drift\n(Straight 1)\n\ndrag a card here"
 
 signal plan_changed(player: int, plan: Array)
@@ -59,7 +64,17 @@ var _title: Label
 var _info: Label
 var _fleet: Label
 var _hand_zone: PanelContainer
-var _hand_row: HBoxContainer
+var _hand_scroll: ScrollContainer
+var _hand_row: GridContainer
+## Current hand card size and columns (set by _layout_hand(); tests read them).
+var hand_card := CARD
+var hand_columns := 5
+## Window size to lay the hand out for (Vector2.ZERO = the real viewport;
+## tests and screenshots outside a window set it).
+var viewport_override := Vector2.ZERO
+var _slot_box: VBoxContainer
+var _arrow: Label
+var _act: VBoxContainer
 var _slot_row: HBoxContainer
 var _body: HBoxContainer
 var _hint: Label
@@ -73,14 +88,6 @@ var _normal_row: HBoxContainer
 var _big: TextureRect
 var _hand_slots: Array = []
 var _tick_slots: Array = []
-var _deck_btn: Button
-var _discard_btn: Button
-var _pile_box: PanelContainer
-var _pile_title: Label
-var _pile_grid: GridContainer
-## Pile browser: "" (closed), "deck" or "discard", and the ids shown (private).
-var pile_shown := ""
-var pile_cards: Array = []
 
 
 func setup(ctrl, bv) -> void:
@@ -89,6 +96,8 @@ func setup(ctrl, bv) -> void:
 	controller.plan_requested.connect(_on_requested)
 	controller.request_closed.connect(_on_closed)
 	_box.resized.connect(_update_inset)
+	if is_inside_tree():
+		get_viewport().size_changed.connect(_on_viewport_resized)
 
 
 func _ready() -> void:
@@ -128,18 +137,6 @@ func _ready() -> void:
 	_fleet.add_theme_color_override("font_color", Color(0.8, 0.82, 0.86))
 	_fleet.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(_fleet)
-	_deck_btn = Button.new()
-	_deck_btn.name = "DeckButton"
-	_deck_btn.tooltip_text = "What is left in your deck, sorted by name (not in draw order)"
-	_deck_btn.pressed.connect(func(): toggle_pile("deck"))
-	ButtonStyle.apply(_deck_btn)
-	top.add_child(_deck_btn)
-	_discard_btn = Button.new()
-	_discard_btn.name = "DiscardButton"
-	_discard_btn.tooltip_text = "Every card in your discard pile"
-	_discard_btn.pressed.connect(func(): toggle_pile("discard"))
-	ButtonStyle.apply(_discard_btn)
-	top.add_child(_discard_btn)
 	_collapse = Button.new()
 	_collapse.name = "Collapse"
 	_collapse.text = "Hide cards"
@@ -165,22 +162,29 @@ func _ready() -> void:
 	hz.set_corner_radius_all(6)
 	hz.set_content_margin_all(6)
 	_hand_zone.add_theme_stylebox_override("panel", hz)
-	_hand_zone.custom_minimum_size = Vector2(5 * CARD.x + 4 * 8 + 12, CARD.y + 12)
 	_hand_zone.set_drag_forwarding(Callable(), _hand_can_drop, _hand_drop)
 	hand_box.add_child(_hand_zone)
-	_hand_row = HBoxContainer.new()
-	_hand_row.add_theme_constant_override("separation", 8)
+	_hand_scroll = ScrollContainer.new()
+	_hand_scroll.name = "HandScroll"
+	_hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_hand_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_hand_zone.add_child(_hand_scroll)
+	_hand_row = GridContainer.new()
+	_hand_row.name = "HandGrid"
+	_hand_row.add_theme_constant_override("h_separation", HAND_SEP)
+	_hand_row.add_theme_constant_override("v_separation", HAND_SEP)
 	_hand_row.mouse_filter = Control.MOUSE_FILTER_PASS
-	_hand_zone.add_child(_hand_row)
+	_hand_scroll.add_child(_hand_row)
 
-	var arrow := Label.new()
-	arrow.text = ">"
-	arrow.add_theme_font_size_override("font_size", 44)
-	arrow.add_theme_color_override("font_color", Color(UiTheme.ACCENT, 0.7))
-	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_body.add_child(arrow)
+	_arrow = Label.new()
+	_arrow.text = ">"
+	_arrow.add_theme_font_size_override("font_size", 44)
+	_arrow.add_theme_color_override("font_color", Color(UiTheme.ACCENT, 0.7))
+	_arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_body.add_child(_arrow)
 
 	var slot_box := VBoxContainer.new()
+	_slot_box = slot_box
 	_body.add_child(slot_box)
 	var sl := Label.new()
 	sl.text = "Orders: tick 1, 2, 3 (face down)"
@@ -211,6 +215,7 @@ func _ready() -> void:
 		_tick_slots.append(s)
 
 	var act := VBoxContainer.new()
+	_act = act
 	act.add_theme_constant_override("separation", 10)
 	act.size_flags_vertical = Control.SIZE_SHRINK_END
 	_body.add_child(act)
@@ -263,8 +268,6 @@ func _ready() -> void:
 	ButtonStyle.apply(no)
 	_confirm_row.add_child(no)
 
-	_build_pile_box()
-
 	_big = CardView.make("", BIG_W)
 	_big.name = "BigCard"
 	_big.size = _big.custom_minimum_size
@@ -312,9 +315,6 @@ func _on_closed(kind: String, i: int) -> void:
 	_status.text = ""
 	_info.text = ""
 	_fleet.text = ""
-	_deck_btn.text = ""
-	_discard_btn.text = ""
-	close_pile()
 	_update_inset()
 	if was >= 0 or i >= 0:
 		plan_closed.emit(was if was >= 0 else i)
@@ -339,9 +339,7 @@ func current_plan() -> Array:
 func _refresh_info() -> void:
 	var view: Dictionary = controller.m.player_view(player)
 	var me: Dictionary = view["players"][player]
-	_info.text = "Hull %d   Deck %d   Discard %d" % [int(me["hull"]), int(me["deck_size"]), int(me["discard_size"])]
-	_deck_btn.text = "Your deck (%d)" % int(me["deck_size"])
-	_discard_btn.text = "Your discard (%d)" % int(me["discard_size"])
+	_info.text = "Hull %d   Hand %d   Coin %d" % [int(me["hull"]), int(me["hand_size"]), int(me["coin"])]
 	# Other players: whether each slot holds a card (field may not exist yet).
 	var parts := []
 	for p in view["players"]:
@@ -412,8 +410,9 @@ func _rebuild() -> void:
 	_clear_children(_hand_row)
 	_hand_slots.clear()
 	var free := free_hand()
+	_layout_hand()
 	for k in range(free.size()):
-		var s = CardSlot.make("hand", k, CARD)
+		var s = CardSlot.make("hand", k, hand_card)
 		s.name = "Hand%d" % (k + 1)
 		s.card_id = free[k]
 		s.accept_drop = _hand_accepts
@@ -436,8 +435,6 @@ func _set_collapsed(c: bool) -> void:
 	_normal_row.visible = not c and not _confirm_row.visible
 	_collapse.text = "Show cards" if c else "Hide cards"
 	_big.visible = false
-	if c:
-		close_pile()
 	_update_inset.call_deferred()
 
 
@@ -548,131 +545,51 @@ func _submit() -> void:
 		_status.text = err
 
 
-# ---------------------------------------------------------------- deck / discard
+# ---------------------------------------------------------------- hand layout
 
-func _build_pile_box() -> void:
-	_pile_box = UiTheme.panel()
-	_pile_box.name = "PileBrowser"
-	_pile_box.anchor_left = 0.5
-	_pile_box.anchor_right = 0.5
-	_pile_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_pile_box.offset_top = 150   # below the market toasts
-	_pile_box.visible = false
-	add_child(_pile_box)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
-	_pile_box.add_child(v)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 16)
-	v.add_child(head)
-	_pile_title = Label.new()
-	_pile_title.add_theme_font_size_override("font_size", 24)
-	_pile_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(_pile_title)
-	var close := Button.new()
-	close.name = "ClosePile"
-	close.text = "Close (Esc)"
-	close.pressed.connect(close_pile)
-	ButtonStyle.apply(close)
-	head.add_child(close)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(8 * 112 + 7 * 8 + 24, 2 * 160 + 8)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(scroll)
-	_pile_grid = GridContainer.new()
-	_pile_grid.columns = 8
-	_pile_grid.add_theme_constant_override("h_separation", 8)
-	_pile_grid.add_theme_constant_override("v_separation", 8)
-	scroll.add_child(_pile_grid)
+## Size the hand grid for the whole hand (not just the free cards, so the
+## layout doesn't jump while cards move to the slots) and the window: the
+## biggest card width (HAND_MIN_W..CARD.x) at which every card fits in the
+## space left of the slots and within HAND_MAX_H_FRAC of the window height;
+## at HAND_MIN_W the grid scrolls vertically instead.
+func _layout_hand() -> void:
+	var vp := viewport_override
+	if vp == Vector2.ZERO:
+		vp = get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
+	var n := maxi(hand.size(), 1)
+	var sep := float(HAND_SEP)
+	var pad := 12.0 + 12.0   # hand zone content margins + scroll bar room
+	var rest := 0.0
+	for c in [_arrow, _slot_box, _act]:
+		if c != null:
+			rest += c.get_combined_minimum_size().x
+	rest += 3.0 * 22.0 + 60.0   # body separations + tray margins and border
+	# The tray is centred: keep the "Market (M)" tab (bottom left) clear when
+	# there is room (always at the project's 1920 px logical width).
+	rest += clampf(vp.x - 1620.0, 0.0, 300.0)
+	var avail_w := maxf(vp.x - 20.0 - rest - pad, HAND_MIN_W)
+	var max_h := maxf(CARD.y, vp.y * HAND_MAX_H_FRAC - 12.0)
+	var g := HandGrid.fit(n, avail_w, max_h, CARD, HAND_MIN_W, sep)
+	hand_card = g["card"]
+	hand_columns = g["columns"]
+	_hand_row.columns = hand_columns
+	var scrolls: bool = g["scroll"]
+	# At least 5 full cards wide so the drop zone stays a good target.
+	var min_w := minf(5.0 * CARD.x + 4.0 * sep, avail_w)
+	_hand_scroll.custom_minimum_size = Vector2(maxf(g["width"], min_w) + (12.0 if scrolls else 0.0), g["view_h"])
+	_hand_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if scrolls else ScrollContainer.SCROLL_MODE_DISABLED
 
 
-## Open (or close, if already open) the browser for "deck" or "discard".
-## Reads only m.player_view(player).me, and only while the plan is open.
-func toggle_pile(which: String) -> void:
-	if player < 0 or controller == null or controller.waiting_kind != "plan" 			or controller.waiting_player != player:
-		close_pile()
-		return
-	if pile_shown == which:
-		close_pile()
-		return
-	var me: Dictionary = controller.m.player_view(player).get("me", {})
-	var ids: Array = []
-	var title := ""
-	if which == "deck":
-		ids = sort_by_name(me.get("deck_cards", []))
-		title = "Your deck: %d cards (sorted by name, not in draw order)" % ids.size()
-	elif which == "discard":
-		ids = me.get("discard", []).duplicate()
-		title = "Your discard: %d cards (bottom first, top card last, outlined)" % ids.size()
-	else:
-		close_pile()
-		return
-	_clear_children(_pile_grid)
-	pile_shown = which
-	pile_cards = ids
-	_pile_title.text = title
-	for k in range(ids.size()):
-		var id = ids[k]
-		var c: TextureRect = CardView.make(str(id), 112.0)
-		c.mouse_filter = Control.MOUSE_FILTER_STOP
-		c.tooltip_text = _card_name(str(id))
-		if which == "discard" and k == ids.size() - 1:
-			c.tooltip_text = "Top card: " + c.tooltip_text
-			c.add_child(_top_frame())
-		_pile_grid.add_child(c)
-	if ids.is_empty():
-		var l := Label.new()
-		l.text = "(empty)"
-		_pile_grid.add_child(l)
-	_pile_box.visible = true
-
-
-## Gold outline marking the top card of a discard pile.
-func _top_frame() -> Panel:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0, 0, 0, 0)
-	sb.border_color = UiTheme.ACCENT
-	sb.set_border_width_all(3)
-	sb.set_corner_radius_all(6)
-	var f := Panel.new()
-	f.name = "TopFrame"
-	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	f.add_theme_stylebox_override("panel", sb)
-	f.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	return f
-
-
-func close_pile() -> void:
-	pile_shown = ""
-	pile_cards = []
-	if _pile_box == null:
-		return
-	_pile_box.visible = false
-	_pile_title.text = ""
-	_clear_children(_pile_grid)
-
-
-## Card ids sorted by card name (then id), so the order says nothing about the deck.
-func sort_by_name(ids: Array) -> Array:
-	var out: Array = ids.duplicate()
-	out.sort_custom(func(a, b):
-		var na := _card_name(str(a))
-		var nb := _card_name(str(b))
-		return na < nb if na != nb else str(a) < str(b))
-	return out
+func _on_viewport_resized() -> void:
+	if player >= 0 and visible:
+		_rebuild()
+		_update_inset.call_deferred()
 
 
 func _card_name(id: String) -> String:
 	if controller != null and controller.m.db.has_card(id):
 		return str(controller.m.db.get_card(id).get("name", id))
 	return id
-
-
-func _unhandled_key_input(event: InputEvent) -> void:
-	var k := event as InputEventKey
-	if k and k.pressed and not k.echo and k.keycode == KEY_ESCAPE and pile_shown != "":
-		close_pile()
-		get_viewport().set_input_as_handled()
 
 
 func _clear_children(n: Node) -> void:

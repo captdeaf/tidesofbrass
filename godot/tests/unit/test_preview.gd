@@ -390,12 +390,9 @@ func test_player_view_hides_other_players_secrets() -> bool:
 			check(not keys.has(bad), "view %d has no %s" % [viewer, bad])
 		check(not v["config"].has("seed"), "no seed in config")
 		for ps in v["players"]:
-			for bad in ["hand", "plan", "deck", "choice"]:
+			for bad in ["hand", "plan", "deck", "choice", "discard", "deck_size", "discard_size", "discard_top"]:
 				check(not ps.has(bad), "view %d: player %d entry has no %s" % [viewer, ps["index"], bad])
-			# Rules v0.24: every discard pile is face up and public.
-			check_eq(ps["discard"], m.players[ps["index"]].discard, "view %d: player %d full discard" % [viewer, ps["index"]])
 			check_eq(ps["hand_size"], m.players[ps["index"]].hand.size(), "hand size")
-			check_eq(ps["deck_size"], m.players[ps["index"]].deck.size(), "deck size")
 		for e in v["history"]:
 			if e.has("private_to"):
 				check_eq(int(e["private_to"]), viewer, "view %d: only own private events" % viewer)
@@ -405,9 +402,7 @@ func test_player_view_hides_other_players_secrets() -> bool:
 			check_eq(v["me"]["hand"], m.players[viewer].hand, "own hand")
 			check_eq(v["me"]["plan"], m.players[viewer].plan, "own plan")
 			check_eq(v["me"]["choice"], Match.to_json_safe(m.choice_for(viewer)), "own choice")
-			var sorted_deck: Array = m.players[viewer].deck.duplicate()
-			sorted_deck.sort()
-			check_eq(v["me"]["deck_cards"], sorted_deck, "own deck contents, sorted (not in order)")
+			check(not v["me"].has("deck_cards") and not v["me"].has("discard"), "no deck or discard (rules v0.26)")
 			# Own choice detail only in "me".
 			for k in ["seen", "answer"]:
 				var found := false
@@ -447,8 +442,6 @@ func test_player_view_public_info_and_json_round_trip() -> bool:
 	check_eq(v["market_row"], m.market_row, "market row")
 	check_eq(v["market_discard"], m.market_discard, "market discard is public")
 	check_eq(v["market_deck_size"], m.market_deck.size(), "market deck count only")
-	var top = null if m.players[0].discard.is_empty() else m.players[0].discard[-1]
-	check_eq(v["players"][0]["discard_top"], top, "others' discard: top card")
 	check_eq(v["phase_name"], "CHOOSING", "phase")
 	check_eq(v["next_tick"], 1, "next tick")
 	check_eq(v["choices"].size(), 2, "both open choices listed")
@@ -485,11 +478,15 @@ func test_events_for_filters_private_events() -> bool:
 
 # ---------------------------------------------------------------- slots_filled
 
-## Player view as JSON text without the market (which may list any card id).
+## Player view as JSON text without the market (which may list any card id)
+## and without the public holdings (rules v0.26: what each player owns can be
+## worked out from public info, so it may list any card they hold).
 func _view_text(m, viewer: int) -> String:
 	var v: Dictionary = m.player_view(viewer)
 	v.erase("market_row")
 	v.erase("market_discard")
+	for ps in v["players"]:
+		ps.erase("known_cards")
 	return JSON.stringify(v)
 
 
@@ -576,27 +573,29 @@ func test_player_view_slots_filled_matches_every_plan() -> bool:
 	return true
 
 
-## Rules v0.24: every discard pile is face up. After clean-up an enemy (and a
-## spectator) sees the whole discard, the discarded hand included, in order.
-func test_player_view_shows_other_players_full_discards() -> bool:
+## Rules v0.26: hands are hidden. Each player entry has exactly these keys;
+## other players' hands never appear, but their size and public holdings do.
+func test_player_view_hides_hands_shows_hand_size() -> bool:
 	var m = Match.create(2, "blank", 4)
 	m.place(0, Vector2i(-4, 2), 0)
 	m.place(1, Vector2i(4, -2), 0)
 	m.start_turn()
-	var played: String = m.players[1].hand[0]
-	check_eq(m.submit_plan(0, ["", "", ""]), "", "p0 plan")
-	check_eq(m.submit_plan(1, [played, "", ""]), "", "p1 plan")
-	m.resolve_turn()
-	for i in m.shopping_order():
-		m.finish_shopping(i)
-	var hand: Array = m.players[1].hand.duplicate()
-	m.end_turn()
-	var want: Array = [played] + hand
-	check_eq(m.players[1].discard, want, "played starter, then the hand")
+	var extra: String = m.market_deck.pop_back()
+	m.players[1].hand.append(extra)
 	for viewer in [0, -1, 1]:
 		var v: Dictionary = m.player_view(viewer)
-		check_eq(v["players"][1]["discard"], want, "viewer %d sees p1's whole discard" % viewer)
-		check_eq(v["players"][1]["discard_top"], want.back(), "top card")
-		check_eq(v["players"][1]["discard_size"], want.size(), "size")
-		check_eq(v["players"][0]["discard"], m.players[0].discard, "viewer %d sees p0's whole discard" % viewer)
+		var keys: Array = v["players"][1].keys()
+		keys.sort()
+		check_eq(keys, ["alive", "coin", "coin_earned", "color", "facing", "hand_size", "hull", "index",
+			"known_cards", "played", "pos", "slots_filled", "status", "unknown_removed"],
+			"viewer %d: player entry keys" % viewer)
+		check_eq(v["players"][1]["hand_size"], 7, "viewer %d: hand size" % viewer)
+		check_eq(int(v["players"][1]["known_cards"].get(extra, 0)), 1, "public holdings")
+		var text := JSON.stringify(v)
+		if viewer != 1:
+			check(not v.has("me") or v["me"]["hand"] == m.players[0].hand, "only own hand")
+		else:
+			check_eq(v["me"]["hand"], m.players[1].hand, "own hand")
+			check_eq(v["me"].keys().size(), 5, "me: index, hand, plan, scrapped, choice")
+		check(text.find("\"discard\"") < 0 and text.find("deck_cards") < 0, "no discard or deck")
 	return true

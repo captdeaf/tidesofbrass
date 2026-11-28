@@ -11,7 +11,9 @@ extends SceneTree
 ##   manual=1           manual placement through each bot's place().
 ##   turn_limit=1       optional turn-15 rule.
 ## With bots= the summary adds win rate per kind (95% Wilson interval),
-## per-kind plan() timing and buys per kind.
+## per-kind plan() timing and buys per kind, and hand sizes per kind (rules
+## v0.26: every owned card is in hand): hand_avg (at the start of each turn,
+## ships afloat), hand_max, hand_end_avg (survivors at game end).
 
 const Match = preload("res://scripts/core/match.gd")
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
@@ -135,6 +137,7 @@ func _run_bots(opts: Dictionary) -> void:
 	var kind_buys := {}       # kind -> cards bought
 	var plan_ms := {}         # kind -> [total_ms, calls, max_ms]
 	var turn_ms := []         # per turn: all bots' plan() time together
+	var hand_acc := {}        # kind -> [sum of hand sizes at turn start, samples, max, sum at end, survivors at end]
 	var buys := {}
 	var buy_won := {}         # card name -> buys whose buyer won the game outright
 	var offers := {}          # card name -> times it was in the row when a player began shopping
@@ -172,6 +175,8 @@ func _run_bots(opts: Dictionary) -> void:
 			var this_turn := 0.0
 			for p in m.alive_players():
 				var k: String = seat_kind[p.index]
+				var ha: Array = hand_acc.get(k, [0, 0, 0, 0, 0])
+				hand_acc[k] = [ha[0] + p.hand.size(), ha[1] + 1, maxi(ha[2], p.hand.size()), ha[3], ha[4]]
 				var t0 := Time.get_ticks_usec()
 				var pl: Array = bots[p.index].plan(m, p.index)
 				var ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -211,6 +216,10 @@ func _run_bots(opts: Dictionary) -> void:
 				m.finish_shopping(cs)
 			m.end_turn()
 		lengths.append(m.turn)
+		for p in m.alive_players():
+			var hk: String = seat_kind[p.index]
+			var he: Array = hand_acc.get(hk, [0, 0, 0, 0, 0])
+			hand_acc[hk] = [he[0], he[1], maxi(he[2], p.hand.size()), he[3] + p.hand.size(), he[4] + 1]
 		var solo := -1
 		if m.is_over() and m.winners().size() == 1:
 			solo = int(m.winners()[0])
@@ -294,6 +303,9 @@ func _run_bots(opts: Dictionary) -> void:
 			"win_rate": snappedf(float(wk) / max(1, gk), 0.001), "win_rate_ci95": wilson(wk, gk),
 			"plan_ms_avg": snappedf(acc[0] / max(1, acc[1]), 0.01), "plan_ms_max": snappedf(acc[2], 0.01),
 			"plan_calls": acc[1], "buys": kind_buys.get(k, {}),
+			"hand_avg": snappedf(float(hand_acc.get(k, [0, 0])[0]) / max(1, hand_acc.get(k, [0, 0])[1]), 0.01),
+			"hand_max": int(hand_acc.get(k, [0, 0, 0])[2]),
+			"hand_end_avg": snappedf(float(hand_acc.get(k, [0, 0, 0, 0, 0])[3]) / max(1, hand_acc.get(k, [0, 0, 0, 0, 0])[4]), 0.01),
 		}
 	var tmax := 0.0
 	var tsum := 0.0

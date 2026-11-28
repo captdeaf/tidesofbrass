@@ -13,10 +13,10 @@ Leave "Unique backs" unchecked.
 
 | Deck | Face image | Back image | Width | Height | Number |
 |---|---|---|---|---|---|
-| Starter (make one per player) | cards/deck_starter_5x2_10cards.png | cards/back_fleet.png | 5 | 2 | 10 |
+| Starter (make one per player) | cards/deck_starter_3x2_6cards.png | cards/back_fleet.png | 3 | 2 | 6 |
 | Market | cards/deck_market_9x6_53cards.png | cards/back_fleet.png | 9 | 6 | 53 |
 
-Starter and market cards share one back on purpose, because bought cards shuffle into your own deck.
+Each player's starter deck is one of each of the 6 starter cards. Players have no deck or discard pile of their own: take your 6 starter cards into your hand at setup, and every card you own stays in your hand (bought cards go straight into it). Starter and market cards share one back, so the cards in a hand don't give away what anyone bought.
 
 ## 2. Board (Objects > Components > Custom > Board)
 
@@ -37,7 +37,7 @@ Scale one Flagship token until it fills a board hex, then copy that scale to the
 
 ## 4. Mats (Objects > Components > Custom > Board, or Custom Tile)
 
-- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, deck and discard spots, and your Flagship's hull track (0 to 8).
+- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, a reminder that all your cards live in your hand (no deck or discard pile), and your Flagship's hull track (0 to 8). At clean-up, take your played starter cards back into your hand and put played market cards on the shared market discard.
 
 For the hull marker, use a small cube (Objects > Components > Blocks) on your command mat's hull track.
 ## 5. Reference

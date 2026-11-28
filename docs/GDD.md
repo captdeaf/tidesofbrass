@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.25 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25). RULES.md is the authority on exact rules; this doc explains intent.
+v0.26 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25); no player deck or discard: a 6-card starter hand, every card you own is always in hand, Boarding Party steals a random market card from the hand (v0.26). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -9,9 +9,9 @@ Tides of Brass is a steampunk naval deckbuilder for 2 to 6 players, where every 
 **Pillars**
 
 - **Prediction over reaction.** All orders are hidden and resolve simultaneously; there is no initiative and no first strike.
-- **Cards are the orders.** Every movement and action comes from a card in your deck, so buying cards reshapes how your ship sails and fights.
+- **Cards are the orders.** Every movement and action comes from a card in your hand, so buying cards reshapes how your ship sails and fights.
 - **Play to earn.** Every card you play earns its coin value for the market, so filling all three slots pays.
-- **Small content, deep systems.** About 55 cards, 1 ship and 1 tileset; variety comes from maps, the market and decks.
+- **Small content, deep systems.** About 55 cards, 1 ship and 1 tileset; variety comes from maps, the market and the cards each player collects.
 
 **Targets**
 
@@ -23,11 +23,12 @@ Tides of Brass is a steampunk naval deckbuilder for 2 to 6 players, where every 
 
 Each player commands a single Flagship. Each turn has three ticks, and every tick resolves for all players at once.
 
-1. **Draw** 5 cards.
-2. **Plan.** Place up to one card face down in each of 3 tick slots. An empty slot means your Flagship drifts that tick.
-3. **Resolve** ticks 1, 2 and 3 in order (see below).
-4. **Market.** Coin from the cards you played, plus buoy income, pays for new cards from the shared market. Players shop one after another clockwise, starting with whoever holds the First Buyer token, which passes clockwise each turn.
-5. **Clean up.** Discard your hand and played starter cards; played market cards go to the market discard, which becomes the new market deck if the deck is empty, and empty row slots refill. Unplayed cards earn nothing.
+There is no draw: every card you own is always in your hand (v0.26).
+
+1. **Plan.** Place up to one card from your hand face down in each of 3 tick slots. An empty slot means your Flagship drifts that tick.
+2. **Resolve** ticks 1, 2 and 3 in order (see below).
+3. **Market.** Coin from the cards you played, plus buoy income, pays for new cards from the shared market. Players shop one after another clockwise, starting with whoever holds the First Buyer token, which passes clockwise each turn. Bought cards go straight into your hand, ready for next turn.
+4. **Clean up.** Played starter cards return to your hand; played market cards go to the market discard, which becomes the new market deck if the deck is empty, and empty row slots refill. Unplayed cards stay in hand and earn nothing.
 
 **Resolving a tick**
 
@@ -65,26 +66,26 @@ Every card is an order: you use both its maneuver and its action when you play i
 
 **Drift.** If you leave a tick slot empty, your Flagship moves Straight 1 and takes no action. You never get stuck, but a drifting ship is a predictable target.
 
-**Play to earn.** Only cards you play earn coin. With 5 cards for 3 slots, you choose which 3 to play, and attack cards earn 1 coin even when they miss, while cards that fire both sides earn 0.
+**Play to earn.** Only cards you play earn coin. Your hand holds every card you own and you play 3, so you choose which 3 to play, and attack cards earn 1 coin even when they miss, while cards that fire both sides earn 0.
 
-## Starting deck
+## Starting hand
 
-Every player starts with the same 10 cards, worth 12 coin in total. Playing 3 cards a turn earns about 3 coin before buoy income.
+Every player starts with the same 6 cards in hand, one of each, worth 7 coin in total (v0.26; was a 10-card deck). Playing 3 cards a turn earns about 3 coin before buoy income.
 
 | Card | Count | Maneuver | Coin |
 | --- | --- | --- | --- |
-| Full Ahead | 2 | Straight 2 | 1 |
-| Bear to Port | 2 | Gentle port | 1 |
-| Bear to Starboard | 2 | Gentle starboard | 1 |
+| Full Ahead | 1 | Straight 2 | 1 |
+| Bear to Port | 1 | Gentle port | 1 |
+| Bear to Starboard | 1 | Gentle starboard | 1 |
 | Come About Port | 1 | Hard port | 1 |
 | Come About Starboard | 1 | Hard starboard | 1 |
-| Heave To | 2 | Hold | 2 |
+| Heave To | 1 | Hold | 2 |
 
-The starter deck is maneuvers only, with no actions. Every attack has to be bought from the market, so the opening turns are about positioning and building a deck before the first shot. Heave To earns the most coin, 2, because standing still is the weakest move.
+The starters are maneuvers only, with no actions. Every attack has to be bought from the market, so the opening turns are about positioning and building a hand before the first shot. Heave To earns the most coin, 2, because standing still is the weakest move.
 
 ## Market and economy
 
-Market cards are single-shot power plays: after a market card is revealed and resolved, it earns its coin and goes to a shared market discard pile, not back to your deck. Whenever the market deck is empty, the market discard is shuffled at once to form a new market deck, and any empty row slot is filled at once (after a purchase, or at clean-up when that turn's played cards reach the market discard), so the market never runs dry and a bought-out row comes back next turn. A full row of cards nobody wants is never swept: buying is the only way to turn it over. Your starter deck of maneuvers is the permanent core; the market is ammunition you spend, and spent ammunition returns to the market for anyone to buy.
+Market cards are single-shot power plays: after a market card is revealed and resolved, it earns its coin and goes to a shared market discard pile, not back to your hand. Whenever the market deck is empty, the market discard is shuffled at once to form a new market deck, and any empty row slot is filled at once (after a purchase, or at clean-up when that turn's played cards reach the market discard), so the market never runs dry and a bought-out row comes back next turn. A full row of cards nobody wants is never swept: buying is the only way to turn it over. Your starter maneuvers are the permanent core (they return to your hand after every turn); the market is ammunition you spend, and spent ammunition returns to the market for anyone to buy.
 
 **Income**
 
@@ -107,7 +108,7 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Raking Pass Starboard | Gunnery | 2 | Gentle port / starboard | Fire starboard: 2 dmg | 2 | 1 |
 | Chain Shot | Gunnery | 2 | Hard port / starboard | Fire both sides: 1 dmg; target's later maneuvers this turn become Straight 1 | 2 | 0 |
 | Heavy Broadside | Gunnery | 2 | Hold | Fire both sides: 4 dmg | 3 | 0 |
-| Boarding Party | Gunnery | 2 | Gentle port / starboard | If adjacent: 1 dmg and steal the top card of the enemy discard | 2 | 1 |
+| Boarding Party | Gunnery | 2 | Gentle port / starboard | If adjacent: 1 dmg and take a random market card from the enemy's hand (v0.26) | 2 | 1 |
 | Opening Salvo Port | Gunnery | 2 | Hard port / starboard | Fire port: 2 dmg | 2 | 1 |
 | Opening Salvo Starboard | Gunnery | 2 | Hard port / starboard | Fire starboard: 2 dmg | 2 | 1 |
 | Running Fire | Gunnery | 2 | Straight 2 | Fire both sides: 1 dmg | 2 | 0 |
@@ -132,7 +133,7 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Change Orders | Deception | 2 | Gentle port / starboard | Replace one of your later face-down cards with one from hand | 3 | 1 |
 | Feint | Deception | 2 | Reverse 1 | Brace: take half damage | 1 | 1 |
 
-There is no line of sight: islands and reefs affect movement only, and nothing blocks a broadside. All discard piles are public, so players can count cards and guess what the opponent is holding.
+There is no line of sight: islands and reefs affect movement only, and nothing blocks a broadside. Hands are hidden, but every buy, steal and played card is public, so players can work out what the opponent is holding (only a secret Refit scrap leaves doubt).
 
 ## Board
 
@@ -158,11 +159,11 @@ Simultaneous turns let the game run both live and async, which protects against 
 | Live ranked | 45-second planning timer per turn | Core competitive play |
 | Async | Submit turns any time; games run over hours or days | Keeps matches going with a small player base |
 | vs AI | Bot simulates likely enemy plans and picks a response | Solo play and tutorial at launch |
-| Voyage (post-launch) | Short PvE run builds your deck, then an async duel against another player's saved fleet | Solo hook that also feeds PvP |
+| Voyage (post-launch) | Short PvE run builds your hand of cards, then an async duel against another player's saved fleet | Solo hook that also feeds PvP |
 
 ## Scope, risks and tuning
 
-**Content scope:** 10 starting cards, 53 market cards, 1 ship, 1 tileset, 6 terrain token types (the port buoy token was cut in v0.24). Card art shares one template: maneuver diagram plus action text.
+**Content scope:** 6 starting cards, 53 market cards, 1 ship, 1 tileset, 6 terrain token types (the port buoy token was cut in v0.24). Card art shares one template: maneuver diagram plus action text.
 
 | Risk | Mitigation |
 | --- | --- |
@@ -175,12 +176,12 @@ Simultaneous turns let the game run both live and async, which protects against 
 
 **Tuning levers to test**
 
-- Hand size vs. slots: 5 cards for 3 slots; try 4 or 6 if buying feels too weak or too strong.
+- Hand vs. slots: a hand of all your cards, play 3 (v0.26). Watch whether a growing hand makes late turns too flexible, or whether 6 starters are too few early.
 - Coin balance: watch whether 0-coin double broadsides still get bought, and whether 1-coin attacks crowd out movement cards.
 - Hull: 8 (down from 12 in v0.24, with all repair removed) may make games too long or too short.
 
 ## Open questions
 
-- [ ] Is 5 cards for 3 slots the right squeeze, or does drifting happen too often?
+- [ ] Is "hand of all cards; play 3" the right squeeze, or does a big late-game hand remove too much tension?
 - [ ] Do players buy too rarely or too often at the current coin values?
 - [ ] Does the board need a smaller variant for 2–3 players?

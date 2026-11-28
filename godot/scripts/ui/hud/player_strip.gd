@@ -2,9 +2,10 @@ extends PanelContainer
 ## One player's row in the HUD: seat colour, name, seat kind ("Human",
 ## "Hard bot"...), "Thinking..." (animated) while its bot thinks, hull track,
 ## coin and card counts, status chips, First Buyer token, what the player is
-## doing now, and which tick slots hold a card. "Discard N" is a button:
-## discard piles are public (rules v0.24), so clicking it emits
-## discard_pressed(index) and the HUD opens that player's pile.
+## doing now, and which tick slots hold a card. Rules v0.26: every card a
+## player owns is in the hand, which is hidden; the strip shows "Hand N"
+## (hand_size) and a "Known N" chip whose tooltip lists the cards that player
+## is publicly known to own (known_cards, unknown_removed). Never hand ids.
 ## Fed only PUBLIC data: one entry of m.player_view(-1)["players"] plus a few
 ## flags the HUD works out from the controller (see update_from()).
 ## Use via: const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
@@ -16,11 +17,11 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const SMALL := 16
 const NORMAL := 19
 
-signal discard_pressed(index: int)
-
 var seat_color := Color.WHITE
 ## This strip's player index (set by the HUD).
 var index := -1
+## CardDB for card names in the known-cards tooltip (set by the HUD; may be null).
+var card_db = null
 
 var _style: StyleBoxFlat
 var _name: Label
@@ -32,7 +33,7 @@ var _hull_num: Label
 var _slots_box: HBoxContainer
 var _slots: PipRow
 var _counts: Label
-var _discard: Button
+var _known: Label
 var _chips: HFlowContainer
 var _think_base := ""
 ## Readable for tests and screenshots.
@@ -106,31 +107,21 @@ func _init() -> void:
 	v.add_child(_chips)
 	_counts = _label(SMALL, Color(0.85, 0.83, 0.77))
 	_chips.add_child(_counts)
-	_discard = Button.new()
-	_discard.name = "DiscardButton"
-	_discard.flat = true
-	_discard.focus_mode = Control.FOCUS_NONE
-	_discard.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_discard.add_theme_font_size_override("font_size", SMALL)
-	_discard.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
-	_discard.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.75))
-	_discard.add_theme_constant_override("h_separation", 0)
-	var db := StyleBoxFlat.new()
-	db.bg_color = Color(1, 1, 1, 0.06)
-	db.border_color = Color(0.85, 0.68, 0.3, 0.55)
-	db.border_width_bottom = 1
-	db.set_corner_radius_all(3)
-	db.content_margin_left = 5
-	db.content_margin_right = 5
-	db.content_margin_top = 0
-	db.content_margin_bottom = 0
-	_discard.add_theme_stylebox_override("normal", db)
-	var dh := db.duplicate()
-	dh.bg_color = Color(1, 1, 1, 0.16)
-	_discard.add_theme_stylebox_override("hover", dh)
-	_discard.add_theme_stylebox_override("pressed", dh)
-	_discard.pressed.connect(func(): discard_pressed.emit(index))
-	_chips.add_child(_discard)
+	_known = Label.new()
+	_known.name = "KnownCards"
+	_known.mouse_filter = Control.MOUSE_FILTER_STOP
+	_known.mouse_default_cursor_shape = Control.CURSOR_HELP
+	_known.add_theme_font_size_override("font_size", SMALL)
+	_known.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
+	var kb := StyleBoxFlat.new()
+	kb.bg_color = Color(1, 1, 1, 0.06)
+	kb.border_color = Color(0.85, 0.68, 0.3, 0.55)
+	kb.border_width_bottom = 1
+	kb.set_corner_radius_all(3)
+	kb.content_margin_left = 5
+	kb.content_margin_right = 5
+	_known.add_theme_stylebox_override("normal", kb)
+	_chips.add_child(_known)
 
 
 ## p: one entry of player_view(-1)["players"].
@@ -177,13 +168,14 @@ func update_from(p: Dictionary, info: Dictionary) -> void:
 		_slots.color = seat_color
 		_slots.mask = slots
 
-	_counts.text = "Coin %d   Hand %d   Deck %d" % [int(p.get("coin", 0)),
-		int(p.get("hand_size", 0)), int(p.get("deck_size", 0))]
-	var nd := int(p.get("discard_size", 0))
-	_discard.text = "Discard %d" % nd
-	_discard.tooltip_text = "Look through %s's discard pile (public, face up)" % str(p.get("color", "?"))
+	_counts.text = "Coin %d   Hand %d" % [int(p.get("coin", 0)), int(p.get("hand_size", 0))]
+	_counts.tooltip_text = "Cards in hand (all the cards this player owns that are not on the mat). Hands are hidden."
+	_counts.mouse_filter = Control.MOUSE_FILTER_PASS
+	_known.text = "Known %d" % known_count(p)
+	_known.tooltip_text = known_cards_text(p, card_db)
+	_known.visible = alive
 	for c in _chips.get_children():
-		if c != _counts and c != _discard:
+		if c != _counts and c != _known:
 			_chips.remove_child(c)
 			c.queue_free()
 	for chip in status_chips(p):
@@ -200,6 +192,52 @@ func _process(_delta: float) -> void:
 static func _dots() -> String:
 	var n := int(Time.get_ticks_msec() / 350) % 4
 	return ".".repeat(n) + " ".repeat(3 - n)
+
+
+## How many cards a player-view entry's known_cards lists (copies counted).
+static func known_count(p: Dictionary) -> int:
+	var n := 0
+	var known = p.get("known_cards", {})
+	if known is Dictionary:
+		for id in known:
+			n += int(known[id])
+	return n
+
+
+## Tooltip text for a player-view entry's PUBLIC known cards: every card the
+## player may still own (starters, buys, steals, less played market cards),
+## market cards first, then starters, each sorted by name. unknown_removed > 0:
+## that many of them were scrapped (Refit) and nobody else knows which.
+static func known_cards_text(p: Dictionary, db) -> String:
+	var known = p.get("known_cards", {})
+	var who := str(p.get("color", "?"))
+	if not bool(p.get("alive", true)):
+		return "%s has sunk." % who
+	var lines := PackedStringArray()
+	lines.append("%s's known cards (public: starters, buys and steals,\nless market cards played). Hand: %d cards." % [who, int(p.get("hand_size", 0))])
+	# Grouped by name: port / starboard copies have different ids, same name.
+	var market := {}
+	var starters := {}
+	if known is Dictionary:
+		for id in known:
+			var nm := str(id)
+			if db != null and db.has_card(str(id)):
+				nm = str(db.get_card(str(id)).get("name", id))
+			var group: Dictionary = starters if db != null and db.has_card(str(id)) and not db.is_market_card(str(id)) else market
+			group[nm] = int(group.get(nm, 0)) + int(known[id])
+	for pair in [["Market cards:", market], ["Starters:", starters]]:
+		var names: Array = pair[1].keys()
+		if names.is_empty():
+			continue
+		names.sort()
+		lines.append(pair[0])
+		for nm in names:
+			var n: int = pair[1][nm]
+			lines.append("  %s%s" % [nm, "  x%d" % n if n > 1 else ""])
+	var unk := int(p.get("unknown_removed", 0))
+	if unk > 0:
+		lines.append("+%d unknown: %d of these were scrapped (Refit); which is hidden." % [unk, unk])
+	return "\n".join(lines)
 
 
 ## [text, bg, fg, tooltip] for each public status of a player-view entry.

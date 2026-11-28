@@ -42,7 +42,7 @@ def parse_action(card):
     if low.startswith("fire starboard"):
         return {"type": "fire", "sides": ["starboard"], "damage": dmg}
     if low.startswith("board"):
-        return {"type": "board", "damage": dmg, "steal_discard": True}
+        return {"type": "board", "damage": dmg, "steal_hand_market": True}
     if low.startswith("ram"):
         return {"type": "ram", "damage": dmg, "self_damage": 1}
     if low.startswith("drop a mine"):
@@ -69,11 +69,11 @@ def parse_action(card):
 
 
 def export_cards():
-    out = {"version": "0.24", "maneuvers": {}, "starter": [], "market": []}
+    out = {"version": "0.26", "maneuvers": {}, "starter": [], "market": []}
     for code, (label, steps) in C.MANEUVERS.items():
         out["maneuvers"][code] = {"label": label, "steps": steps}
     # Individual images are sliced from the sheets in the same order as expand().
-    for group, cards, sheet_cols in (("starter", C.STARTER, 5), ("market", C.MARKET, C.MARKET_COLS)):
+    for group, cards, sheet_cols in (("starter", C.STARTER, C.STARTER_COLS), ("market", C.MARKET, C.MARKET_COLS)):
         idx = 0
         seen = {}
         for c in cards:
@@ -110,7 +110,7 @@ def export_cards():
 def slice_sheets(data):
     from PIL import Image
     CW, CH = 409, 585
-    sheets = {"starter": ("deck_starter_5x2_10cards.png", 5), "market": (C.MARKET_SHEET, C.MARKET_COLS)}
+    sheets = {"starter": (C.STARTER_SHEET, C.STARTER_COLS), "market": (C.MARKET_SHEET, C.MARKET_COLS)}
     for group, (fname, cols) in sheets.items():
         sheet = Image.open(os.path.join(ASSETS, "cards", fname))
         os.makedirs(os.path.join(ASSETS, "cards", group), exist_ok=True)

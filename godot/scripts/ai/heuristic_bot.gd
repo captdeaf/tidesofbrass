@@ -2,21 +2,35 @@ extends RefCounted
 ## HeuristicBot (M3 A1/A2): one-turn lookahead plus a position score.
 ## Same API as every bot (see bots.gd): plan(), shop(), answer(), place().
 ##
+## Rules v0.26: there is no deck, draw or discard; every card a player owns is
+## in hand, so the whole hand is always available, and holdings are public
+## (public_holdings / known_cards). The only hidden card identities are
+## secret Refit scraps and face-down plans.
+##
 ## Plan: list the candidate plans from the own hand (ordered picks of up to 3
-## cards, drifts included, duplicates by card id pruned); rank them with a
-## cheap solo preview (m.preview_plan on a determinized clone) and keep the top
-## `width`; then for `samples` determinizations c = m.clone_for(i, rng)
-## (hidden cards redealt from public info: never the real hands), sample one
-## plan per enemy from its redealt hand, and score every kept candidate with
-## c.clone().simulate_turn() against those same enemy plans (common random
-## numbers). Score = hull won/lost (sinks weighted heavily), coin earned, the
-## value of market cards spent (they go to the market discard when played),
-## and a position term after the turn. Damage dealt weighs more than damage
-## taken, and more as the game goes on (see _aggression).
+## cards, drifts included, duplicates by card id pruned; with a big hand only
+## the starters and the best `max_hand_market` market cards by a one-card
+## preview take part, see _plan_hand); rank them with a cheap solo preview
+## (m.preview_plan on a determinized clone) and keep the top `width`; then for
+## `samples` determinizations c = m.clone_for(i, rng) (other hands redealt
+## from their public holdings: exact unless they scrapped with Refit; never
+## the real hands), sample one plan per enemy from its hand, and score every
+## kept candidate with c.clone().simulate_turn() against those same enemy
+## plans (common random numbers). Score = hull won/lost (sinks weighted
+## heavily), coin earned, the value of market cards spent (one use each: they
+## go to the market discard when played), market cards won or lost to
+## Boarding Party steals, and a position term after the turn. Damage dealt
+## weighs more than damage taken, and more as the game goes on (see
+## _aggression).
 ##
 ## Shop: buy the best affordable cards whose value beats a threshold that
-## rises with the market cards already in the deck; if nothing is worth it,
-## turn over a full row of unwanted cards with one cheap buy (_cycle_pick).
+## rises slowly with the market cards already held (a held card never crowds
+## out another, since every card is always in hand, but only 3 cards are
+## played a turn, so a big hand has diminishing returns); if nothing is worth
+## it, turn over a full row of unwanted cards with one cheap buy (_cycle_pick).
+##
+## Refit scraps are always declined: scrapping a starter loses one of the 6
+## basic maneuvers for good, and there is no deck left to thin.
 ##
 ## Difficulty is only search width, sampling, enemy modelling and noise: no
 ## level reads hidden information. Everything random uses this bot's own rng.
@@ -57,8 +71,11 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## chase (turn limit on: extra damage weight when behind as turn 15 nears).
 ## multi_dmg: damage weight factor with more than 2 players.
 ## Shopping (see shop): buy_base, buy_per_card (threshold rises per market
-## card already in the deck), cycle (0 = never buy just to turn the row
-## over), cycle_share (see _cycle_pick).
+## card already held), cycle (0 = never buy just to turn the row over),
+## cycle_share (see _cycle_pick). steal_weight: hull points per coin of cost
+## of a market card won (or lost) by a Boarding Party steal. max_hand_market:
+## distinct market cards considered when planning (the rest pruned by a
+## one-card preview), which bounds the candidate count as hands grow.
 ## Levels differ only in search size, the enemy model (enemy_tries, aim) and
 ## Easy's noise; every level shares the evaluation and shopping weights.
 static func params_for(k: String) -> Dictionary:
@@ -70,15 +87,15 @@ static func params_for(k: String) -> Dictionary:
 		"static_arcs": 1.0, "fire_pot": 0.0, "aim": 0.0, "low_ramp": 1.5,
 		"pressure": 1.0, "lead_push": 1.0, "lead_keep": 0.5, "chase": 1.0,
 		"buy_base": 3.0, "buy_per_card": 0.3, "cycle": 1, "cycle_share": 0.3,
-		"multi_dmg": 1.0,
+		"multi_dmg": 1.0, "steal_weight": 0.35, "max_hand_market": 7,
 	}
 	match k:
 		"easy":
 			p.merge({"samples": 2, "width": 10, "enemy_tries": 1, "noise": 2.0,
-				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40}, true)
+				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40, "max_hand_market": 5}, true)
 		"hard":
 			p.merge({"samples": 12, "width": 90, "enemy_tries": 10, "noise": 0.0, "aim": 1.0,
-				"choice_samples": 8, "max_sims": 900}, true)
+				"choice_samples": 8, "max_sims": 900, "max_hand_market": 8}, true)
 	return p
 
 
@@ -101,7 +118,7 @@ func plan(m, i: int) -> Array:
 		return _first_three(hand)
 	_cache_cards(m)
 	var ctx := _context(m, i)
-	var cands := _candidates(hand)
+	var cands := _candidates(_plan_hand(base, i, hand, ctx))
 	# Stage 1: cheap solo prefilter.
 	var pre := []
 	var where := [{}, {}, {}]
@@ -140,6 +157,7 @@ func plan(m, i: int) -> Array:
 	totals.fill(0.0)
 	for s in range(samples):
 		var c = base if s == 0 else m.clone_for(i, rng)
+		ctx["held"] = _held_values(c)
 		var plans := []
 		for p in c.players:
 			if p.index == i or not p.alive:
@@ -173,6 +191,40 @@ func _first_three(hand: Array) -> Array:
 	for k in range(3):
 		out.append(hand[k] if k < hand.size() else "")
 	return out
+
+
+## The cards plan() builds candidates from: every starter, plus the best
+## max_hand_market distinct market cards by their best one-card solo preview
+## (alone in any slot). Rules v0.26 hands only grow, and the candidate count
+## grows with the cube of the hand.
+func _plan_hand(base, i: int, hand: Array, ctx: Dictionary) -> Array:
+	var keep := []
+	var market := []
+	var seen := {}
+	for id in hand:
+		if not _ci(id)["market"]:
+			keep.append(id)
+		elif not seen.has(id):
+			seen[id] = true
+			market.append(id)
+	var cap: int = int(params["max_hand_market"])
+	if market.size() <= cap:
+		return hand
+	var scored := []
+	for k in range(market.size()):
+		var best := -INF
+		for slot in range(3):
+			var p := ["", "", ""]
+			p[slot] = market[k]
+			best = maxf(best, _solo_score(base, i, p, ctx, true))
+		scored.append([best, k])
+	scored.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for k in range(cap):
+		var id: String = market[scored[k][1]]
+		for x in hand:
+			if x == id:
+				keep.append(x)
+	return keep
 
 
 ## Every distinct ordered plan: each slot is a drift or a hand card, each hand
@@ -220,20 +272,20 @@ func _ci(id: String) -> Dictionary:
 		"attack": false, "damage": 0, "sides": [], "maneuver": ""})
 
 
-## Public facts for one plan() call: attack density of every player's known
-## cards (own exact, others from public holdings), trade buoys.
+## Public facts for one plan() call: how armed every player is (own hand
+## exact, others from public holdings; rules v0.26: every owned card is in
+## hand, so an attack card held is an attack card available this turn), trade
+## buoys. att[j] = 1 - 0.6^(attack cards j may hold): 0 unarmed, 0.4 with
+## one, about 0.8 with three.
 func _context(m, i: int) -> Dictionary:
 	var hold: Array = m.public_holdings(i)
 	var att := []
 	for h in hold:
-		var n := 0
 		var a := 0
-		for id in h["known_cards"]:
-			var cnt: int = int(h["known_cards"][id])
-			n += cnt
+		for id in h["hidden"]:
 			if _ci(id)["attack"]:
-				a += cnt
-		att.append(float(a) / max(1, n))
+				a += int(h["hidden"][id])
+		att.append(1.0 - pow(0.6, float(a)))
 	var ctx := {"me": i, "att": att, "n": m.players.size(),
 		"trade": m.board.buoys("trade"), "board": m.board,
 		# Optional turn limit: after this turn the most hull wins.
@@ -280,8 +332,9 @@ func _aggression(m, i: int, ctx: Dictionary) -> void:
 
 # ================================================================ evaluation
 
-## Value lost by playing market cards (they leave the deck for the market
-## discard when played): spend_weight per coin of cost.
+## Value lost by playing market cards (one use each: they leave the hand for
+## the market discard when played, while a held card stays available every
+## turn): spend_weight per coin of cost.
 func _spend_cost(p: Array, ctx: Dictionary) -> float:
 	var s := 0.0
 	if ctx.get("last", false):
@@ -333,8 +386,34 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 	# Coin: what was earned (cards + trade buoys), not the catch-up bonus.
 	var coin: int = me.coin - (1 if me.hull <= CATCH_UP_HULL else 0)
 	s += 0.35 * coin
+	# Boarding Party steals: market cards that changed hands this turn (my
+	# gain counts fully, an enemy's gain is shared among the enemies).
+	var held: Array = ctx.get("held", [])
+	if not held.is_empty():
+		var now := _held_values(d)
+		var sw: float = float(params["steal_weight"])
+		for p in d.players:
+			if p.index >= held.size() or not p.alive:
+				continue
+			var dv: float = float(now[p.index]) - float(held[p.index])
+			if dv == 0.0:
+				continue
+			s += sw * dv if p.index == i else -sw * dv / maxf(1.0, float(ctx["n"]) - 1.0)
 	s += float(params["position"]) * _position(d, i, ctx)
 	return s
+
+
+## Total cost of the market cards every player owns (hand + command mat), so
+## during a turn only steals (and scraps) change it.
+func _held_values(c) -> Array:
+	var out := []
+	for p in c.players:
+		var v := 0
+		for arr in [p.hand, p.played]:
+			for id in arr:
+				v += int(_ci(id)["cost"])
+		out.append(v)
+	return out
 
 
 ## Position after the turn: enemies in my arcs vs me in theirs, distance,
@@ -388,9 +467,10 @@ func _position(d, i: int, ctx: Dictionary) -> float:
 	return s
 
 
-## Chance that a hand of 5 holds at least one attack, from the attack share.
+## Chance of an attack being available: att (see _context) already is that,
+## since rules v0.26 every owned card is always in hand.
 static func _presence(frac: float) -> float:
-	return 1.0 - pow(1.0 - clampf(frac, 0.0, 1.0), 5.0)
+	return clampf(frac, 0.0, 1.0)
 
 
 ## Share of simple one-card maneuvers (S1, S2, GP, GS, HP, HS, Hold, ignoring
@@ -485,7 +565,9 @@ func _solo_score(c, j: int, p: Array, ctx: Dictionary, own: bool, collect = null
 
 
 ## One plausible plan for enemy j on determinized clone c: the best of
-## enemy_tries random plans from its redealt hand by the solo score.
+## enemy_tries random plans from its hand by the solo score. Rules v0.26: in
+## the clone that hand is its public holdings, exact unless it scrapped with
+## Refit (then the scrapped card is guessed at random by clone_for).
 func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 	var hand: Array = c.players[j].hand
 	var tries: int = maxi(1, int(params["enemy_tries"]))
@@ -512,14 +594,18 @@ func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 
 # ================================================================== shopping
 
-## Base value of a market card in "hull points" (before deck needs).
+## Base value of a market card in "hull points" (before hand needs).
 ## Keys are card names without the side ("raking_pass_port" -> "raking_pass").
+## Rules v0.26: a market card is used once (played -> market discard) and is
+## always in hand until then, so the value is that of one well-timed use.
 const CARD_VALUE := {
 	"heavy_broadside": 8.0, "crossing_the_t": 7.5, "raking_pass": 5.5, "chain_shot": 3.5,
-	"boarding_party": 3.5, "ramming_speed": 4.5, "full_steam": 1.0, "hard_to_port": 1.5,
+	"boarding_party": 3.0, "ramming_speed": 4.5, "full_steam": 1.0, "hard_to_port": 1.5,
 	"hard_to_starboard": 1.5, "slingshot": 2.0, "head_of_steam": 2.0, "evasive_zigzag": 3.0,
 	"wheel_over": 2.0, "sweeping_turn": 1.5,
-	"lay_mines": 3.0, "refit": 2.5, "smoke_screen": 3.5, "intercepted_signals": 1.5,
+	# Refit (v0.26): no deck to thin and a scrapped starter is gone for good,
+	# so the bot never scraps; the card is just a hard turn with 1 coin.
+	"lay_mines": 3.0, "refit": 0.5, "smoke_screen": 3.5, "intercepted_signals": 1.5,
 	"change_orders": 2.0, "feint": 2.5,
 	# v0.24 Gunnery cards.
 	"opening_salvo": 5.0,    # hard turn, one side 2, cost 2, coin 1
@@ -542,20 +628,46 @@ static func _value_key(id: String) -> String:
 	return name
 
 
-func _card_value(m, id: String, deck: Dictionary, hull: int) -> float:
+## Value of adding card id to `held` ({id: count}, the bot's own holdings).
+## Every held card is always available (rules v0.26), so there are no draw
+## odds: attack cards lose value with the number of attacks already held (only
+## 3 cards are played a turn, and each is used once). Boarding Party is worth
+## more the more market cards the enemies hold (public holdings), since its
+## steal takes a random one of them.
+func _card_value(m, i: int, id: String, held: Dictionary) -> float:
 	var v: float = float(CARD_VALUE.get(_value_key(id), 1.5))
 	var ci := _ci(id)
-	var n := 0
-	var att := 0
-	for k in deck:
-		n += int(deck[k])
-		if _ci(k)["attack"]:
-			att += int(deck[k])
-	var frac: float = float(att) / maxi(1, n)
 	if ci["attack"]:
-		v *= 1.4 if frac < 0.25 else (1.0 if frac < 0.45 else 0.7)
+		var att := 0
+		for k in held:
+			if _ci(k)["attack"]:
+				att += int(held[k])
+		v *= 1.4 if att == 0 else (1.15 if att <= 2 else (1.0 if att <= 4 else 0.75))
+	if ci["type"] == "board":
+		v += _steal_bonus(m, i)
 	v += 0.4 * float(ci["coin"])
 	return v
+
+
+## Boarding Party: expected extra value of its steal, from the market cards
+## the living enemies hold (public holdings; scraps can only lower it).
+func _steal_bonus(m, i: int) -> float:
+	var hold: Array = m.public_holdings(i)
+	var n := 0
+	var cost := 0
+	for h in hold:
+		if int(h["player"]) == i or not h["alive"]:
+			continue
+		for id in h["hidden"]:
+			if _ci(id)["market"]:
+				n += int(h["hidden"][id])
+				cost += int(h["hidden"][id]) * int(_ci(id)["cost"])
+	if n == 0:
+		return -1.0   # nothing to steal: 1 damage at boarding range only
+	# Average card cost times the steal weight both ways (I gain, they lose),
+	# less when there are only one or two cards to take.
+	var avg: float = float(cost) / n
+	return minf(3.0, 2.0 * float(params["steal_weight"]) * avg) * minf(1.0, n / 2.0)
 
 
 func shop(m, i: int) -> void:
@@ -565,15 +677,15 @@ func shop(m, i: int) -> void:
 	var me = m.players[i]
 	if bool(m.use_turn_limit) and int(m.turn) >= TURN_LIMIT:
 		return   # the game ends after this turn: a bought card is never played
-	var deck: Dictionary = m.public_holdings(i)[i]["known_cards"].duplicate()
+	var held: Dictionary = m.public_holdings(i)[i]["known_cards"].duplicate()
 	var cycles := 0
 	for _guard in range(8):
-		var threshold := _buy_threshold(m, deck)
+		var threshold := _buy_threshold(m, held)
 		var coin: int = me.coin
 		var row: Array = m.market_row
 		var vals := []
 		for r in range(row.size()):
-			var v := _card_value(m, row[r], deck, me.hull) - threshold
+			var v := _card_value(m, i, row[r], held) - threshold
 			if float(params["shop_noise"]) > 0.0:
 				v += rng.randfn(0.0, float(params["shop_noise"]))
 			vals.append(v)
@@ -594,24 +706,25 @@ func shop(m, i: int) -> void:
 				best_sum = sum
 				best_pick = top
 		if best_pick < 0 and cycles < int(params["cycle"]) * 2:
-			best_pick = _cycle_pick(m, row, coin, deck, me.hull, threshold)
+			best_pick = _cycle_pick(m, i, row, coin, held, threshold)
 			cycles += 1
 		if best_pick < 0 or m.buy_error(i, best_pick) != "":
 			return
 		var id: String = row[best_pick]
 		if m.buy(i, best_pick) != "":
 			return
-		deck[id] = int(deck.get(id, 0)) + 1
+		held[id] = int(held.get(id, 0)) + 1
 
 
 ## Value a card must beat to be bought: buy_base, plus buy_per_card for every
-## market card already in the deck (each new one is drawn later and crowds the
-## hand), plus 2 on the turn before a turn limit ends the game.
-func _buy_threshold(m, deck: Dictionary) -> float:
+## market card already held (rules v0.26: a held card never crowds the hand,
+## but only 3 cards are played a turn, so each extra card is used later or
+## not at all), plus 2 on the turn before a turn limit ends the game.
+func _buy_threshold(m, held: Dictionary) -> float:
 	var market := 0
-	for id in deck:
+	for id in held:
 		if _ci(id)["market"]:
-			market += int(deck[id])
+			market += int(held[id])
 	var t: float = float(params["buy_base"]) + float(params["buy_per_card"]) * market
 	if bool(m.use_turn_limit) and int(m.turn) == TURN_LIMIT - 1:
 		t += 2.0
@@ -621,17 +734,17 @@ func _buy_threshold(m, deck: Dictionary) -> float:
 ## Row index of the cheapest affordable card to buy just to turn the row over,
 ## or -1. Rules v0.25: a bought-out slot refills at clean-up anyway, but a
 ## full row of cards nobody wants is never swept, so with disciplined buying
-## the row can clog for good. Unspent coin is lost, so turning one card over
-## costs only a weak card in the deck; it is worth it when at least
-## cycle_share of the market deck (public multiset, order unknown) would be
-## worth buying.
-func _cycle_pick(m, row: Array, coin: int, deck: Dictionary, hull: int, threshold: float) -> int:
+## the row can clog for good. Unspent coin is lost, and a weak card held costs
+## nothing (rules v0.26: no deck to dilute), so turning one card over is
+## worth it when at least cycle_share of the market deck (public multiset,
+## order unknown) would be worth buying.
+func _cycle_pick(m, i: int, row: Array, coin: int, held: Dictionary, threshold: float) -> int:
 	var pool: Array = m.market_deck
 	if pool.is_empty() or row.size() < Match.MARKET_ROW_SIZE:
 		return -1
 	var good := 0
 	for id in pool:
-		if _card_value(m, id, deck, hull) > threshold:
+		if _card_value(m, i, id, held) > threshold:
 			good += 1
 	if float(good) / pool.size() < float(params["cycle_share"]):
 		return -1
@@ -641,7 +754,7 @@ func _cycle_pick(m, row: Array, coin: int, deck: Dictionary, hull: int, threshol
 		if c > coin:
 			continue
 		if pick < 0 or c < int(_ci(row[pick])["cost"]) or (c == int(_ci(row[pick])["cost"])
-				and _card_value(m, row[r], deck, hull) > _card_value(m, row[pick], deck, hull)):
+				and _card_value(m, i, row[r], held) > _card_value(m, i, row[pick], held)):
 			pick = r
 	return pick
 
@@ -703,24 +816,11 @@ func _answer_replan(m, i: int, ch: Dictionary) -> Dictionary:
 	return opts[_best_option(m, i, opts)]
 
 
-## Refit: scrap the weakest starter when the deck has enough market cards to
-## be worth thinning; never a market card.
-func _answer_scrap(m, i: int, ch: Dictionary) -> Dictionary:
-	var cards: Array = ch.get("cards", [])
-	var known: Dictionary = m.public_holdings(i)[i]["known_cards"]
-	var total := 0
-	var market := 0
-	for id in known:
-		total += int(known[id])
-		if _ci(id)["market"]:
-			market += int(known[id])
-	if market < 3 or total <= 8:
-		return {}
-	var order := ["full_ahead__s2", "come_about_port__hp", "come_about_starboard__hs",
-		"bear_to_port__gp", "bear_to_starboard__gs"]
-	for id in order:
-		if id in cards:
-			return {"card": id}
+## Refit: always decline. Rules v0.26 have no deck to thin (every card is
+## always in hand, so a weak card costs nothing to hold), a scrapped starter
+## is one of only 6 basic maneuvers lost for good, and a scrapped market card
+## is a free use thrown away.
+func _answer_scrap(_m, _i: int, _ch: Dictionary) -> Dictionary:
 	return {}
 
 
@@ -738,6 +838,7 @@ func _best_option(m, i: int, opts: Array) -> int:
 	totals.fill(0.0)
 	for _s in range(samples):
 		var base = m.clone_for(i, rng)
+		ctx["held"] = _held_values(base)
 		for k in range(opts.size()):
 			var d = base.clone()
 			if d.answer_choice(i, opts[k]) != "":

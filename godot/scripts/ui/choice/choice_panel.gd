@@ -42,6 +42,7 @@ const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const CardSlot = preload("res://scripts/ui/planning/card_slot.gd")
+const HandGrid = preload("res://scripts/ui/common/hand_grid.gd")
 
 const CARD := Vector2(120, 172)
 const BIG_W := 300.0
@@ -434,13 +435,14 @@ func _build_replan() -> void:
 	var lt := Label.new()
 	lt.text = "Your hand: drag a card onto a later order (or click card, then slot)"
 	left.add_child(lt)
-	var hrow := HBoxContainer.new()
-	hrow.add_theme_constant_override("separation", 8)
-	left.add_child(hrow)
 	var cards: Array = choice.get("cards", [])
+	# Room left of the later-order slots (2 slots + gaps + margins).
+	var hrow := _hand_grid(cards.size(), _hand_avail_w() - 2.0 * (CARD.x + 12.0) - 60.0)
+	left.add_child(hrow.get_parent())
+	var hsize: Vector2 = hrow.get_meta("card")
 	var picked_once := false
 	for k in range(cards.size()):
-		var s = CardSlot.make("hand", k, CARD)
+		var s = CardSlot.make("hand", k, hsize)
 		s.name = "Hand%d" % (k + 1)
 		s.card_id = cards[k]
 		if not picked_once and cards[k] == sel_card:
@@ -489,13 +491,13 @@ func _build_scrap() -> void:
 	var lt := Label.new()
 	lt.text = "Click a card in your hand to remove it from the game for good (nobody else sees which)."
 	_body.add_child(lt)
-	var hrow := HBoxContainer.new()
-	hrow.add_theme_constant_override("separation", 8)
-	_body.add_child(hrow)
 	var cards: Array = choice.get("cards", [])
+	var hrow := _hand_grid(cards.size(), _hand_avail_w())
+	_body.add_child(hrow.get_parent())
+	var hsize: Vector2 = hrow.get_meta("card")
 	var picked_once := false
 	for k in range(cards.size()):
-		var s = CardSlot.make("hand", k, CARD)
+		var s = CardSlot.make("hand", k, hsize)
 		s.name = "Hand%d" % (k + 1)
 		s.draggable = false
 		s.card_id = cards[k]
@@ -505,6 +507,36 @@ func _build_scrap() -> void:
 		s.clicked.connect(func(sl): select_card(sl.card_id))
 		s.hovered.connect(_on_hover)
 		hrow.add_child(s)
+
+
+## Width the choice box can give a row of hand cards.
+func _hand_avail_w() -> float:
+	var vw := get_viewport_rect().size.x if is_inside_tree() else 1920.0
+	return vw - 120.0
+
+
+## A scrollable grid for `n` hand cards (rules v0.26: the hand can hold
+## 15+ cards) that fits `avail_w` and about a third of the window height.
+## Returns the GridContainer (inside a ScrollContainer: add its parent);
+## meta "card" is the card size to use.
+func _hand_grid(n: int, avail_w: float) -> GridContainer:
+	var vh := get_viewport_rect().size.y if is_inside_tree() else 1080.0
+	var g := HandGrid.fit(n, avail_w, maxf(CARD.y, vh * 0.32), CARD, 84.0, 8.0)
+	var sc := ScrollContainer.new()
+	sc.name = "HandScroll"
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if g["scroll"] else ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size = Vector2(g["width"] + (12.0 if g["scroll"] else 0.0), g["view_h"])
+	sc.mouse_filter = Control.MOUSE_FILTER_PASS
+	var grid := GridContainer.new()
+	grid.name = "HandGrid"
+	grid.columns = g["columns"]
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	grid.mouse_filter = Control.MOUSE_FILTER_PASS
+	grid.set_meta("card", g["card"])
+	sc.add_child(grid)
+	return grid
 
 
 ## The player's plan as it would be after the answer being built, from the

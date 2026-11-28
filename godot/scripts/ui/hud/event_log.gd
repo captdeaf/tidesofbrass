@@ -112,7 +112,8 @@ func describe(e: Dictionary) -> String:
 		"mine_placed":
 			return "    A mine is laid"
 		"steal":
-			return "    %s steals a card from %s" % [_pn(e["player"]), _pn(e["from"])]
+			# Public (v0.26): the stolen card is revealed to everyone.
+			return "    %s boards %s and takes %s" % [_pn(e["player"]), _pn(e["from"]), _card(e.get("card", "?"))]
 		"needs_choice":
 			return "    %s must choose (%s)" % [_pn(e["player"]), _card(e.get("card", e.get("kind", "")))]
 		"swap":

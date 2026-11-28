@@ -103,7 +103,7 @@ func test_six_player_buyout_refills_at_clean_up_and_buying_resumes() -> bool:
 	m.players[shopper].coin = 999
 	var id: String = m.market_row[0]
 	check_eq(m.buy(shopper, 0), "", "buy resumes on turn 2")
-	check(m.players[shopper].discard.has(id), "bought card in the discard")
+	check(m.players[shopper].hand.has(id), "bought card in the hand")
 	check_eq(m.market_row.size(), 5, "refilled from the last deck card")
 	check(m.market_deck.is_empty(), "deck empty again")
 	return true
@@ -261,8 +261,21 @@ func _greedy_game_with_clean_up_refill():
 			if m.is_over():
 				break
 			m.start_turn()
+			# Rules v0.26 (cards stay in hand): play only starters until the
+			# market is drained and a slot is empty, then play market cards
+			# so they reach the market discard and refill the row at clean-up.
+			var drained: bool = m.market_deck.is_empty() and m.market_discard.is_empty() 				and m.market_row.size() < Match.MARKET_ROW_SIZE
 			for p in m.alive_players():
-				m.submit_plan(p.index, RandomBot.plan(m, p.index, rng))
+				var pool := []
+				for id in p.hand:
+					if drained == m.db.is_market_card(id):
+						pool.append(id)
+				var plan := ["", "", ""]
+				for k in range(3):
+					if pool.is_empty():
+						break
+					plan[k] = pool.pop_at(rng.randi_range(0, pool.size() - 1))
+				m.submit_plan(p.index, plan)
 			m.resolve_turn()
 			while m.is_choosing():
 				for c in m.pending_choices():
@@ -306,5 +319,18 @@ func test_v024_logs_are_refused() -> bool:
 	log[0]["log_version"] = 1
 	var r: Dictionary = Match.replay(log)
 	check(r["match"] == null, "log_version 1 (rules v0.24 market) is not replayed")
+	check(str(r["error"]).contains("log_version"), "error names the log version")
+	return true
+
+
+## Rules v0.26 (no decks or discards) bumped the log to version 3: a v0.25
+## log (log_version 2) is refused, since it would replay differently.
+func test_v025_logs_are_refused() -> bool:
+	var m = Match.create(2, "blank", 3)
+	check_eq(int(m.actions[0]["log_version"]), 3, "new logs are version 3")
+	var log: Array = m.actions.duplicate(true)
+	log[0]["log_version"] = 2
+	var r: Dictionary = Match.replay(log)
+	check(r["match"] == null, "log_version 2 (rules v0.25) is not replayed")
 	check(str(r["error"]).contains("log_version"), "error names the log version")
 	return true

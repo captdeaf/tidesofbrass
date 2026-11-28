@@ -9,7 +9,7 @@ const DEFAULT_PATH := "res://data/cards.json"
 var version: String = ""
 var maneuvers: Dictionary = {}   # code -> {label, steps}
 var cards: Dictionary = {}       # id -> card dictionary
-var starter_ids: Array = []      # unique starter ids (see starter_deck() for copies)
+var starter_ids: Array = []      # unique starter ids (see starter_hand() for copies)
 var market_ids: Array = []       # unique market ids
 
 
@@ -67,8 +67,9 @@ func steps_for(maneuver_code: String) -> String:
 	return str(maneuvers[maneuver_code]["steps"])
 
 
-## A fresh 10-card starter deck (ids repeated by count), unshuffled.
-func starter_deck() -> Array:
+## A player's starting hand (rules v0.26: the 6 starters, one of each; ids
+## repeated by count), in cards.json order. Never shuffled: there is no deck.
+func starter_hand() -> Array:
 	var out := []
 	for id in starter_ids:
 		for _n in range(cards[id]["count"]):

@@ -180,6 +180,7 @@ func _base_cfg(seats: Array, seed_v: int = 5) -> Dictionary:
 func _plan_via_panel(r: Rig, i: int, plan: Array) -> void:
 	var pp = r.planning()
 	check_eq(pp.player, i, "planning panel open for %d" % i)
+	_check_hand_shown(r, i)
 	for t in range(3):
 		if plan[t] != "":
 			check(pp.place_card(plan[t], t), "place %s in slot %d" % [plan[t], t])
@@ -434,38 +435,153 @@ func test_ui_bot_placement_never_returns_illegal_default() -> bool:
 	return true
 
 
-# ---------------------------------------------------------------- deck / discard viewer
+# ---------------------------------------------------------------- hand (v0.26)
 
-func test_ui_deck_and_discard_viewer() -> bool:
+## The open planning panel shows exactly player i's free hand (rules v0.26:
+## every card the player owns), one card node each, all fitted in the window.
+func _check_hand_shown(r: Rig, i: int) -> void:
+	var pp = r.planning()
+	var want: Array = r.ctrl.m.players[i].hand.duplicate()
+	for id in pp.slots:
+		if id != "":
+			want.erase(id)
+	var got := []
+	for c in pp._hand_row.get_children():
+		got.append(c.card_id)
+	var a := want.duplicate()
+	a.sort()
+	got.sort()
+	check_eq(got, a, "planning panel shows player %d's whole hand" % i)
+
+
+## A 15-card hand (6 starters + 9 market cards) is laid out in full at
+## 1920x1080 and 1600x900: every card drawn, the grid fits the space left of
+## the slots and about a third of the window height, cards stay readable,
+## nothing scrolls. Placing cards removes them from the grid; closing the
+## plan frees every card node. A 59-card hand still opens (it scrolls).
+func test_ui_hand_panel_shows_every_owned_card() -> bool:
 	var r := _rig(_base_cfg(["human", "human"]))
 	var ctrl = r.ctrl
-	var pp = r.planning()
-	ctrl.start()
-	pp.toggle_pile("deck")
-	check_eq(pp.pile_shown, "", "nothing opens under the handoff cover")
-	ctrl.handoff_done(0)
 	var m = ctrl.m
-	m.players[0].discard = [E, A]   # unlogged setup: something to show
-	pp.toggle_pile("deck")
-	check_eq(pp.pile_shown, "deck", "deck browser open")
-	var expect: Array = m.players[0].deck.duplicate()
-	check_eq(pp.pile_cards.size(), expect.size(), "every deck card")
-	var names := []
-	for id in pp.pile_cards:
-		names.append(str(m.db.get_card(id)["name"]))
-	var sorted_names := names.duplicate()
-	sorted_names.sort()
-	check_eq(names, sorted_names, "sorted by name")
-	expect.sort()
-	var got: Array = pp.pile_cards.duplicate()
-	got.sort()
-	check_eq(got, expect, "same cards as the deck")
-	pp.toggle_pile("discard")
-	check_eq(pp.pile_cards, [E, A], "whole discard in order")
-	_plan_via_panel(r, 0, ["", "", ""])
-	check_eq(pp.pile_shown, "", "closed with the plan")
-	check(pp.pile_cards.is_empty(), "pile data dropped")
-	check_eq(pp._pile_grid.get_child_count(), 0, "pile card nodes freed")
+	var pp = r.planning()
+	var market: Array = m.db.market_ids.duplicate()
+	var big: Array = m.players[0].hand.duplicate() + market.slice(0, 9)
+	check_eq(big.size(), 15, "6 starters + 9 bought")
+	ctrl.turn_started.connect(func(t):
+		if t == 1:
+			m.players[0].hand = big.duplicate())   # unlogged test edit
+	ctrl.start()
+	ctrl.handoff_done(0)
+	check_eq(pp.player, 0, "planning open")
+	for res in [Vector2(1920, 1080), Vector2(1600, 900)]:
+		pp.viewport_override = res
+		pp._rebuild()
+		var tag := "%dx%d" % [int(res.x), int(res.y)]
+		check_eq(pp._hand_row.get_child_count(), 15, tag + ": every card shown")
+		_check_hand_shown(r, 0)
+		var rows := ceili(15.0 / pp.hand_columns)
+		var grid_h: float = rows * pp.hand_card.y + (rows - 1) * pp.HAND_SEP
+		var grid_w: float = pp.hand_columns * pp.hand_card.x + (pp.hand_columns - 1) * pp.HAND_SEP
+		check(grid_h <= res.y * pp.HAND_MAX_H_FRAC, tag + ": hand height %d fits" % int(grid_h))
+		var others: float = pp._slot_box.get_combined_minimum_size().x + pp._act.get_combined_minimum_size().x
+		check(grid_w + others + 200.0 <= res.x, tag + ": hand width %d fits beside the slots" % int(grid_w))
+		check(pp.hand_card.x >= pp.HAND_MIN_W, tag + ": cards at least %d px wide" % int(pp.HAND_MIN_W))
+		check(pp._hand_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, tag + ": no scroll for 15")
+		for c in pp._hand_row.get_children():
+			check_eq(c.card_size, pp.hand_card, tag + ": card size")
+	var size_before: Vector2 = pp.hand_card
+	check(pp.place_card(big[0], 0) and pp.place_card(big[10], 1), "place two cards")
+	check_eq(pp._hand_row.get_child_count(), 13, "placed cards leave the hand grid")
+	check_eq(pp.hand_card, size_before, "layout stable while placing")
+	_check_hand_shown(r, 0)
+	# Huge hand: scrolls instead of shrinking below the minimum.
+	pp._on_closed("plan", 0)
+	check_eq(pp._hand_row.get_child_count(), 0, "card nodes freed on close")
+	m.players[0].hand = m.players[0].hand.slice(0, 6) + market   # unlogged test edit
+	pp._on_requested(0)
+	pp.viewport_override = Vector2(1600, 900)
+	pp._rebuild()
+	check_eq(pp._hand_row.get_child_count(), m.players[0].hand.size(), "59-card hand fully shown")
+	check(pp._hand_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_AUTO, "59 cards scroll")
+	check(pp._hand_scroll.custom_minimum_size.y <= 900.0 * pp.HAND_MAX_H_FRAC, "scroll area stays small")
+	r.free_all()
+	return true
+
+
+## Player strips show the public hand size and known cards (rules v0.26),
+## never a card that is only in another player's hidden hand.
+func test_ui_strips_show_hand_size_not_hand_ids() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	ctrl.start()
+	var hud = r.panels["Hud"]
+	hud._refresh()
+	for i in range(m.players.size()):
+		var st = hud._strips[i]
+		var n: int = m.players[i].hand.size()
+		check(st._counts.text.contains("Hand %d" % n), "strip %d shows Hand %d: '%s'" % [i, n, st._counts.text])
+		check(not st._counts.text.contains("Deck") and not st._counts.text.contains("Discard"), "no deck / discard counts")
+		check(st.get_node_or_null("DiscardButton") == null, "no discard button")
+		check(st._known.tooltip_text.contains("known cards"), "known cards tooltip labelled")
+		# Every card named comes from the public known_cards.
+		var known: Dictionary = hud.last_view["players"][i]["known_cards"]
+		for id in m.db.market_ids + m.db.starter_hand():
+			var nm := str(m.db.get_card(id)["name"])
+			if st._known.tooltip_text.contains(nm):
+				var ok := false
+				for k in known:
+					ok = ok or str(m.db.get_card(k)["name"]) == nm
+				check(ok, "strip %d names only known cards (%s)" % [i, nm])
+	var starter_name := str(m.db.get_card(m.players[1].hand[0])["name"])
+	check(hud._strips[1]._known.tooltip_text.contains(starter_name), "starter listed as known")
+	check_eq(hud._strips[1]._known.text, "Known 6", "6 known starters")
+	# The strip reads only hand_size / known_cards: a (never sent) hand field
+	# with a secret card is ignored.
+	var secret: String = m.db.market_ids[0]
+	var secret_name := str(m.db.get_card(secret)["name"])
+	var fake: Dictionary = hud.last_view["players"][1].duplicate(true)
+	fake["hand"] = [secret]
+	hud._strips[1].update_from(fake, {})
+	var all_text: String = hud._strips[1]._counts.text + hud._strips[1]._known.tooltip_text + hud._strips[1]._known.text
+	check(not all_text.contains(secret_name), "strip never names a hand card")
+	# Scrapped with identity unknown: "+N unknown".
+	var p := {"color": "Blue", "alive": true, "hand_size": 5, "known_cards": {m.players[1].hand[0]: 1}, "unknown_removed": 1}
+	check(hud._strips[1].known_cards_text(p, m.db).contains("+1 unknown"), "+N unknown when scraps are hidden")
+	# The HUD's view is the spectator view: no hand, no me.
+	check(not hud.last_view.has("me"), "HUD draws the public view")
+	for pv in hud.last_view["players"]:
+		check(not pv.has("hand") and not pv.has("deck_size") and not pv.has("discard"), "no private pile fields")
+	r.free_all()
+	return true
+
+
+## A Boarding Party steal is public (v0.26): the log names the card.
+func test_ui_steal_shows_in_log() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	ctrl.start()
+	var hud = r.panels["Hud"]
+	var card: String = m.db.market_ids[0]
+	var nm := str(m.db.get_card(card)["name"])
+	hud._on_events([
+		{"type": "hit", "tick": 0, "source": 0, "target": 1, "amount": 2, "side": "board"},
+		{"type": "steal", "tick": 0, "player": 0, "from": 1, "card": card},
+	])
+	var want := "%s boards %s and takes %s" % [m.players[0].color, m.players[1].color, nm]
+	check(hud.log_text().contains(want), "log has '%s'; got:\n%s" % [want, hud.log_text()])
+	check(not hud.log_text().to_lower().contains("draw"), "no draw lines")
+	# Playback groups the steal into its tick.
+	var pb = load("res://scenes/game/playback.tscn").instantiate()
+	pb._ready()
+	pb.setup(ctrl, r.board)
+	var groups: Array = pb._group_by_tick([{"type": "steal", "tick": 0, "player": 0, "from": 1, "card": card}])
+	var n := 0
+	for g in groups:
+		n += g["events"].size()
+	check_eq(n, 1, "steal grouped for playback")
+	pb.free()
 	r.free_all()
 	return true
 
@@ -643,8 +759,8 @@ func test_ui_unknown_and_repair_events_are_ignored() -> bool:
 	return true
 
 
-## A full 53-card market discard and the new fire cards fit the market
-## browser and the deck viewer (scrolling grids, every card drawn).
+## A full 53-card market discard fits the market browser (scrolling grid,
+## every card drawn).
 func test_ui_big_market_discard_and_new_cards() -> bool:
 	var r := _rig(_base_cfg(["human", "human"]))
 	var ctrl = r.ctrl
@@ -660,12 +776,26 @@ func test_ui_big_market_discard_and_new_cards() -> bool:
 	for c in mp._grid.get_children():
 		check(c.texture != null, "card art loaded: %s" % c.card_id)
 	mp._close_discard()
+	r.free_all()
+	return true
+
+
+## Every market card in one hand (v0.26: all owned cards are in the hand):
+## the planning panel shows them all with their art.
+func test_ui_every_market_card_in_hand() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	var market_ids: Array = m.db.market_ids.duplicate()
+	ctrl.start()
 	ctrl.handoff_done(0)
 	var pp = r.planning()
-	m.players[0].discard = market_ids.duplicate()
-	pp.toggle_pile("discard")
-	check_eq(pp._pile_grid.get_child_count(), market_ids.size(), "every card in the deck viewer")
-	pp.close_pile()
+	pp._on_closed("plan", 0)
+	m.players[0].hand = market_ids.duplicate()   # unlogged test edit
+	pp._on_requested(0)
+	check_eq(pp._hand_row.get_child_count(), market_ids.size(), "every card in the hand grid")
+	for c in pp._hand_row.get_children():
+		check(load("res://scripts/ui/common/card_view.gd").texture_for(c.card_id) != null, "card art: %s" % c.card_id)
 	r.free_all()
 	return true
 

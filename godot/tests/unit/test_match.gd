@@ -3,12 +3,21 @@ extends "res://tests/test_case.gd"
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
 
 
+## Every card still in the game (rules v0.26: a player's cards are their
+## hand and their command mat; a sunk player's hand has left the game).
 func total_cards(m) -> int:
 	var n: int = m.market_deck.size() + m.market_row.size() + m.market_discard.size()
 	n += m.scrapped.size()  # removed from the game by Refit
 	for p in m.players:
-		n += p.deck.size() + p.hand.size() + p.discard.size() + p.played.size()
+		n += p.hand.size() + p.played.size()
 	return n
+
+
+## Pass every shopper and clean up.
+func _finish_turn(m) -> void:
+	while m.current_shopper() != -1:
+		m.finish_shopping(m.current_shopper())
+	m.end_turn()
 
 
 func test_setup_places_ships_on_home_edges() -> bool:
@@ -17,7 +26,7 @@ func test_setup_places_ships_on_home_edges() -> bool:
 		check_eq(m.players.size(), count, "player count")
 		for p in m.players:
 			check(p.pos in m.board.home_cells[p.color], "%s starts on its home edge" % p.color)
-			check_eq(p.deck.size(), 10, "starter deck")
+			check_eq(p.hand, m.db.starter_hand(), "starts with the 6 starters in hand (rules v0.26)")
 		check_eq(m.market_row.size(), 5, "market row")
 	return true
 
@@ -38,7 +47,7 @@ func test_played_market_card_goes_to_market_discard_and_earns_coin() -> bool:
 	m.finish_shopping(1)
 	m.end_turn()
 	check_eq(m.market_discard, ["raking_pass_port__gp"], "market card went to the market discard at clean-up")
-	check(not p0.discard.has("raking_pass_port__gp"), "not in the player's discard")
+	check(not p0.hand.has("raking_pass_port__gp"), "not back in the player's hand")
 	check(p0.played.is_empty(), "mat cleared")
 	return true
 
@@ -98,7 +107,22 @@ func test_market_reshuffle_is_deterministic() -> bool:
 	return true
 
 
-func test_starter_card_goes_to_discard() -> bool:
+## Rules v0.26: the starting hand is the 6 starters, and nothing is drawn.
+func test_starting_hand_is_six_starters() -> bool:
+	var m = Match.create(2, "blank", 3)
+	for p in m.players:
+		check_eq(p.hand.size(), 6, "6 cards")
+		var ids: Array = p.hand.duplicate()
+		ids.sort()
+		var want: Array = m.db.starter_ids.duplicate()
+		want.sort()
+		check_eq(ids, want, "one of each starter")
+	m.start_turn()
+	check_eq(m.players[0].hand.size(), 6, "start_turn draws nothing")
+	return true
+
+
+func test_played_starter_returns_to_hand() -> bool:
 	var m = Match.create(2, "blank", 3)
 	m.start_turn()
 	var p0 = m.players[0]
@@ -106,14 +130,77 @@ func test_starter_card_goes_to_discard() -> bool:
 	check_eq(m.submit_plan(0, [card, "", ""]), "", "plan accepted")
 	m.submit_plan(1, ["", "", ""])
 	m.resolve_turn()
-	check(p0.discard.is_empty(), "nothing discarded before clean-up")
 	check_eq(p0.played, [card], "on the mat")
-	check_eq(p0.hand.size(), 4, "played card left the hand")
-	m.finish_shopping(0)
-	m.finish_shopping(1)
-	m.end_turn()
-	check_eq(p0.discard.size(), 5, "played card and hand discarded at clean-up")
-	check_eq(p0.discard[0], card, "played cards go first, then the hand")
+	check_eq(p0.hand.size(), 5, "played card left the hand")
+	_finish_turn(m)
+	check_eq(p0.hand.size(), 6, "back in hand at clean-up")
+	check_eq(p0.hand.back(), card, "returned after the unplayed cards")
+	check(p0.played.is_empty(), "mat cleared")
+	m.start_turn()
+	check_eq(m.submit_plan(0, [card, "", ""]), "", "playable again next turn")
+	return true
+
+
+func test_unplayed_cards_stay_in_hand() -> bool:
+	var m = Match.create(2, "blank", 3)
+	m.start_turn()
+	var p0 = m.players[0]
+	var before: Array = p0.hand.duplicate()
+	var plan := [before[0], before[1], before[2]]
+	m.submit_plan(0, plan)
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	check_eq(p0.hand, before.slice(3), "the 3 unplayed cards stay in hand during the turn")
+	_finish_turn(m)
+	check_eq(p0.hand, before.slice(3) + plan, "unplayed stay, played starters come back in tick order")
+	return true
+
+
+func test_bought_card_goes_to_hand() -> bool:
+	var m = Match.create(2, "blank", 3)
+	m.start_turn()
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	var shopper: int = m.current_shopper()
+	var p = m.players[shopper]
+	p.coin = 99
+	var id: String = m.market_row[0]
+	check_eq(m.buy(shopper, 0), "", "buy")
+	check(p.hand.has(id), "straight into the hand")
+	check_eq(p.hand.size(), 7, "7 cards")
+	_finish_turn(m)
+	check(p.hand.has(id), "still in hand after clean-up")
+	m.start_turn()
+	check_eq(m.submit_plan(shopper, [id, "", ""]), "", "plannable from the next turn")
+	return true
+
+
+## No hand limit: buying every turn, the hand only grows.
+func test_hand_grows_with_no_limit() -> bool:
+	var m = Match.create(2, "blank", 3)
+	m.place(0, Vector2i(-4, 2), 0)
+	m.place(1, Vector2i(4, -2), 0)
+	var shopper := 0
+	for t in range(6):
+		m.start_turn()
+		m.submit_plan(0, ["", "", ""])
+		m.submit_plan(1, ["", "", ""])
+		m.resolve_turn()
+		for i in m.shopping_order():
+			if i == shopper and not m.market_row.is_empty():
+				m.players[i].coin = 99
+				check_eq(m.buy(i, 0), "", "buy %d" % t)
+				check_eq(m.buy(i, 0), "", "buy again %d" % t)
+			m.finish_shopping(i)
+		m.end_turn()
+		for p in m.players:  # keep both ships afloat and in place
+			p.hull = 8
+		m.place(0, Vector2i(-4, 2), 0)
+		m.place(1, Vector2i(4, -2), 0)
+		check_eq(m.players[shopper].hand.size(), 6 + 2 * (t + 1), "turn %d: hand size" % (t + 1))
+	check_eq(m.players[0].hand.size(), 18, "18 cards, nothing discarded")
+	check_eq(m.player_view(1)["players"][0]["hand_size"], 18, "hand size is public")
 	return true
 
 
@@ -147,7 +234,7 @@ func test_random_games_keep_invariants() -> bool:
 			var bot_rng := RandomNumberGenerator.new()
 			bot_rng.seed = match_seed * 101
 			var expected: int = total_cards(m)
-			check_eq(expected, 10 * count + 53, "all cards accounted for at start")
+			check_eq(expected, 6 * count + 53, "all cards accounted for at start")
 			for _turn in range(40):
 				if m.is_over():
 					break
@@ -164,7 +251,21 @@ func test_random_games_keep_invariants() -> bool:
 				while m.current_shopper() != -1:
 					RandomBot.shop(m, m.current_shopper(), bot_rng)
 				m.end_turn()
-				check_eq(total_cards(m), expected, "cards conserved (%d players, seed %d)" % [count, match_seed])
+				# Cards only leave the game with a sunk player's hand.
+				if m.alive_players().size() == count:
+					check_eq(total_cards(m), expected, "cards conserved (%d players, seed %d)" % [count, match_seed])
+				else:
+					check(total_cards(m) <= expected, "no card created")
+				var seen := {}
+				for p in m.players:
+					for id in p.hand + p.played:
+						seen[id] = int(seen.get(id, 0)) + 1
+						check(p.alive or p.played.has(id), "a sunk player holds no hand")
+				for id in m.market_deck + m.market_row + m.market_discard + m.scrapped:
+					seen[id] = int(seen.get(id, 0)) + 1
+				for id in seen:
+					if m.db.is_market_card(id):
+						check(int(seen[id]) <= int(m.db.get_card(id)["count"]), "%s never duplicated" % id)
 				for p in m.players:
 					check(p.hull >= 0 and p.hull <= 8, "hull in range")
 	return true
@@ -201,7 +302,6 @@ func test_market_card_played_in_sinking_tick_goes_to_market_discard() -> bool:
 	m.end_turn()
 	check(m.market_discard.has("heavy_broadside__hold_2"), "sinking ship's played market card resolved and went to the market discard")
 	check(not p1.hand.has("heavy_broadside__hold_2"), "not left in the sunk player's hand")
-	check(not p1.discard.has("heavy_broadside__hold_2"), "not in the sunk player's discard")
 	check(m.market_discard.has("heavy_broadside__hold"), "shooter's market card too")
 	return true
 
@@ -209,16 +309,15 @@ func test_market_card_played_in_sinking_tick_goes_to_market_discard() -> bool:
 func test_sunk_players_market_cards_never_return_to_market() -> bool:
 	var m = _sink_player_one_while_playing_market_card()
 	var p1 = m.players[1]
-	# Give player 1 three market cards it "bought" earlier, taken out of the
+	# Give player 1 two market cards it "bought" earlier, taken out of the
 	# market deck so each id exists exactly once in the game.
-	var in_deck: String = m.market_deck.pop_back()
 	var in_hand: String = m.market_deck.pop_back()
-	var in_discard: String = m.market_deck.pop_back()
-	p1.deck.append(in_deck)
+	var in_hand_2: String = m.market_deck.pop_back()
 	p1.hand.append(in_hand)
-	p1.discard.append(in_discard)
+	p1.hand.append(in_hand_2)
 	m.resolve_turn()
 	check(not p1.alive, "player 1 sank")
+	check(p1.hand.is_empty(), "rules v0.26: the sunk player's hand left the game at once")
 	# Force a reshuffle: move the whole market deck to the market discard, then buy.
 	m.market_discard.append_array(m.market_deck)
 	m.market_deck = []
@@ -231,19 +330,18 @@ func test_sunk_players_market_cards_never_return_to_market() -> bool:
 		if e["type"] == "market_reshuffle":
 			reshuffled = true
 	check(reshuffled, "market discard was reshuffled")
-	for id in [in_deck, in_hand, in_discard]:
-		check(not m.market_deck.has(id), "%s not in market deck" % id)
-		check(not m.market_row.has(id), "%s not in market row" % id)
-		check(not m.market_discard.has(id), "%s not in market discard" % id)
-	check(p1.deck.has(in_deck), "stays in the sunk player's deck (out of the game)")
-	check(p1.hand.has(in_hand), "unplayed card stays in the sunk player's hand")
-	check(p1.discard.has(in_discard), "stays in the sunk player's discard")
-	# Later turns don't touch the sunk player's cards either.
 	m.finish_shopping(0)
 	m.finish_shopping(2)
 	m.end_turn()
+	for id in [in_hand, in_hand_2]:
+		check(not m.market_deck.has(id), "%s not in market deck" % id)
+		check(not m.market_row.has(id), "%s not in market row" % id)
+		check(not m.market_discard.has(id), "%s not in market discard" % id)
+	check(p1.hand.is_empty(), "nothing comes back to the sunk player")
 	m.start_turn()
-	check(p1.hand.has(in_hand) and p1.deck.has(in_deck), "sunk player draws nothing")
+	check(p1.hand.is_empty(), "sunk player gets nothing")
+	var h: Dictionary = m.public_holdings(0)[1]
+	check(h["known_cards"].is_empty() and h["hand_size"] == 0, "public holdings: nothing")
 	return true
 
 
@@ -382,29 +480,31 @@ func test_turn_limit_compares_hull_with_no_clean_up_repair() -> bool:
 
 # ---------------------------------------------------------------- v0.21 clean-up
 
-## Fix 5: played cards stay on the mat until clean-up, so Boarding Party in
-## tick 2 can't steal the starter its victim played in tick 1.
+## Played cards stay on the mat until clean-up, so Boarding Party in tick 2
+## can't steal the market card its victim played in tick 1 (and never a
+## starter).
 func test_boarding_cannot_steal_card_played_this_turn() -> bool:
 	var m = Match.create(2, "blank", 7)
 	m.place(0, Vector2i.ZERO, 0)
 	m.place(1, Vector2i(-1, -1), 0)
 	m.start_turn()
+	for id in ["boarding_party__gp", "stand_and_fire_starboard__hold"]:
+		m.market_row.erase(id)
+		m.market_deck.erase(id)
 	m.players[0].hand = ["heave_to__hold", "boarding_party__gp", "full_ahead__s2"]
-	m.players[1].hand = ["heave_to__hold", "heave_to__hold"]
-	m.players[1].discard = []
+	m.players[1].hand = ["stand_and_fire_starboard__hold", "heave_to__hold"]
 	check_eq(m.submit_plan(0, ["heave_to__hold", "boarding_party__gp", ""]), "", "p0 plan")
-	check_eq(m.submit_plan(1, ["heave_to__hold", "heave_to__hold", ""]), "", "p1 plan")
+	check_eq(m.submit_plan(1, ["stand_and_fire_starboard__hold", "heave_to__hold", ""]), "", "p1 plan")
 	var events: Array = m.resolve_turn()
 	check(events.any(func(e): return e["type"] == "hit" and e["side"] == "board"), "boarded in tick 2")
 	check(not events.any(func(e): return e["type"] == "steal"), "nothing stolen")
-	check(m.players[0].discard.is_empty(), "p0 got nothing")
-	check_eq(m.players[1].played, ["heave_to__hold", "heave_to__hold"], "p1's cards on its mat")
-	m.finish_shopping(0)
-	m.finish_shopping(1)
-	m.end_turn()
-	check_eq(m.players[1].discard, ["heave_to__hold", "heave_to__hold"], "discarded at clean-up")
+	check_eq(m.players[0].hand, ["full_ahead__s2"], "p0 got nothing")
+	check_eq(m.players[1].played, ["stand_and_fire_starboard__hold", "heave_to__hold"], "p1's cards on its mat")
+	_finish_turn(m)
+	check_eq(m.players[1].hand, ["heave_to__hold"], "starter back in hand at clean-up")
 	check(m.players[1].played.is_empty(), "mat cleared")
-	check(m.market_discard.has("boarding_party__gp"), "market card to the market discard at clean-up")
+	check(m.market_discard.has("boarding_party__gp"), "market cards to the market discard at clean-up")
+	check(m.market_discard.has("stand_and_fire_starboard__hold"), "the victim's too")
 	return true
 
 
@@ -417,7 +517,7 @@ func test_sunk_players_played_starter_leaves_game() -> bool:
 	m.start_turn()
 	m.players[0].hand.append("heavy_broadside__hold")
 	m.players[1].hull = 1
-	var starter: String = m.players[1].hand[0]
+	var starter := "heave_to__hold"  # holds still in p0's arc
 	check_eq(m.submit_plan(0, ["heavy_broadside__hold", "", ""]), "", "p0 plan")
 	check_eq(m.submit_plan(1, [starter, "", ""]), "", "p1 plan")
 	m.submit_plan(2, ["", "", ""])
@@ -427,8 +527,29 @@ func test_sunk_players_played_starter_leaves_game() -> bool:
 		m.finish_shopping(i)
 	m.end_turn()
 	check(m.players[1].played.is_empty(), "mat cleared")
-	check(m.players[1].discard.has(starter), "starter in the sunk player's (out of game) discard")
+	check(not m.players[1].hand.has(starter), "the played starter left the game")
+	check(m.players[1].hand.is_empty(), "so did the rest of the hand")
 	check(not m.market_discard.has(starter), "not in the market")
+	return true
+
+
+## Rules v0.26: a sunk player's whole hand leaves the game the moment it
+## sinks; its unplayed market cards never return to the market.
+func test_sunk_players_hand_leaves_the_game() -> bool:
+	var m = _sink_player_one_while_playing_market_card()
+	var p1 = m.players[1]
+	var extra: String = m.market_deck.pop_back()
+	p1.hand.append(extra)
+	var size_before: int = total_cards(m)
+	var held: int = p1.hand.size() - 1  # minus the card it plays in tick 1
+	m.resolve_turn()
+	check(not p1.alive, "sank")
+	check(p1.hand.is_empty(), "hand gone")
+	check_eq(m.player_view(0)["players"][1]["hand_size"], 0, "public hand size 0")
+	check_eq(total_cards(m), size_before - held, "exactly the unplayed hand left the game")
+	_finish_turn(m)
+	check(not m.market_discard.has(extra), "unplayed market card never reaches the market")
+	check(m.market_discard.has("heavy_broadside__hold_2"), "the played one does")
 	return true
 
 
@@ -528,24 +649,40 @@ func test_last_ships_sinking_together_share_the_win() -> bool:
 	return true
 
 
-func test_draw_reshuffles_discard_when_deck_runs_out() -> bool:
-	var PlayerState = load("res://scripts/core/player_state.gd")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	var p = PlayerState.new()
-	p.deck = ["a", "b"]
-	p.discard = ["c", "d", "e", "f", "g"]
-	p.draw(5, rng)
-	check_eq(p.hand.size(), 5, "drew 5")
-	check_eq(p.hand[0], "b", "top of the deck first")
-	check_eq(p.hand[1], "a", "then the rest of the deck")
-	check_eq(p.deck.size(), 2, "2 left of the reshuffled discard")
-	check(p.discard.is_empty(), "discard became the deck")
-	var all: Array = p.hand + p.deck
-	all.sort()
-	check_eq(all, ["a", "b", "c", "d", "e", "f", "g"], "no card lost")
+## Rules v0.26 replays: a whole bot game replays exactly from its action
+## log (JSON round trip), and the same seed and inputs give the same game.
+func test_replay_is_deterministic_v026() -> bool:
+	for sd in [3, 8]:
+		var games := []
+		for _rep in range(2):
+			var m = Match.create(3, "map1", sd)
+			var bot_rng := RandomNumberGenerator.new()
+			bot_rng.seed = sd * 7
+			for _turn in range(12):
+				if m.is_over():
+					break
+				m.start_turn()
+				for p in m.alive_players():
+					m.submit_plan(p.index, RandomBot.plan(m, p.index, bot_rng))
+				m.resolve_turn()
+				while m.is_choosing():
+					for c in m.pending_choices():
+						m.answer_choice(c["player"], random_answer(c, bot_rng))
+					m.resolve_turn()
+				if m.is_over():
+					break
+				while m.current_shopper() != -1:
+					RandomBot.shop(m, m.current_shopper(), bot_rng)
+				m.end_turn()
+			games.append(m)
+		check_eq(games[0].to_dict(), games[1].to_dict(), "seed %d: same inputs, same game" % sd)
+		var log = JSON.parse_string(JSON.stringify(games[0].actions))
+		check_eq(int(log[0]["log_version"]), 3, "log version 3")
+		var r = Match.from_actions(log)
+		check(r != null, "replays")
+		if r != null:
+			check_eq(JSON.stringify(r.to_dict()), JSON.stringify(games[0].to_dict()), "seed %d: replay matches" % sd)
 	return true
-
 
 
 # ---------------------------------------------------------------- v0.24

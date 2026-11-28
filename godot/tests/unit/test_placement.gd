@@ -155,7 +155,7 @@ func test_turn_flow_refused_until_all_placed() -> bool:
 	m.start_turn()
 	check_eq(m.turn, 0, "start_turn refused")
 	check_eq(m.phase, Match.Phase.PLACEMENT, "still placing")
-	check(m.players[0].hand.is_empty(), "nobody drew")
+	check_eq(m.players[0].hand, m.db.starter_hand(), "hand is just the 6 starters (rules v0.26)")
 	check_eq(m.submit_plan(0, ["", "", ""]), "Flagships are still being placed", "plan refused")
 	check_eq(m.resolve_turn(), [], "resolve refused")
 	check_eq(m.current_shopper(), -1, "no shopper")
@@ -169,7 +169,7 @@ func test_turn_flow_refused_until_all_placed() -> bool:
 	check_eq(m.place_ship(0, Vector2i(-6, 3), 0), "Not the placement phase", "no more placing")
 	m.start_turn()
 	check_eq(m.turn, 1, "turn 1 starts")
-	check_eq(m.players[0].hand.size(), 5, "drew 5")
+	check_eq(m.players[0].hand.size(), 6, "no draw: still the 6 starters")
 	return true
 
 

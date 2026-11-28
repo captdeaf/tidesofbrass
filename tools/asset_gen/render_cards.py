@@ -292,7 +292,7 @@ def sheet(imgs, cols, rows, path):
 
 if __name__ == "__main__":
     st = [render_card(c) for c in expand(STARTER)]
-    sheet(st, 5, 2, f"{OUT}/deck_starter_5x2_10cards.png")
+    sheet(st, STARTER_COLS, STARTER_ROWS, f"{OUT}/{STARTER_SHEET}")
     mk = [render_card(c) for c in expand(MARKET)]
     sheet(mk, MARKET_COLS, MARKET_ROWS, f"{OUT}/{MARKET_SHEET}")
     render_back("", "FLEET DECK", (28, 40, 52)).save(f"{OUT}/back_fleet.png")

@@ -6,7 +6,7 @@ extends RefCounted
 ## Order (docs/RULES.md, "Resolving a tick"):
 ##   1 Reveal  2 Move (simultaneous: steps and collisions, terrain, then all
 ##   current pushes together)  3 Act (simultaneous, from post-move positions;
-##   Boarding Party steals applied together)  4 Apply damage together
+##   Boarding Party steals from hands applied together)  4 Apply damage together
 ##   (attacks minus Evade/Smoke, Brace halves, then sink check)
 ##   5 Delayed effects (mines arm, evade/smoke tick down)
 ## Use via: const TickResolver = preload("res://scripts/core/tick_resolver.gd")
@@ -123,7 +123,8 @@ static func resolve_tick(m, tick: int) -> Array:
 					if q.index != p.index and Hex.is_adjacent(p.pos, q.pos):
 						dmg[q.index].append({"amount": int(a["damage"]), "cause": "boarding", "source": p.index, "attack": true})
 						events.append({"type": "hit", "tick": tick, "source": p.index, "target": q.index, "amount": int(a["damage"]), "side": "board"})
-						if a.get("steal_discard", false):
+						# steal_discard: the pre-v0.26 name of the flag.
+						if a.get("steal_hand_market", false) or a.get("steal_discard", false):
 							steals.append([p.index, q.index])
 			"mine":
 				# Dropped in the hex the ship left; none if it ended where it
@@ -576,34 +577,63 @@ static func _push_rams(group: Array, orders: Dictionary, moves: Dictionary, ends
 	return rams
 
 
-## Boarding Party steals happen together: every discard pile's top card is
-## read before any card moves. If two or more ships steal from the same pile
-## in the same tick, that card stays where it is.
+## Boarding Party steals (rules v0.26) happen together, from the hands as
+## they were before any card moved: a card stolen this tick can't be stolen
+## again in the same tick. Only market cards in the victim's hand can be taken:
+## never a starter, never a card on the command mat (played, or face down in
+## this or a later slot). Victims are handled in seat order; each victim's
+## boarders pick in seat order (clockwise from the lowest seat), each taking a
+## different card chosen with Match.rng from the victim's candidates sorted by
+## id (a fixed order, so replays match). Fewer cards than boarders: later
+## boarders get nothing. Exception: if exactly one card is contested by two or
+## more boarders, it stays with the victim. Each steal is a public `steal`
+## event (the card is revealed). A boarder that sinks this tick still steals
+## (the card then leaves the game with its hand).
 static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 	var thieves := {}   # victim index -> Array of thief indices
 	for s in steals:
 		if not thieves.has(s[1]):
 			thieves[s[1]] = []
-		thieves[s[1]].append(s[0])
-	var taken: Array = []  # [thief, victim, card]
-	for s in steals:
-		var victim = m.players[s[1]]
-		if thieves[s[1]].size() == 1 and not victim.discard.is_empty():
-			taken.append([s[0], s[1], victim.discard[victim.discard.size() - 1]])
-	# One boarder stealing from several ships (designer ruling, v0.21): the
-	# cards land on its discard in clockwise seat order starting from the
-	# boarder, so the top card comes from the victim furthest clockwise. Seat
-	# order is player index order (clockwise from Red).
-	var n: int = m.players.size()
-	taken.sort_custom(func(x, y):
-		if x[0] != y[0]:
-			return x[0] < y[0]
-		return posmod(x[1] - x[0], n) < posmod(y[1] - y[0], n))
-	for t in taken:
-		m.players[t[1]].discard_take_top()
-	for t in taken:
-		m.players[t[0]].discard_add(t[2])
-		events.append({"type": "steal", "tick": tick, "player": t[0], "from": t[1], "card": t[2]})
+		if not (s[0] in thieves[s[1]]):
+			thieves[s[1]].append(s[0])
+	var victims: Array = thieves.keys()
+	victims.sort()
+	var taken: Array = []  # [thief, victim, card], in pick order
+	for v in victims:
+		var by: Array = thieves[v]
+		by.sort()
+		var cand := stealable_cards(m, m.players[v], tick)
+		if cand.size() == 1 and by.size() >= 2:
+			continue  # one card, several boarders: it stays
+		for t in by:
+			if cand.is_empty():
+				break
+			var r: int = m.rng.randi_range(0, cand.size() - 1)
+			taken.append([t, v, cand[r]])
+			cand.remove_at(r)
+	for x in taken:
+		m.players[x[1]].hand.erase(x[2])
+	for x in taken:
+		m.players[x[0]].hand.append(x[2])
+		events.append({"type": "steal", "tick": tick, "player": x[0], "from": x[1], "card": x[2]})
+
+
+## Market cards Boarding Party could take from player p in this tick: its hand
+## minus the cards in plan slots tick..2 (on the command mat), starters left
+## out, sorted by id.
+static func stealable_cards(m, p, tick: int) -> Array:
+	var on_mat := []
+	for s in range(tick, PlayerState.TICKS):
+		if p.plan[s] != "":
+			on_mat.append(p.plan[s])
+	var out := []
+	for id in p.hand:
+		if id in on_mat:
+			on_mat.erase(id)
+		elif m.db.is_market_card(id):
+			out.append(id)
+	out.sort()
+	return out
 
 
 static func _union(parent: Dictionary, a: int, b: int) -> void:
