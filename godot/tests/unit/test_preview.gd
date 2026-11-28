@@ -472,3 +472,96 @@ func test_events_for_filters_private_events() -> bool:
 	for e in sm.events_for(1, sm.history):
 		check(not e.has("private_to") or int(e["private_to"]) == 1, "history filtered")
 	return true
+
+
+# ---------------------------------------------------------------- slots_filled
+
+## Player view as JSON text without the market (which may list any card id).
+func _view_text(m, viewer: int) -> String:
+	var v: Dictionary = m.player_view(viewer)
+	v.erase("market_row")
+	v.erase("market_discard")
+	return JSON.stringify(v)
+
+
+func _filled(m, viewer: int, who: int) -> Array:
+	return m.player_view(viewer)["players"][who]["slots_filled"]
+
+
+func test_player_view_slots_filled_is_public_and_follows_the_plan() -> bool:
+	var m = Match.create(3, "blank", 9)
+	m.place(0, Vector2i(-4, 2), 0)
+	m.place(1, Vector2i(4, -2), 0)
+	m.place(2, Vector2i(0, 5), 0)
+	m.start_turn()
+	m.players[0].hand = [SPY, GP, S2]
+	m.players[1].hand = [REPLAN, GP, RAKE, HOLD]
+	m.players[2].hand = [SCRAP, S2, HOLD]
+	for viewer in [0, 1, 2, -1]:
+		for who in range(3):
+			check_eq(_filled(m, viewer, who), [false, false, false], "all empty before any plan")
+	# Plan submission: occupancy is public at once, card ids are not.
+	check_eq(m.submit_plan(1, [REPLAN, GP, ""]), "", "plan 1")
+	for viewer in [0, 2, -1]:
+		check_eq(_filled(m, viewer, 1), [true, true, false], "view %d: player 1's filled slots" % viewer)
+		check_eq(_filled(m, viewer, 2), [false, false, false], "view %d: player 2 not submitted yet" % viewer)
+		check(not _view_text(m, viewer).contains(REPLAN), "view %d: face-down Change Orders hidden" % viewer)
+	check_eq(_filled(m, 1, 1), [true, true, false], "own entry too")
+	check_eq(m.submit_plan(0, [SPY, GP, ""]), "", "plan 0")
+	check_eq(m.submit_plan(2, ["", SCRAP, ""]), "", "plan 2")
+	check_eq(_filled(m, 1, 2), [false, true, false], "player 2's single card")
+	# Tick 1 reveals; pause for Spy (player 0) and Change Orders (player 1).
+	m.resolve_turn()
+	check(m.is_choosing(), "paused after tick 1")
+	check_eq(_filled(m, 2, 1), [true, true, false], "revealed slot still counts as filled")
+	check_eq(m.player_view(2)["players"][1]["played"], [REPLAN], "and the revealed card is in played")
+	check_eq(m.answer_choice(0, {"look": 1, "swap": [1, 2]}), "", "player 0 looks and swaps")
+	check_eq(m.answer_choice(1, {"slot": 2, "card": RAKE}), "", "player 1 fills empty slot 3")
+	check_eq(_filled(m, 2, 0), [true, true, false], "answers are held: no change yet")
+	check_eq(_filled(m, 2, 1), [true, true, false], "answers are held: no change yet")
+	# Applying the answers, tick 2 resolves and Refit pauses again.
+	m.resolve_turn()
+	check(m.is_choosing(), "paused after tick 2 for Refit")
+	for viewer in [0, 2, -1]:
+		check_eq(_filled(m, viewer, 1), [true, true, true], "view %d: Change Orders filled slot 3" % viewer)
+		if viewer != 0:
+			check(not _view_text(m, viewer).contains(RAKE), "view %d: the replanned card stays hidden" % viewer)
+	for viewer in [1, 2, -1]:
+		check_eq(_filled(m, viewer, 0), [true, false, true], "view %d: Spy swap moved GP to slot 3" % viewer)
+	# The public swap event agrees with the change in occupancy.
+	var swaps := 0
+	for e in m.player_view(2)["history"]:
+		if e["type"] == "swap" and int(e["player"]) == 0:
+			swaps += 1
+			check_eq(e["slots"], [1, 2], "public swap slots")
+		if e["type"] == "replan":
+			check(false, "player 1's replan event is private")
+	check_eq(swaps, 1, "swap is public")
+	check_eq(m.player_view(0)["me"]["plan"], [SPY, "", GP], "own plan matches")
+	check_eq(m.answer_choice(2, {}), "", "player 2 declines Refit")
+	m.resolve_turn()
+	check_eq(m.phase, Match.Phase.MARKET, "turn resolved")
+	check_eq(_filled(m, 0, 1), [true, true, true], "all revealed, still filled until clean-up")
+	m.end_turn()
+	for who in range(3):
+		check_eq(_filled(m, -1, who), [false, false, false], "clean-up empties every mat")
+	m.start_turn()
+	for who in range(3):
+		check_eq(_filled(m, 0, who), [false, false, false], "new turn: nothing planned yet")
+	return true
+
+
+func test_player_view_slots_filled_matches_every_plan() -> bool:
+	var m = _secret_match()
+	# Second turn, paused after tick 1: later slots are face down.
+	for viewer in [0, 1, 2, -1]:
+		var v: Dictionary = m.player_view(viewer)
+		for ps in v["players"]:
+			var who: int = ps["index"]
+			var want := []
+			for s in range(3):
+				want.append(m.players[who].plan[s] != "")
+			check_eq(ps["slots_filled"], want, "view %d: player %d occupancy" % [viewer, who])
+			for x in ps["slots_filled"]:
+				check(typeof(x) == TYPE_BOOL, "booleans only")
+	return true

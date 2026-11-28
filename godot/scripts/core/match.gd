@@ -840,6 +840,9 @@ func end_turn() -> void:
 	actions.append({"type": "end_turn", "turn": turn})
 	for p in players:
 		_clean_up_played(p)
+		# Clean-up empties every command mat, so no slot holds a card until
+		# the next plan (player_view "slots_filled" is all false).
+		p.plan = ["", "", ""]
 	for p in alive_players():
 		# Port buoy: uncontested Flagship on or next to it repairs 2.
 		for b in board.buoys("port"):
@@ -962,7 +965,8 @@ func events_for(player_index: int, events: Array) -> Array:
 ## The match as player i may see it, JSON-safe (docs/ARCHITECTURE.md,
 ## "Player view"). i = -1 gives a spectator view (no "me" section, no private
 ## events). Never holds the seed, rng state, the action log, other players'
-## hands, deck orders, plans or choice details.
+## hands, deck orders, plan card ids or choice details; which slots hold a
+## card is public ("slots_filled").
 func player_view(player_index: int) -> Dictionary:
 	var me := player_index if player_index >= 0 and player_index < players.size() else -1
 	var ps := []
@@ -975,6 +979,7 @@ func player_view(player_index: int) -> Dictionary:
 			"played": p.played.duplicate(),
 			"hand_size": p.hand.size(), "deck_size": p.deck.size(), "discard_size": p.discard.size(),
 			"discard_top": top,
+			"slots_filled": _slots_filled(p),
 		})
 	var mine_list := []
 	for cell in mines:
@@ -1016,6 +1021,18 @@ func player_view(player_index: int) -> Dictionary:
 			"choice": choice_for(me),
 		}
 	return to_json_safe(view)
+
+
+## Which of p's 3 tick slots hold a card (public, like face-down cards on a
+## real command mat): true when the slot holds a card, face down or already
+## revealed (a revealed card is also in `played`); false for a drift. Follows
+## the current plan, so Change Orders and Spy swaps show once applied. All
+## false before a plan is submitted this turn and after clean-up.
+func _slots_filled(p) -> Array:
+	var out := []
+	for s in range(PlayerState.TICKS):
+		out.append(p.plan[s] != "")
+	return out
 
 
 # ---------------------------------------------------------------- action log

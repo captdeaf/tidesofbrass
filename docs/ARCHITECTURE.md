@@ -118,21 +118,23 @@ Entries hold Vector2i; pass them through `Match.to_json_safe()` to send them.
 
 ## Player view
 
-`m.player_view(i) -> Dictionary` is the match as player i may see it, already JSON-safe (cells are `[q, r]`). `i = -1` is a spectator (no `me`, no private events). It never holds the seed, the RNG state, the action log, another player's hand, plan, deck order or discard below the top card, or another player's choice details. It changes nothing.
+`m.player_view(i) -> Dictionary` is the match as player i may see it, already JSON-safe (cells are `[q, r]`). `i = -1` is a spectator (no `me`, no private events). It never holds the seed, the RNG state, the action log, another player's hand, the card ids in another player's plan, deck order or discard below the top card, or another player's choice details. It changes nothing.
 
 | key | contents |
 |---|---|
 | `viewer` | i (or -1) |
 | `config` | the log's config entry **without `seed`** |
 | `turn`, `phase`, `phase_name`, `next_tick` (while choosing, else 0), `first_buyer`, `use_turn_limit`, `current_placer`, `placed`, `current_shopper`, `shopping_order` (market phase only), `is_over`, `winners` (only once over) | public turn state |
-| `players` | per player: `index, color, hull, alive, pos, facing, status` (evade / slowed / head_of_steam: all from revealed cards), `coin_earned, coin, played` (cards revealed this turn, on the command mat), `hand_size, deck_size, discard_size, discard_top` (top card or null) |
+| `players` | per player: `index, color, hull, alive, pos, facing, status` (evade / slowed / head_of_steam: all from revealed cards), `coin_earned, coin, played` (cards revealed this turn, on the command mat), `hand_size, deck_size, discard_size, discard_top` (top card or null), `slots_filled` (see below) |
 | `market_row`, `market_deck_size`, `market_discard` (full, public since v0.19), `scrapped_count` | market |
 | `mines` | `[{cell, armed, damage}]` (mine tokens are on the board) |
 | `choices` | while choosing: every open choice as `{player, tick, kind, card, answered}` only (the card that opened it was revealed) |
 | `history` | `events_for(i, m.history)` |
 | `me` (i >= 0) | `index, hand, plan` (own face-down cards), `deck_cards` (own deck contents **sorted**, never in draw order), `discard` (own, in order), `choice` (`choice_for(i)`, with its private `seen` / `answer`) |
 
-What counts as public (engine decision for M2, pending a RULES.md ruling): other players' discard piles show the **top card and the count** (Boarding Party needs the top card; RULES doesn't say discards can be searched); your own discard is shown in full; which of another player's slots hold a card is hidden (Spy shows "an empty slot as a drift", so slot occupancy is treated as secret); the number of scrapped cards is public, which card is not.
+What counts as public follows RULES.md "What players can see": other players' discard piles show the **top card and the count**; your own discard is shown in full; the number of scrapped cards is public, which card is not; your own deck is shown sorted, never in draw order.
+
+`slots_filled: [bool, bool, bool]` (every player's entry, the viewer's own included): slot s is `true` when `plan[s]` holds a card, whether still face down or already revealed (a revealed card is also in `played`), and `false` for a drift. It reads the current plan, so a Spy swap or Change Orders shows once the answers are applied (the next `resolve_turn()` call; held answers change nothing), consistent with the public `swap` event; Change Orders has no public event (the `replan` event stays private), so others see it only as an empty slot becoming filled (replacing a card in a filled slot shows no change). All `false` after `start_turn()` until that player submits a plan, and again after `end_turn()`, which now empties every player's plan at clean-up (sunk players included). A submitted all-drift plan is also all `false`. Card ids of unrevealed slots never appear.
 
 `m.events_for(i, events) -> Array` returns deep copies of `events` without those whose `private_to` is another player (`private_to` may be an int or a whole float from JSON; `i = -1` drops every private event). Use it on `resolve_turn()` results and on `m.history` before showing them to player i.
 
