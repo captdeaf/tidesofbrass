@@ -1,13 +1,14 @@
 # UI layer (`godot/scripts/ui/`)
 
-The hot-seat game shell (M2 task U1). The UI never computes rules. It drives
-the `Match` through `GameController` and draws what the match and its events say.
+The hot-seat game (milestone M2). The UI never computes rules. It drives the
+`Match` through `GameController` and draws what the match, its events and its
+helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 
 ## Scenes
 
 | Scene | Script | What |
 |---|---|---|
-| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, Human/Bot per seat |
+| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", Human/Bot per seat |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
 
@@ -16,26 +17,39 @@ the `Match` through `GameController` and draws what the match and its events say
 `game.tscn` layout:
 
 ```
-Game (game_scene.gd)
-  GameController (game/game_controller.gd)   owns the Match, runs the turn loop
-  BoardView (board/board_view.gd)            board PNG, tokens, mines, hover, highlights
-    BoardCamera (board/board_camera.gd)      pan / zoom / reset
-  Panels (Node)
-    Playback      scenes/game/playback.tscn          -> playback/playback_player.gd
+Game (game/game_scene.gd)
+  GameController (game/game_controller.gd)     owns the Match, runs the turn loop
+  BoardView (board/board_view.gd)              board PNG, tokens, mines, hover, highlights
+    BoardCamera (board/board_camera.gd)        pan / zoom / reset, view insets
+  Panels (Node)                                non-visual / board-space panels
+    Playback      scenes/game/playback.tscn    -> playback/playback_player.gd
+    PlanPreview   (node in game.tscn)          -> board/plan_preview.gd
   UI (CanvasLayer, layer 2) / Root (Control, full rect, mouse ignore)
-    Hud           scenes/game/hud.tscn               -> hud/hud.gd
-    PlacementPanel scenes/game/placement_panel.tscn  -> placement/placement_panel.gd
-    PlanningPanel scenes/game/planning_panel.tscn    -> planning/planning_panel.gd
-    ChoicePanel   scenes/game/choice_panel.tscn      -> choice/choice_panel.gd
-    MarketPanel   scenes/game/market_panel.tscn      -> market/market_panel.gd
-    HandoffScreen scenes/game/handoff_screen.tscn    -> handoff/handoff_screen.gd
+    Hud           scenes/game/hud.tscn              -> hud/hud.gd (+ player_strip, pip_row, event_log, end_screen)
+    PlacementPanel scenes/game/placement_panel.tscn -> placement/placement_panel.gd (+ facing_picker)
+    PlanningPanel scenes/game/planning_panel.tscn   -> planning/planning_panel.gd (+ card_slot, button_style)
+    ChoicePanel   scenes/game/choice_panel.tscn     -> choice/choice_panel.gd
+    MarketPanel   scenes/game/market_panel.tscn     -> market/market_panel.gd
+    HandoffScreen scenes/game/handoff_screen.tscn   -> handoff/handoff_screen.gd
 ```
 
 `game_scene.gd` calls `setup(controller, board_view)` on **every child of `Panels`
-and `UI/Root` that has a `setup` method**, in tree order, and then starts the
-controller (deferred). To replace a panel, replace its `.tscn` and script. To add one,
-instance it under `UI/Root` (or `Panels` for non-visual nodes). Nothing else needs
-changing. Children later in `UI/Root` draw on top (the handoff cover is last).
+and `UI/Root` that has a `setup` method**, in tree order (Panels first), then
+starts the controller (deferred). To replace a panel, replace its `.tscn` and
+script. To add one, instance it under `UI/Root` (or `Panels` for non-visual
+nodes). Children later in `UI/Root` draw on top: the handoff cover is last and
+must stay last (no panel calls `move_to_front()`).
+
+## Keys and mouse
+
+| Where | Keys |
+|---|---|
+| Board (any time) | right / middle drag or WASD / arrows pan, wheel zooms toward the cursor, F or Home resets the view |
+| Placement | click a highlighted hex, Q / E (or wheel over a legal hex, or the compass) turn, Enter confirms |
+| Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards |
+| Playback (while it plays) | 1 / 2 / 3 = speed 1x / 2x / Instant, P = pause each tick on/off, Space = Continue (next tick), Enter = skip the rest of the turn |
+| Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
+| Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
 
 ## The controller seam (`game/game_controller.gd`)
 
@@ -50,6 +64,7 @@ inside the signal handler is fine.
 | `handoff_requested(i, reason)` | `handoff_done(i)` | pass-the-device cover before `"plan"` / `"choice"`; only when 2+ humans (`needs_handoff()`) |
 | `plan_requested(i)` | `submit_plan(i, [id, id, id]) -> ""/error` | `""` = drift. The hand (`m.players[i].hand`) is private: show it only while this request is open |
 | `choice_requested(i, choice)` | `submit_choice(i, answer) -> ""/error` | `choice` = `m.choice_for(i)` (holds private `seen`). Re-emitted for a Spy's second step (`stage == "swap"`) |
+| `choice_requested(i, choice)` with `choice.answered == true` | `choice_acknowledged(i)` | a Spy look that completed the choice (no swap possible, e.g. Spy in tick 2): show `choice.seen` until the player acknowledges. The request stays open, so the next handoff waits for it |
 | `playback_requested(events)` | `playback_done()` | events are already **public** (`private_to` removed). Skipped if nothing is connected |
 | `shopping_requested(i)` | `buy(i, row) -> ""/error` (any number of times), then `finish_shopping(i)` | `buy` emits `state_changed` |
 
@@ -59,31 +74,40 @@ Other signals:
 |---|---|
 | `waiting_changed(kind, i)` | the request now open: `"placement" "handoff" "plan" "choice" "playback" "shopping"`, or `""` (nobody) |
 | `request_closed(kind, i)` | a request was answered: panels hide on this (and must drop private info) |
-| `state_changed` | anything in the match may have changed: redraw HUD / board |
-| `events_logged(events)` | public events for logs: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, turn-limit `game_over`) |
+| `state_changed` | anything in the match may have changed: redraw HUD / board. **Not** emitted between `resolve_turn()` / `end_turn()` and the end of the playback of their events |
+| `playback_shown(event)` | the playback has just shown this public `damage`, `repair` or `sink` (the playback calls `controller.report_shown(e)`) |
+| `events_logged(events)` | public events for logs, after their playback: everything played back plus history-only ones (`place`, `buy`, `market_reshuffle`, port buoy `repair`, turn-limit `game_over`) |
 | `turn_started(turn)` | after `m.start_turn()` |
 | `game_over(winners)` | the loop ended (`m.is_over()`) |
 
 Readable state: `controller.m` (the Match: **read only**, never call its mutators from a
 panel), `seats` (`"human"` / `"bot"`), `is_human(i)`, `player_name(i)`,
-`waiting_kind`, `waiting_player`, `finished`.
+`waiting_kind`, `waiting_player`, `finished`, and `playback_view`.
+
+**No spoilers during playback.** `controller.playback_view` is the public view
+(`m.player_view(-1)`) taken **before** the events being played; it is set while a
+playback segment is pending or playing and `{}` otherwise. Any panel that shows
+hull, status, coin or sunk state must draw `playback_view` while it is set and
+apply `playback_shown` events as they arrive (the HUD does: hulls tick down as
+each hit lands). The match itself is already resolved at that point.
 
 Turn loop: placement (manual: one request per human, in `m.placement_order()`) →
 `start_turn` → plans (humans in seat order, each behind a handoff) → `resolve_turn`
-→ playback → while `is_choosing()`: choices (handoff + request per human) →
-`resolve_turn` → playback … → market (`current_shopper()` order) → `end_turn` → repeat.
+→ playback → while `is_choosing()`: choices (handoff + request per human, plus the
+Spy result acknowledgement) → `resolve_turn` → playback … → market
+(`current_shopper()` order) → `end_turn` → playback of port buoy repairs (a short
+segment of history-only `repair` events with no `tick`) → repeat.
 
 Privacy: only `EventFilter.public()` events reach playback and the log. A panel may
-show private data (hand, plan, `choice.seen`) only between the handoff for player i
-and `request_closed(kind, i)`. When the core's `m.events_for(i, events)` /
-`m.player_view(i)` land, switch `game/event_filter.gd` to use them.
+show private data (hand, plan, `choice.seen`, the plan preview) only between the
+handoff for player i and `request_closed(kind, i)`.
 
-## Private panels (U2): planning, placement, choices, handoff
+## Private panels: planning, placement, choices, handoff (U2)
 
 All four are built in code (their `.tscn` is a full-rect Control with the script).
 Shared widgets: `planning/card_slot.gd` (`CardSlot`: a card place with drag and
-drop, click, hover; used by planning and choice panels) and
-`planning/button_style.gd` (button looks).
+drop, click, hover; its empty text, e.g. "Drift (Straight 1) drag a card here",
+is hidden and cleared whenever it holds a card) and `planning/button_style.gd`.
 
 **Planning** (`planning/planning_panel.gd`, bottom tray). Hand on the left, tick
 slots 1-3 on the right. Drag hand -> slot (the card already there returns to
@@ -92,20 +116,6 @@ slot to target it, click a hand card to fill the target (or the first empty
 slot), click / right-click a planned card to take it back. Hover shows the card
 large. "Lock in" asks to confirm if a slot is empty (drift Straight 1); the
 `submit_plan` error, if any, is shown in red. "Hide cards" folds the tray.
-
-Plan preview hook (for U3):
-
-| Node | Signal | When |
-|---|---|---|
-| `UI/Root/PlanningPanel` | `plan_changed(player, plan)` | every slot change, and once on open (`["", "", ""]`) |
-| `UI/Root/PlanningPanel` | `plan_closed(player)` | the panel closed (`request_closed("plan")`): clear the preview |
-| `UI/Root/ChoicePanel` | `plan_changed(player, plan)` | Change Orders / Spy swap: the plan as it would be after the answer being built |
-| `UI/Root/ChoicePanel` | `plan_closed(player)` | the choice closed |
-
-`plan` is a copy of the 3 slots (`""` = drift), ready for `m.preview_plan(player, plan)`
-(while choosing it only previews ticks after the paused one). `PlanningPanel.current_plan()`
-returns the same (`[]` when closed). Both are private to `player`: only draw them
-while that panel is open.
 
 **Placement** (`placement/placement_panel.gd`, bottom-right box). Legal hexes
 highlighted; hovering one shows the ghost; left-click picks it. Facing: Q / E,
@@ -116,38 +126,99 @@ uses `controller.bot_placement(i)`.
 **Choices** (`choice/choice_panel.gd`, bottom box). Spy: pick a living enemy
 (buttons or click their ship), Look; with a swap possible the second request
 shows their card (or "Drift") and your two later orders: "Swap them" (or drag
-one onto the other) then Confirm, or "Keep order". Change Orders: drag a hand
-card onto a later slot (or click card, then slot), Confirm. Refit: click a hand
-card, Confirm. Decline is always there.
-
-Spy look that completes the choice (Spy in tick 2: nothing to swap): the card
-seen only exists after the answer and the controller moves on at once, so on
-`request_closed("choice", i)` the panel reads `m.choice_for(i)["seen"]` (the turn
-has not resumed yet) and shows it on a cover (opaque when 2+ humans share the
-screen) until "Got it". While that cover is up the panel is in the group
-`handoff_blockers`; the handoff screen waits for any node of that group whose
-`is_blocking()` is true to emit `unblocked` before covering the screen.
+one onto the other) then Confirm, or "Keep order". Spy in tick 2 (nothing to
+swap): the controller's acknowledgement request (`answered == true`) shows the
+card seen and "Got it" (`choice_acknowledged`). Change Orders: drag a hand card
+onto a later slot (or click card, then slot), Confirm. Refit: click a hand card,
+Confirm. Decline is always there (not on the Spy result).
 
 **Handoff** (`handoff/handoff_screen.gd`). Opaque full-screen "Pass the device
 to <colour>", click anywhere or the button. Clicks in the first 0.6 s are
 ignored (a double-click on "Lock in" can't skip it). It also hides on
 `request_closed("handoff", i)`, so calling `controller.handoff_done(i)` from
-elsewhere (tests, a future auto-skip) takes the cover down too. Shows no private data;
-the planning and choice panels free their card nodes and drop their data on
-`request_closed`, before the next handoff is requested.
+elsewhere (tests, a future auto-skip) takes the cover down too. Shows no private
+data; the planning and choice panels free their card nodes and drop their data on
+`request_closed`, and the plan preview is cleared, before the next handoff is
+requested.
 
-## Board view (`board/board_view.gd`)
+### Plan preview hooks
 
-`setup(m)`, `sync()` (snap tokens and mines to the match), `sync_mines()`,
-`ship_sprite(i)`, `cell_to_world(c)` / `world_to_cell(p)` (`Hex.to_pixel(c, 112)`),
+| Node | Signal | When |
+|---|---|---|
+| `UI/Root/PlanningPanel` | `plan_changed(player, plan)` | every slot change, and once on open (`["", "", ""]`) |
+| `UI/Root/PlanningPanel` | `plan_closed(player)` | the panel closed (`request_closed("plan")`) |
+| `UI/Root/ChoicePanel` | `plan_changed(player, plan)` | Spy / Change Orders: the plan as it would be after the answer being built |
+| `UI/Root/ChoicePanel` | `plan_closed(player)` | the choice closed |
+
+`plan` is a copy of the 3 slots (`""` = drift), ready for `m.preview_plan(player, plan)`
+(while choosing it only previews ticks after the paused one). `PlanningPanel.current_plan()`
+returns the same (`[]` when closed). Both are private to `player`.
+
+## Plan preview (`board/plan_preview.gd`, U3)
+
+`PlanPreview` (under `Panels`) connects to `plan_changed` / `plan_closed` of every
+node under `UI/Root` that has them and draws into `board_view.overlay_root`,
+using **only** `controller.m.preview_plan(player, plan)` (docs/ARCHITECTURE.md,
+"Plan preview"): per tick a colour-coded path (1 gold, 2 cyan, 3 pink) with an
+arrow, a ghost ship at `end_pos` / `facing_after` with a numbered badge, a dashed
+blue hop for a current push, red fire-arc hexes (outlined in the tick colour)
+for ticks that fire, orange boarding reach and the hex where a mine would drop,
+a red outline on an island / edge stop hex, "-N reef / mine / island stop / edge
+stop" labels from `hazards`, orange dots on Head of Steam hexes and "+N steam" /
+"steam lost". Line widths and text grow when zoomed out (`view_scale()`).
+It is a solo preview: other ships are ignored.
+
+It draws only while the controller waits for that player's `plan` or `choice`,
+and clears on `plan_closed`, on every `request_closed`, on `handoff_requested`
+and on any `waiting_changed` to another request or player. Readable for tests:
+`is_showing()`, `player`, `plan`, `entries`, `describe(entry)`.
+
+## Playback (`playback/playback_player.gd`, U4)
+
+Animates each public segment tick by tick (reveal pop-ups, moves along `path`
+with `pushed` current hops, collisions, mines, arcs, shots, steals, `-N` damage,
+`+N` repairs from `repair` events, "Changed orders: slot N" from `replan_slot`,
+sinks, banners), then calls `board_view.sync()` and `controller.playback_done()`.
+Port buoy repairs (history only, after `end_turn()`) are their own short segment.
+Bar at the bottom while playing: speed, "Pause each tick", Continue, Skip turn.
+Settings are static (`PlaybackPlayer.speed`, `PlaybackPlayer.step_mode`) and set
+from the setup menu.
+
+## HUD (`hud/`, U6)
+
+`hud.gd` reads the match **only** through `m.player_view(-1)` (or the controller's
+`playback_view`, itself a `player_view(-1)`), so no hand, plan or deck order can
+leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
+per player (hull pips, coin and card counts, status chips, First Buyer, activity,
+which slots hold a card). Top-right: `event_log.gd` (public events incl.
+`replan_slot` "Red changed orders: slot 3" and card / port buoy repairs).
+`end_screen.gd`: results, Rematch, Main menu.
+
+## Market (`market/market_panel.gd`, U5)
+
+Bottom drawer while a human shops (M folds it), "Market (M)" tab to browse at any
+time, market discard browser (Esc closes), toasts for bot purchases and
+reshuffles. Answers with `buy` / `finish_shopping`.
+
+## Board view and camera (`board/`)
+
+`board_view.gd`: `setup(m)`, `sync()` (snap tokens and mines to the match),
+`sync_mines()`, `set_mines_visible(on)` / `mines_visible()` (the playback hides
+the match's mine tokens while it animates its own), `ship_sprite(i)`,
+`cell_to_world(c)` / `world_to_cell(p)` (`Hex.to_pixel(c, 112)`),
 `set_highlight(cells, color)` / `clear_highlight()`, `set_ghost(i, cell, facing)` /
-`clear_ghost()`, `describe_cell(c)`, `show_hover_label`, `overlay_root` (add Node2D
-overlays such as ghost paths and fire arcs here: above the board, below the tokens),
+`clear_ghost()`, `describe_cell(c)`, `show_hover_label`, `overlay_root` (Node2D
+overlays: above the board, below the tokens; use `z_index` to draw above them),
 `camera`. Signals: `cell_hovered(cell, valid)`, `cell_clicked(cell, button)` (not
 emitted when the mouse is over a GUI control).
 
-Camera: right / middle drag or WASD / arrows pan, wheel zooms toward the cursor
-(clamped), F or Home resets. `camera.input_enabled = false` freezes it.
+`board_camera.gd`: `fit_to(size)`, `reset_view()`, `input_enabled`.
+**View insets:** a panel covering the bottom of the screen calls
+`camera.set_view_inset(key, bottom_px)` while open and `clear_view_inset(key)` on
+close (the planning tray uses `"planning"`, the choice box `"choice"`, both
+updated when they resize or fold). The fitted view frames the whole board above
+the largest inset; if the player has not panned or zoomed, the camera refits at
+once.
 
 ## Shared helpers (`common/`)
 
@@ -155,14 +226,4 @@ Camera: right / middle drag or WASD / arrows pan, wheel zooms toward the cursor
   `CardView.texture_for(id)` (cached), `CardView.back_texture()`.
 - `ui_theme.gd`: `UiTheme.get_theme()`, `UiTheme.panel()`, `UiTheme.seat_color(board, "Red")`.
 - `scene_router.gd`: scene switching.
-
-## Who owns what next (M2)
-
-| Task | Replace / add | Keep |
-|---|---|---|
-| U2 planning (done) | `planning/`, `placement/`, `choice/`, `handoff/` and their scenes | answer via `submit_plan`, `submit_choice`, `handoff_done` |
-| U3 preview | new overlay node(s) under `board_view.overlay_root`, driven by `plan_changed` / `plan_closed` of the planning and choice panels | `m.preview_plan()`, never re-implement movement |
-| U4 playback | `playback/` and `scenes/game/playback.tscn` | call `playback_done()` when finished; end with `board_view.sync()` |
-| U5 market | `market/` and its scene | `buy` / `finish_shopping` |
-| U6 HUD | `hud/` and its scene (end screen included) | listen to `state_changed`, `waiting_changed`, `events_logged`, `game_over` |
-
+- `game/event_filter.gd`: `EventFilter.public(events)` / `for_viewer(events, i)`.

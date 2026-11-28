@@ -7,9 +7,6 @@ extends Control
 ## Clicks in the first HOLD_SECONDS are ignored, so a double-click on the
 ## previous player's "Lock in" can't skip the cover.
 ##
-## Nodes in the group "handoff_blockers" with `is_blocking() -> bool` and a
-## `unblocked` signal can delay the cover: while one is blocking (e.g. the
-## choice panel showing a Spy result to the previous player), the cover waits.
 ## Seam: controller.handoff_requested(i, reason) -> controller.handoff_done(i).
 ## Also hides on request_closed("handoff", i), whoever answered it.
 
@@ -17,7 +14,6 @@ const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 
 const HOLD_SECONDS := 0.6
-const BLOCKER_GROUP := "handoff_blockers"
 
 var controller
 var board_view
@@ -31,7 +27,6 @@ var _title: Label
 var _sub: Label
 var _button: Button
 var _shown_at := 0.0
-var _pending := false
 
 
 func setup(ctrl, bv) -> void:
@@ -101,13 +96,6 @@ func _ready() -> void:
 func _on_requested(i: int, why: String) -> void:
 	player = i
 	reason = why
-	var b = _blocker()
-	if b != null:
-		_pending = true
-		await b.unblocked
-		_pending = false
-		if player != i:
-			return
 	_show()
 
 
@@ -131,16 +119,7 @@ func _on_closed(kind: String, _i: int) -> void:
 	if kind != "handoff":
 		return
 	player = -1
-	_pending = false
 	visible = false
-
-
-## A visible handoff_blockers node, or null.
-func _blocker():
-	for n in get_tree().get_nodes_in_group(BLOCKER_GROUP):
-		if n.has_method("is_blocking") and n.is_blocking():
-			return n
-	return null
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -161,6 +140,6 @@ func _continue() -> void:
 	controller.handoff_done(i)
 
 
-## True while the cover is up (or waiting to go up).
+## True while the cover is up.
 func is_covering() -> bool:
-	return visible or _pending
+	return visible

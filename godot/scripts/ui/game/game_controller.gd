@@ -14,6 +14,8 @@ extends Node
 ##   placement_requested(i)          submit_placement(i, cell, facing) -> ""|error
 ##   plan_requested(i)               submit_plan(i, plan) -> ""|error
 ##   choice_requested(i, choice)     submit_choice(i, answer) -> ""|error
+##                                   (choice.answered == true: a Spy look result
+##                                   to show; answered by choice_acknowledged(i))
 ##   playback_requested(events)      playback_done()          (events already public)
 ##   shopping_requested(i)           buy(i, row) -> ""|error (repeatable), finish_shopping(i)
 ##
@@ -35,7 +37,10 @@ signal handoff_requested(player: int, reason: String)
 signal placement_requested(player: int)
 signal plan_requested(player: int)
 ## `choice` is m.choice_for(player): it holds PRIVATE fields (`seen`), show
-## it only after the handoff. Re-emitted for the second step of a Spy.
+## it only after the handoff. Re-emitted for the second step of a Spy
+## (stage "swap"). Also re-emitted once with `answered == true` when a Spy
+## look completed the choice (no swap possible): show `seen`, then call
+## choice_acknowledged(player).
 signal choice_requested(player: int, choice: Dictionary)
 ## Public events (private_to removed) to animate. Answer with playback_done().
 signal playback_requested(events: Array)
@@ -44,7 +49,13 @@ signal shopping_requested(player: int)
 ## (place, buy, market_reshuffle, game_over from the turn limit).
 signal events_logged(events: Array)
 ## Something in the match changed (hull, coin, positions, market, phase...).
+## Not emitted between resolve_turn() / end_turn() and the end of the
+## playback of their events: while `playback_view` is set, panels showing
+## hull / status / coin should draw it instead of the match.
 signal state_changed
+## Playback has just shown this public event (damage, repair, sink) on the
+## board: panels drawing `playback_view` may apply it (hull ticks down).
+signal playback_shown(event: Dictionary)
 ## Whom the game is waiting for. kind: "placement" | "handoff" | "plan" |
 ## "choice" | "playback" | "shopping" | "" (nobody, e.g. bots thinking or game over).
 signal waiting_changed(kind: String, player: int)
@@ -61,6 +72,9 @@ var waiting_kind: String = ""
 var waiting_player: int = -1
 var running := false
 var finished := false
+## While a playback segment is pending or playing: the public view
+## (m.player_view(-1)) from BEFORE the events being played. {} otherwise.
+var playback_view: Dictionary = {}
 
 var _answered := false
 var _history_seen := 0
@@ -156,6 +170,18 @@ func playback_done() -> void:
 		_answer()
 
 
+## The player has seen the result of a Spy look that completed the choice.
+func choice_acknowledged(i: int) -> void:
+	if waiting_kind == "choice" and waiting_player == i and m.choice_for(i).get("answered", false):
+		_answer()
+
+
+## Called by the playback as it shows a public event (damage, repair, sink).
+func report_shown(e: Dictionary) -> void:
+	if not playback_view.is_empty():
+		playback_shown.emit(e)
+
+
 ## Buy market_row[row] for the current shopper. Does not end their shopping.
 func buy(i: int, row: int) -> String:
 	if waiting_kind != "shopping" or waiting_player != i:
@@ -190,9 +216,15 @@ func _run() -> void:
 		if m.is_over():
 			break
 		await _market_phase()
+		var before: Dictionary = m.player_view(-1)
+		var hist_at: int = m.history.size()
 		m.end_turn()
-		_log_new_history()
-		state_changed.emit()
+		# Port buoy repairs happen at clean-up (history only): play them too.
+		var repairs: Array = []
+		for e in m.history.slice(hist_at):
+			if e.get("type", "") == "repair":
+				repairs.append(e)
+		await _play(repairs, before)
 	_set_waiting("", -1)
 	finished = true
 	running = false
@@ -229,21 +261,30 @@ func _planning_phase() -> void:
 
 
 func _resolve_phase() -> void:
+	var before: Dictionary = m.player_view(-1)
 	var events: Array = m.resolve_turn()
-	await _play(events)
+	await _play(events, before)
 	while m.is_choosing():
 		for c in m.pending_choices():
 			var i: int = int(c["player"])
 			if is_human(i):
 				await _handoff(i, "choice")
 				# A Spy may need two answers (look, then swap): ask until done.
+				var saw := false
 				while not m.choice_for(i).is_empty() and not m.choice_for(i).get("answered", false):
 					var choice: Dictionary = m.choice_for(i)
+					saw = saw or not choice.get("seen", {}).is_empty()
 					await _request("choice", i, func(): choice_requested.emit(i, choice))
+				# A look that completed the choice: show what was seen until
+				# the player acknowledges it (before any handoff).
+				var done: Dictionary = m.choice_for(i)
+				if not saw and done.get("kind", "") == "spy" and not done.get("seen", {}).is_empty():
+					await _request("choice", i, func(): choice_requested.emit(i, done))
 			else:
 				_bot_answer(c)
+		before = m.player_view(-1)
 		events = m.resolve_turn()
-		await _play(events)
+		await _play(events, before)
 	state_changed.emit()
 
 
@@ -272,11 +313,14 @@ func _market_phase() -> void:
 # ---------------------------------------------------------------- helpers
 
 ## Plays public events, logs them, and catches up history-only events.
-func _play(events: Array) -> void:
+## `before` is the public view from before the events: shown by the HUD (as
+## `playback_view`) until the playback ends, so it can't spoil the result.
+func _play(events: Array, before: Dictionary = {}) -> void:
 	var pub := EventFilter.public(events)
-	state_changed.emit()
 	if not pub.is_empty() and playback_requested.get_connections().size() > 0:
+		playback_view = before
 		await _request("playback", -1, func(): playback_requested.emit(pub))
+		playback_view = {}
 	_log_new_history()
 	state_changed.emit()
 

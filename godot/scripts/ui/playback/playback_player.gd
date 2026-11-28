@@ -9,21 +9,26 @@ extends Node
 ## What is shown, per tick (events are grouped by their `tick`):
 ##   reveal       card pop-up over each ship (card art; "Drift" for a drift)
 ##   move         ships follow the exact `path` hex by hex and turn to face
-##                their new heading; a current push is a separate blue slide
+##                their new heading; a current push (`pushed`: the last hex
+##                of the path) is a separate blue slide
 ##   collision    bump + shake + "Collision" marker ("Current collision" for push)
 ##   mine_hit     explosion when the ship reaches the mine
 ##   fire         the firing arc hexes flash red (Hex.arc_cells from the core,
 ##                from the ship's post-move hex), boarding flashes adjacent hexes
 ##   hit          cannonball / grapple line + red flash on the target
 ##   steal        the stolen card flies from the victim to the boarder
-##   damage       floating "-N" (and "+N" green for repairs), "Blocked" when a
-##                hit did no damage
+##   damage       floating "-N"; "Blocked" when a hit did no damage
+##   repair       floating green "+N" (cards in a tick; port buoy repairs at
+##                clean-up come as their own short segment with no tick)
+##   replan_slot  "Changed orders: slot N" over the ship (never the card)
 ##   sink         ship sinks (fades, tilts, ripples) + "Sunk!"
 ##   mine_placed  mine fades in (unarmed, half transparent); mines arm with a
 ##                pulse at the start of the next tick
 ##   needs_choice / swap / game_over  banners
 ## No rules are computed here: everything comes from the events, card data
 ## (CardDB) and Hex.arc_cells.
+## As each damage / repair / sink is shown, controller.report_shown(e) lets
+## the HUD tick the hull down in step (it draws controller.playback_view).
 ##
 ## Controls (bar at the bottom while playing): speed 1x / 2x / Instant,
 ## "Pause each tick" (wait for Continue between ticks; ignored when no human
@@ -34,7 +39,6 @@ extends Node
 ## the menu: `PlaybackPlayer.speed = PlaybackPlayer.Speed.INSTANT`).
 
 const Hex = preload("res://scripts/core/hex.gd")
-const PlayerState = preload("res://scripts/core/player_state.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 
@@ -154,9 +158,7 @@ func _finish() -> void:
 	_tweens.clear()
 	_clear_fx()
 	if board_view != null:
-		var mines_node: Node = board_view.get_node_or_null("Mines")
-		if mines_node:
-			mines_node.visible = true
+		board_view.set_mines_visible(true)
 		for i in board_view.ships:
 			var s: Sprite2D = board_view.ship_sprite(i)
 			s.scale = Vector2.ONE * (board_view.HEX_SIZE / board_view.TOKEN_HEX_SIZE)
@@ -215,9 +217,7 @@ func _restore_snapshot() -> void:
 			s.position = board_view.cell_to_world(_pos[i])
 			s.rotation = Hex.facing_to_radians(_facing[i])
 		s.modulate = Color.WHITE if _alive.get(i, true) else Color(1, 1, 1, 0.25)
-	var mines_node: Node = board_view.get_node_or_null("Mines")
-	if mines_node:
-		mines_node.visible = false
+	board_view.set_mines_visible(false)
 	for c in _mines:
 		_add_mine_sprite(c, _mines[c], false)
 
@@ -285,7 +285,7 @@ func _play_group(g: Dictionary) -> void:
 		return
 
 	# 4. Damage, repairs, sinking
-	await _animate_damage(reveals, by.get("damage", []), by.get("hit", []))
+	await _animate_damage(by.get("damage", []), by.get("repair", []), by.get("hit", []))
 	if _skip:
 		return
 	await _animate_sinks(by.get("sink", []))
@@ -307,6 +307,11 @@ func _play_group(g: Dictionary) -> void:
 		await _show_banner("%s is choosing: %s" % [_name(int(e["player"])), CHOICE_NAMES.get(kind, kind)], 1.1)
 	for e in by.get("swap", []):
 		await _show_banner("%s swapped two planned cards" % _name(int(e["player"])), 1.1)
+	if by.has("replan_slot"):
+		for e in by["replan_slot"]:
+			_float_text_ship(int(e["player"]), "Changed orders: slot %d" % (int(e.get("slot", 0)) + 1),
+				Color(0.75, 0.85, 1.0), 24, 0.9)
+		await _sleep(1.3)
 	for e in by.get("game_over", []):
 		await _show_banner(_game_over_text(e), 2.0)
 
@@ -364,7 +369,7 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		if path.is_empty():
 			continue
 		var final_f := int(e["facing"])
-		var pushed := _is_push(e, path, push_coll.has(i))
+		var pushed := bool(e.get("pushed", false)) and path.size() >= 2
 		var natural: Array = path.slice(0, path.size() - 1) if pushed else path
 		if pushed:
 			pushes.append([i, path[path.size() - 2], path[path.size() - 1]])
@@ -457,19 +462,6 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 			extra = true
 	if extra:
 		await _sleep(0.4)
-
-
-## True if the last hex of the path is a current push. Uses the event's
-## `pushed` field when the core provides one; otherwise reads the public
-## terrain: the previous hex is a current pointing at the last hex.
-func _is_push(e: Dictionary, path: Array, push_blocked: bool) -> bool:
-	if e.has("pushed"):
-		return bool(e["pushed"])
-	if push_blocked or path.size() < 2:
-		return false
-	var a: Vector2i = path[path.size() - 2]
-	var cd: int = m.board.current_dir(a)
-	return cd >= 0 and path[path.size() - 1] - a == Hex.dir(cd)
 
 
 func _append_bump(tw: Tween, s: Sprite2D, from: Vector2i, toward: Vector2i) -> void:
@@ -628,38 +620,40 @@ func _animate_steals(steals: Array) -> void:
 	await _sleep(0.9 + 0.15 * k)
 
 
-func _animate_damage(reveals: Array, damages: Array, hits: Array) -> void:
+func _animate_damage(damages: Array, repairs: Array, hits: Array) -> void:
 	var shown := false
 	var damaged := {}
+	var repaired := {}   # player -> repair event (same tick)
+	for e in repairs:
+		repaired[int(e["player"])] = e
 	for e in damages:
 		var i := int(e["player"])
 		damaged[i] = true
 		var amount := int(e["amount"])
 		var hull := int(e["hull"])
-		var before: int = _hull.get(i, hull + amount)
+		# The damage event's hull includes this tick's repair; show the hull
+		# after the damage alone first (repair: hull - amount).
+		var shown_e: Dictionary = e
+		if repaired.has(i):
+			shown_e = e.duplicate()
+			shown_e["hull"] = maxi(0, int(repaired[i]["hull"]) - int(repaired[i]["amount"]))
 		_float_text_ship(i, "-%d" % amount, RED, 40)
-		var rep := hull - (before - amount)
-		if rep > 0:
-			_float_text_ship(i, "+%d" % rep, GREEN, 34, 0.0, 0.35)
 		_flash_ship(i, RED)
+		_report(shown_e)
 		_hull[i] = hull
 		shown = true
-	# Repairs with no damage this tick (the cap at full hull comes from the core).
-	for e in reveals:
+	if shown and not repairs.is_empty():
+		await _sleep(0.45)
+		if _skip:
+			return
+	for e in repairs:
 		var i := int(e["player"])
-		var id := str(e.get("card", ""))
-		if damaged.has(i) or id == "" or not m.db.has_card(id):
-			continue
-		var a: Dictionary = m.db.get_card(id).get("action", {})
-		if str(a.get("type", "")) != "repair":
-			continue
-		var before: int = _hull.get(i, PlayerState.MAX_HULL)
-		var after := mini(PlayerState.MAX_HULL, before + int(a.get("amount", 0)))
-		if after > before:
-			_float_text_ship(i, "+%d" % (after - before), GREEN, 34)
+		_float_text_ship(i, "+%d" % int(e["amount"]), GREEN, 36, 0.4, 0.0)
+		if not damaged.has(i):
 			_flash_ship(i, GREEN)
-			shown = true
-		_hull[i] = after
+		_report(e)
+		_hull[i] = int(e["hull"])
+		shown = true
 	# A hit that did no damage at all (Evade / Smoke / Brace).
 	var blocked := {}
 	for e in hits:
@@ -672,12 +666,19 @@ func _animate_damage(reveals: Array, damages: Array, hits: Array) -> void:
 		await _sleep(0.9)
 
 
+## Tell the controller (HUD) that an event is now on screen.
+func _report(e: Dictionary) -> void:
+	if controller != null and controller.has_method("report_shown"):
+		controller.report_shown(e)
+
+
 func _animate_sinks(sinks: Array) -> void:
 	if sinks.is_empty():
 		return
 	for e in sinks:
 		var i := int(e["player"])
 		_alive[i] = false
+		_report(e)
 		var s: Sprite2D = board_view.ship_sprite(i)
 		if s == null:
 			continue

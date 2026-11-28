@@ -9,8 +9,8 @@ extends Control
 ##     and your two later orders; "Swap them" (or drag one onto the other)
 ##     then Confirm sends {"swap": [a, b]}, "Keep order" sends {"swap": []}.
 ##     If no swap is possible (played in tick 2) the look completes the
-##     choice: the result is shown on a cover after the request closes (see
-##     "Spy result" below).
+##     choice; the controller then asks again with `answered == true` and
+##     `seen` filled (see "Spy result" below).
 ##   replan: drag a hand card onto a later slot (or click card + click slot),
 ##     Confirm sends {"slot": s, "card": id}.
 ##   scrap: click a hand card, Confirm sends {"card": id}.
@@ -21,13 +21,14 @@ extends Control
 ## (sent after the handoff to i) and request_closed("choice", i); on close all
 ## card nodes are freed and the data dropped.
 ##
-## Spy result: when the look itself completes the choice, `seen` only exists
-## after the answer, and the controller moves on at once. On
-## request_closed("choice", i) the panel reads m.choice_for(i)["seen"] (still
-## there: the turn has not resumed yet) and shows it on a cover (opaque if
-## several humans share the screen) until the player clicks "Got it". While it
-## is up the panel is in the group "handoff_blockers", so the next
-## pass-the-device cover waits for it.
+## Spy result: when the look itself completes the choice (Spy in tick 2),
+## the controller re-emits choice_requested(i, choice) with
+## `answered == true` and `seen` filled. The panel shows the card seen and a
+## "Got it" button that calls controller.choice_acknowledged(i). The request
+## stays open until then, so the next handoff cannot cover it too early.
+##
+## While open, the box reserves its height at the bottom of the board view
+## (BoardCamera view inset, key "choice").
 ##
 ## Plan preview hook (U3): `plan_changed(player, plan)` with the player's plan
 ## as it would be after the answer being built (Change Orders, Spy swap), and
@@ -41,12 +42,11 @@ const CardSlot = preload("res://scripts/ui/planning/card_slot.gd")
 
 const CARD := Vector2(120, 172)
 const BIG_W := 300.0
+const NL := "\n"
 const KIND_NAMES := {"spy": "Intercepted Signals", "replan": "Change Orders", "scrap": "Refit"}
 
 signal plan_changed(player: int, plan: Array)
 signal plan_closed(player: int)
-## The Spy result cover was dismissed (see handoff_blockers).
-signal unblocked
 
 var controller
 var board_view
@@ -70,11 +70,6 @@ var _status: Label
 var _decline: Button
 var _confirm: Button
 var _big: TextureRect
-var _reveal: Control
-var _reveal_bg: ColorRect
-var _reveal_title: Label
-var _reveal_slot
-var _final_look := false
 
 
 func setup(ctrl, bv) -> void:
@@ -84,6 +79,7 @@ func setup(ctrl, bv) -> void:
 	controller.request_closed.connect(_on_closed)
 	controller.waiting_changed.connect(_on_waiting_changed)
 	board_view.cell_clicked.connect(_on_cell_clicked)
+	_box.resized.connect(_update_inset)
 
 
 func _ready() -> void:
@@ -159,14 +155,12 @@ func _ready() -> void:
 	_big.size = _big.custom_minimum_size
 	_big.visible = false
 	add_child(_big)
-	_build_reveal()
 	_box.visible = false
 
 
 # ---------------------------------------------------------------- open / close
 
 func _on_requested(i: int, c: Dictionary) -> void:
-	_hide_reveal()
 	var same: bool = player == i and choice.get("kind", "") == c.get("kind", "")
 	player = i
 	choice = c.duplicate(true)
@@ -177,7 +171,6 @@ func _on_requested(i: int, c: Dictionary) -> void:
 	swap_on = false
 	sel_slot = -1
 	sel_card = ""
-	_final_look = false
 	var p = controller.m.players[i]
 	var col: Color = UiTheme.seat_color(controller.m.board, p.color)
 	var kind: String = c.get("kind", "")
@@ -191,23 +184,23 @@ func _on_requested(i: int, c: Dictionary) -> void:
 	_rebuild()
 	_box.visible = true
 	visible = true
-	_emit_plan()
+	_update_inset()
+	if not is_result():
+		_emit_plan()
 
 
-func _on_closed(kind: String, i: int) -> void:
+## True while showing the result of a Spy look that completed the choice.
+func is_result() -> bool:
+	return player >= 0 and choice.get("answered", false)
+
+
+func _on_closed(kind: String, _i: int) -> void:
 	if kind != "choice":
 		return
-	var look_done := _final_look and i == player
-	var seen: Dictionary = {}
-	var tick := int(choice.get("tick", 0))
-	if look_done:
-		seen = controller.m.choice_for(i).get("seen", {})
 	var was := player
 	_drop()
 	if was >= 0:
 		plan_closed.emit(was)
-	if look_done and not seen.is_empty():
-		_show_reveal(i, seen, tick)
 
 
 func _drop() -> void:
@@ -220,11 +213,21 @@ func _drop() -> void:
 	swap_on = false
 	sel_slot = -1
 	sel_card = ""
-	_final_look = false
 	_card_view.card_id = ""
 	_rule.text = ""
 	_clear_children(_body)
 	board_view.clear_highlight()
+	_update_inset()
+
+
+## Keep the fitted board view above the box while it is open.
+func _update_inset() -> void:
+	if board_view == null or board_view.camera == null or not board_view.camera.has_method("set_view_inset"):
+		return
+	if _box.visible and player >= 0:
+		board_view.camera.set_view_inset("choice", _box.get_combined_minimum_size().y + 20.0)
+	else:
+		board_view.camera.clear_view_inset("choice")
 
 
 func _on_waiting_changed(kind: String, _i: int) -> void:
@@ -257,6 +260,10 @@ func _card_name(id: String) -> String:
 func _rebuild() -> void:
 	_clear_children(_body)
 	board_view.clear_highlight()
+	if is_result():
+		_build_spy_result()
+		_update_buttons()
+		return
 	match choice.get("kind", ""):
 		"spy":
 			if choice.get("stage", "look") == "look":
@@ -307,6 +314,33 @@ func _build_spy_look() -> void:
 		n.add_theme_font_size_override("font_size", 17)
 		n.add_theme_color_override("font_color", Color(0.7, 0.74, 0.8))
 		_body.add_child(n)
+
+
+## The look completed the choice: show the card seen until "Got it".
+func _build_spy_result() -> void:
+	var seen: Dictionary = choice.get("seen", {})
+	var target := int(seen.get("target", -1))
+	var tname: String = controller.m.players[target].color if target >= 0 else "?"
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 24)
+	_body.add_child(row)
+	var s = CardSlot.make("seen", 0, Vector2(150, 215))
+	s.name = "SeenCard"
+	s.draggable = false
+	s.empty_text = "Drift" + NL + "(empty slot)"
+	s.card_id = str(seen.get("card", ""))
+	s.hovered.connect(_on_hover)
+	row.add_child(s)
+	var l := Label.new()
+	l.name = "SeenText"
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	l.add_theme_font_size_override("font_size", 24)
+	var what := "drifts (empty slot)" if str(seen.get("card", "")) == "" else "plays %s" % _card_name(str(seen["card"]))
+	l.text = "%s's order for tick %d: %s %s." % [tname, int(choice.get("tick", 0)) + 2, tname, what] + NL + NL + "Nothing to swap: your own orders stay as planned."
+	row.add_child(l)
+	if target >= 0:
+		var pos = controller.m.player_view(player)["players"][target]["pos"]
+		board_view.set_highlight([Vector2i(int(pos[0]), int(pos[1]))], Color(0.6, 0.85, 1.0, 0.35))
 
 
 func _build_spy_swap() -> void:
@@ -471,7 +505,12 @@ func _emit_plan() -> void:
 func _update_buttons() -> void:
 	var kind: String = choice.get("kind", "")
 	_decline.text = "Decline"
+	_decline.visible = not is_result()
 	_confirm.disabled = true
+	if is_result():
+		_confirm.text = "Got it"
+		_confirm.disabled = false
+		return
 	match kind:
 		"spy":
 			if choice.get("stage", "look") == "look":
@@ -568,6 +607,9 @@ func build_answer() -> Dictionary:
 func _on_confirm() -> void:
 	if player < 0:
 		return
+	if is_result():
+		controller.choice_acknowledged(player)
+		return
 	var answer := build_answer()
 	if answer.is_empty():
 		return
@@ -575,7 +617,7 @@ func _on_confirm() -> void:
 
 
 func _on_decline() -> void:
-	if player < 0:
+	if player < 0 or is_result():
 		return
 	if choice.get("kind", "") == "spy" and choice.get("stage", "") == "swap":
 		_send({"swap": []})
@@ -584,15 +626,11 @@ func _on_decline() -> void:
 
 
 func _send(answer: Dictionary) -> void:
-	_final_look = choice.get("kind", "") == "spy" and answer.has("look") \
-		and choice.get("swap_slots", []).is_empty()
 	var i := player
 	var err: String = controller.submit_choice(i, answer)
-	if err != "":
-		_final_look = false
-		if player == i:
-			_status.text = err
-			_status.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
+	if err != "" and player == i:
+		_status.text = err
+		_status.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
 
 
 # ---------------------------------------------------------------- big card
@@ -613,74 +651,6 @@ func _show_big(id: String, over: Control) -> void:
 	var x := clampf(r.get_center().x - BIG_W / 2.0, 8.0, get_viewport_rect().size.x - BIG_W - 8.0)
 	_big.global_position = Vector2(x, top - _big.size.y - 8.0)
 	_big.visible = true
-
-
-# ---------------------------------------------------------------- spy result cover
-
-func _build_reveal() -> void:
-	_reveal = Control.new()
-	_reveal.name = "SpyResult"
-	_reveal.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_reveal.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_reveal)
-	_reveal_bg = ColorRect.new()
-	_reveal_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_reveal_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_reveal.add_child(_reveal_bg)
-	var box := UiTheme.panel()
-	box.set_anchors_preset(Control.PRESET_CENTER)
-	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	box.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_reveal.add_child(box)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	box.add_child(v)
-	_reveal_title = Label.new()
-	_reveal_title.add_theme_font_size_override("font_size", 28)
-	_reveal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(_reveal_title)
-	_reveal_slot = CardSlot.make("seen", 0, Vector2(260, 372))
-	_reveal_slot.draggable = false
-	_reveal_slot.empty_text = "Drift\n(empty slot)"
-	_reveal_slot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(_reveal_slot)
-	var ok := Button.new()
-	ok.name = "GotIt"
-	ok.text = "Got it"
-	ok.custom_minimum_size = Vector2(220, 56)
-	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ok.pressed.connect(_hide_reveal)
-	ButtonStyle.apply(ok, ButtonStyle.PRIMARY)
-	v.add_child(ok)
-	_reveal.visible = false
-
-
-func _show_reveal(i: int, seen: Dictionary, tick: int) -> void:
-	var target := int(seen.get("target", -1))
-	var tname: String = controller.m.players[target].color if target >= 0 else "?"
-	_reveal_title.text = "%s: %s's order for tick %d" % [controller.m.players[i].color, tname, tick + 2]
-	_reveal_slot.card_id = str(seen.get("card", ""))
-	# Opaque when several humans share the screen (play goes on behind it).
-	_reveal_bg.color = Color(0.03, 0.04, 0.07, 1.0) if controller.needs_handoff() else Color(0, 0, 0, 0.55)
-	_reveal.visible = true
-	visible = true
-	move_to_front()  # above the market panel; the handoff cover waits for us
-	add_to_group("handoff_blockers")
-
-
-func _hide_reveal() -> void:
-	if not _reveal.visible:
-		return
-	_reveal.visible = false
-	_reveal_slot.card_id = ""
-	_reveal_title.text = ""
-	if is_in_group("handoff_blockers"):
-		remove_from_group("handoff_blockers")
-	unblocked.emit()
-
-
-func is_blocking() -> bool:
-	return _reveal.visible
 
 
 func _clear_children(n: Node) -> void:

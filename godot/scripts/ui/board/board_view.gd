@@ -13,6 +13,8 @@ extends Node2D
 ##   set_highlight(cells, color)    fill cells (e.g. legal placement hexes)
 ##   clear_highlight()
 ##   set_ghost(i, cell, facing)     translucent token preview; clear_ghost()
+##   set_mines_visible(on)          hide / show the mine tokens (playback draws its own)
+##   mines_visible() -> bool
 ##   signal cell_hovered(cell, valid)   cell under the mouse changed
 ##   signal cell_clicked(cell, button)  left/right click on a valid cell
 ##                                       (only when not over a GUI control)
@@ -152,6 +154,16 @@ func sync_mines() -> void:
 		s.position = cell_to_world(cell)
 		s.modulate = Color.WHITE if info.get("armed", false) else Color(1, 1, 1, 0.5)
 		_mine_root.add_child(s)
+
+
+## Hide or show the mine tokens drawn from the match (the playback hides
+## them and animates its own while it replays a turn).
+func set_mines_visible(on: bool) -> void:
+	_mine_root.visible = on
+
+
+func mines_visible() -> bool:
+	return _mine_root.visible
 
 
 ## Players whose Flagship is on the board. With manual placement, ships

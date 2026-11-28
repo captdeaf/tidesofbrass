@@ -9,6 +9,10 @@ extends Control
 ## player_name() / is_human() / config. Reads the match ONLY through
 ## m.player_view(-1) (public info), so no hand, plan or deck order of anybody
 ## can leak onto the shared screen.
+## No spoilers: while the controller plays a turn back (`playback_view` set,
+## the public view from before the events), the strips draw that view, and
+## each damage / repair / sink the playback shows (controller.playback_shown)
+## updates it, so hulls tick down as the shots land.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
@@ -35,6 +39,8 @@ var _confirm: ConfirmationDialog
 var _refresh_queued := false
 var _sunk_turn := {}             # player index -> turn it sank
 var _ended_by_limit := false
+var _shown := {}                 # player index -> {hull, alive} shown so far this segment
+var _shown_for: Dictionary = {}  # the playback_view _shown applies to
 
 ## Last public view used for drawing (tests and screenshots read it).
 var last_view: Dictionary = {}
@@ -54,6 +60,8 @@ func setup(ctrl, bv) -> void:
 	controller.events_logged.connect(_on_events)
 	controller.turn_started.connect(_on_turn_started)
 	controller.game_over.connect(_on_game_over)
+	if controller.has_signal("playback_shown"):
+		controller.playback_shown.connect(_on_playback_shown)
 	queue_refresh()
 
 
@@ -169,7 +177,7 @@ func _refresh() -> void:
 	_refresh_queued = false
 	if controller == null or controller.m == null:
 		return
-	var v: Dictionary = controller.m.player_view(-1)
+	var v: Dictionary = shown_view()
 	last_view = v
 	var k: String = controller.waiting_kind
 	var wi: int = controller.waiting_player
@@ -210,6 +218,47 @@ func _name(i: int) -> String:
 	return str(controller.m.players[i].color)
 
 
+## The public view to draw: the match, or during playback the view from
+## before the events with what the playback has shown so far applied.
+func shown_view() -> Dictionary:
+	var pv = controller.get("playback_view")
+	if not (pv is Dictionary) or pv.is_empty():
+		_shown.clear()
+		_shown_for = {}
+		return controller.m.player_view(-1)
+	if not is_same(pv, _shown_for):
+		_shown.clear()
+		_shown_for = pv
+	var v: Dictionary = pv.duplicate(true)
+	var players: Array = v.get("players", [])
+	for i in _shown:
+		if i < players.size():
+			for k in _shown[i]:
+				players[i][k] = _shown[i][k]
+	return v
+
+
+func _on_playback_shown(e: Dictionary) -> void:
+	var pv = controller.get("playback_view")
+	if not (pv is Dictionary) or pv.is_empty():
+		return
+	if not is_same(pv, _shown_for):
+		_shown.clear()
+		_shown_for = pv
+	var i := int(e.get("player", -1))
+	if i < 0:
+		return
+	if not _shown.has(i):
+		_shown[i] = {}
+	match e.get("type", ""):
+		"damage", "repair":
+			_shown[i]["hull"] = maxi(0, int(e.get("hull", 0)))
+		"sink":
+			_shown[i]["alive"] = false
+			_shown[i]["hull"] = 0
+	queue_refresh()
+
+
 ## One line under the turn: phase and who acts now.
 func _phase_text(v: Dictionary, k: String, wi: int) -> String:
 	if v.get("is_over", false):
@@ -225,7 +274,10 @@ func _phase_text(v: Dictionary, k: String, wi: int) -> String:
 		"plan": return "Planning: %s plans" % _name(wi)
 		"choice": return "Choices: %s chooses" % _name(wi)
 		"shopping": return "Market: %s shops" % _name(wi)
-		"playback": return "Resolving the turn..."
+		"playback":
+			if v.get("phase_name", "") in ["RESOLVED", "MARKET"]:
+				return "Clean-up: port buoy repairs"
+			return "Resolving the turn..."
 	match v.get("phase_name", ""):
 		"PLACEMENT": return "Placement"
 		"PLANNING": return "Planning"

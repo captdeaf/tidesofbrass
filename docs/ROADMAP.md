@@ -32,13 +32,13 @@ Designer decisions: hotseat on one PC with "pass the device" cover screens befor
 
 | Task | Owner | Done when | Status |
 |---|---|---|---|
-| R1: `m.preview_plan(i, plan)` (solo ghost path, facing, arcs per tick, reusing resolver code) and `m.player_view(i)` / `m.events_for(i, events)` (hidden info stripped) | rules-engine | Preview matches resolved movement for a lone ship; no leaks | |
-| U1: Setup menu (players, map, turn limit, Human/Bot seats), game shell, GameController with seams for the panels below, board view: camera pan/zoom, hex hover with coordinates | godot-ui | A full game plays end to end with placeholder panels | |
-| U2: Planning UI: hand of 5 cards, drag into 3 tick slots, empty slot = drift, lock in; placement and choice prompts; pass-the-device screens | godot-ui | Two players can plan on one PC without seeing each other's cards | |
-| U3: Plan preview: ghost path and red fire arcs for the slotted cards | godot-ui (uses R1) | Preview matches resolved movement | |
-| U4: Resolution playback: tick-by-tick, card pop-ups over ships, collisions, pushes, hit flashes, mines, sink; pauses for choices | godot-ui | Plays every event type from `resolve_turn()` | |
-| U5: Market screen: row of 5, coin, shopping order, First Buyer token, market discard | godot-ui | Buying works in clockwise order | |
-| U6: HUD: hull tracks, coin, turn, deck/discard counts, end screen, rematch | godot-ui | Manual check | |
+| R1: `m.preview_plan(i, plan)` (solo ghost path, facing, arcs per tick, reusing resolver code) and `m.player_view(i)` / `m.events_for(i, events)` (hidden info stripped) | rules-engine | Preview matches resolved movement for a lone ship; no leaks | Done |
+| U1: Setup menu (players, map, turn limit, Human/Bot seats), game shell, GameController with seams for the panels below, board view: camera pan/zoom, hex hover with coordinates | godot-ui | A full game plays end to end with placeholder panels | Done |
+| U2: Planning UI: hand of 5 cards, drag into 3 tick slots, empty slot = drift, lock in; placement and choice prompts; pass-the-device screens | godot-ui | Two players can plan on one PC without seeing each other's cards | Done |
+| U3: Plan preview: ghost path and red fire arcs for the slotted cards | godot-ui (uses R1) | Preview matches resolved movement | Done |
+| U4: Resolution playback: tick-by-tick, card pop-ups over ships, collisions, pushes, hit flashes, mines, sink; pauses for choices | godot-ui | Plays every event type from `resolve_turn()` | Done |
+| U5: Market screen: row of 5, coin, shopping order, First Buyer token, market discard | godot-ui | Buying works in clockwise order | Done |
+| U6: HUD: hull tracks, coin, turn, deck/discard counts, end screen, rematch | godot-ui | Manual check | Done |
 | Q: Review (no rules in UI, no private-info leaks) and scripted full hotseat games | rules-reviewer + main session | No leaks; full games play through | |
 
 ## M3 — AI opponent

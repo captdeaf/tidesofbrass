@@ -1,11 +1,14 @@
 extends Control
-## Main menu / game setup: players, map, seats (Human / Bot), options, seed.
+## Main menu / game setup: players, map, seats (Human / Bot), options, seed,
+## playback speed (1x / 2x / Instant) and "Pause each tick" (these two set
+## PlaybackPlayer's static settings at once; they last for the session).
 ## "Start game" builds the config for GameController.setup() and switches to
 ## the game scene; "Debug viewer" opens the old bot-vs-bot viewer.
 
 const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
+const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
 
 const MAPS := ["blank", "map1", "map2", "map3"]
 
@@ -17,6 +20,8 @@ var map_opt: OptionButton
 var turn_limit_box: CheckBox
 var manual_box: CheckBox
 var seed_edit: LineEdit
+var speed_opt: OptionButton
+var step_box: CheckBox
 var seats_box: VBoxContainer
 var map_preview: TextureRect
 var start_button: Button
@@ -80,6 +85,22 @@ func _ready() -> void:
 	seed_edit.placeholder_text = "random"
 	seed_edit.custom_minimum_size = Vector2(240, 0)
 	_row(grid, "Seed", seed_edit)
+	speed_opt = OptionButton.new()
+	speed_opt.name = "PlaybackSpeed"
+	speed_opt.add_item("1x", PlaybackPlayer.Speed.NORMAL)
+	speed_opt.add_item("2x", PlaybackPlayer.Speed.FAST)
+	speed_opt.add_item("Instant", PlaybackPlayer.Speed.INSTANT)
+	speed_opt.select(speed_opt.get_item_index(PlaybackPlayer.speed))
+	speed_opt.tooltip_text = "How fast each turn is played back (also keys 1 / 2 / 3 while it plays)"
+	speed_opt.item_selected.connect(func(k): PlaybackPlayer.speed = speed_opt.get_item_id(k))
+	_row(grid, "Playback", speed_opt)
+	step_box = CheckBox.new()
+	step_box.name = "PauseEachTick"
+	step_box.text = "Pause each tick (Space continues)"
+	step_box.button_pressed = PlaybackPlayer.step_mode
+	step_box.tooltip_text = "Wait for Continue between ticks. Ignored in all-bot games."
+	step_box.toggled.connect(func(on): PlaybackPlayer.step_mode = on)
+	_row(grid, "", step_box)
 
 	var sl := Label.new()
 	sl.text = "Seats"

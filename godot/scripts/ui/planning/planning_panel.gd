@@ -72,6 +72,7 @@ func setup(ctrl, bv) -> void:
 	board_view = bv
 	controller.plan_requested.connect(_on_requested)
 	controller.request_closed.connect(_on_closed)
+	_box.resized.connect(_update_inset)
 
 
 func _ready() -> void:
@@ -258,6 +259,7 @@ func _on_requested(i: int) -> void:
 	_set_collapsed(false)
 	_rebuild()
 	visible = true
+	_update_inset()
 	_emit_plan()
 
 
@@ -280,8 +282,20 @@ func _on_closed(kind: String, i: int) -> void:
 	_status.text = ""
 	_info.text = ""
 	_fleet.text = ""
+	_update_inset()
 	if was >= 0 or i >= 0:
 		plan_closed.emit(was if was >= 0 else i)
+
+
+## Keep the fitted board view above the tray while it is open
+## (BoardCamera view inset, key "planning").
+func _update_inset() -> void:
+	if board_view == null or board_view.camera == null or not board_view.camera.has_method("set_view_inset"):
+		return
+	if visible and player >= 0:
+		board_view.camera.set_view_inset("planning", _box.get_combined_minimum_size().y + 20.0)
+	else:
+		board_view.camera.clear_view_inset("planning")
 
 
 ## The plan as it stands (copy). [] when the panel is closed.
@@ -387,6 +401,7 @@ func _set_collapsed(c: bool) -> void:
 	_normal_row.visible = not c and not _confirm_row.visible
 	_collapse.text = "Show cards" if c else "Hide cards"
 	_big.visible = false
+	_update_inset.call_deferred()
 
 
 func _toggle_collapse() -> void:

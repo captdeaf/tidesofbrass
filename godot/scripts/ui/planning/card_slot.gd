@@ -30,7 +30,10 @@ var index: int = 0
 var draggable := true
 ## Callable(slot, data) -> bool. Null: accept nothing.
 var accept_drop: Callable
-var empty_text := ""
+var empty_text := "":
+	set(v):
+		empty_text = v
+		_sync_empty_label()
 var caption := ""                 # small text above the card (e.g. "Tick 1")
 var accent := Color(0.85, 0.68, 0.3)
 ## Visual states.
@@ -54,8 +57,7 @@ var card_id: String = "":
 			_view.visible = v != ""
 			if v != "":
 				_view.card_id = v
-		if _empty_label:
-			_empty_label.visible = v == ""
+		_sync_empty_label()
 		tooltip_text = ""
 		queue_redraw()
 
@@ -90,7 +92,6 @@ func _ready() -> void:
 	_empty_label.add_theme_font_size_override("font_size", 19)
 	_empty_label.add_theme_color_override("font_color", Color(0.78, 0.82, 0.88, 0.85))
 	_empty_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_empty_label.text = empty_text
 	add_child(_empty_label)
 	card_id = card_id  # apply visibility
 	mouse_entered.connect(func(): hovered.emit(self, true))
@@ -102,8 +103,16 @@ func _ready() -> void:
 
 func set_empty_text(t: String) -> void:
 	empty_text = t
-	if _empty_label:
-		_empty_label.text = t
+
+
+## The empty-slot text ("Drift ... drag a card here") must never show over a
+## card: hide it AND clear its text when the slot holds one.
+func _sync_empty_label() -> void:
+	if _empty_label == null:
+		return
+	var empty := card_id == ""
+	_empty_label.visible = empty
+	_empty_label.text = empty_text if empty else ""
 
 
 func _apply_dim() -> void:

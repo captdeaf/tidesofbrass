@@ -117,6 +117,12 @@ func describe(e: Dictionary) -> String:
 			return "    %s must choose (%s)" % [_pn(e["player"]), _card(e.get("card", e.get("kind", "")))]
 		"swap":
 			return "    %s's planned cards were swapped" % _pn(e["player"])
+		"replan_slot":
+			return "    %s changed orders: slot %d" % [_pn(e["player"]), int(e.get("slot", 0)) + 1]
+		"repair":
+			if str(e.get("cause", "")) == "port_buoy":
+				return "%s repairs %d at the port buoy, hull %d" % [_pn(e["player"]), int(e["amount"]), int(e["hull"])]
+			return "    %s repairs %d, hull %d" % [_pn(e["player"]), int(e["amount"]), int(e["hull"])]
 		"sink":
 			return "[b]%s's Flagship sinks![/b]" % _pn(e["player"])
 		"place":
