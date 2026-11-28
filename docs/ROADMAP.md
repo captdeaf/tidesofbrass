@@ -43,11 +43,16 @@ Designer decisions: hotseat on one PC with "pass the device" cover screens befor
 
 ## M3 — AI opponent
 
-| Task | Owner | Done when |
-|---|---|---|
-| Heuristic bot using cloned-match lookahead | ai-opponent (+ rules-engine for `clone()`) | Beats RandomBot > 90% over 500 games |
-| Difficulty levels | ai-opponent | 3 levels with measured win rates |
-| Balance report: card buy and win-contribution rates | ai-opponent | `docs/balance/` report |
+Designer decisions: bots never cheat at any level (only public info; hidden cards are guessed from public card tracking); one-turn lookahead (the 3 planned ticks) plus a position score; at most ~1 s per bot turn on Hard (6-player turn under ~3 s); default bot seat Normal, Random kept for testing; balance reports only suggest card changes, the designer approves every change.
+
+| Task | Owner | Done when | Status |
+|---|---|---|---|
+| R1: `Match.clone()`, `clone_for(viewer, rng)` (hidden cards redealt from public card tracking), fast unlogged turn simulation for search | rules-engine | Clone resolves identically; `clone_for` never exposes real hidden cards | |
+| A1: HeuristicBot (plan search vs sampled enemy plans, shop heuristic, choice answers); `sim.gd` bot type per seat + timing | ai-opponent | Beats RandomBot > 90% over 500 games | |
+| A2: Difficulty levels Easy / Normal / Hard by search width and sampling | ai-opponent | 3 levels with measured win rates | |
+| A3: Balance report: seat win rates, game length, card buy and win-contribution rates, suggested changes | ai-opponent | `docs/balance/` report | |
+| U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | |
+| Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings | |
 
 ## M4 — Online
 
