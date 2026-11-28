@@ -11,7 +11,12 @@ extends RefCounted
 ## c.clone().simulate_turn() against those same enemy plans (common random
 ## numbers). Score = hull won/lost (sinks weighted heavily), coin earned, the
 ## value of market cards spent (they go to the market discard when played),
-## and a position term after the turn.
+## and a position term after the turn. Damage dealt weighs more than damage
+## taken, and more as the game goes on (see _aggression).
+##
+## Shop: buy the best affordable cards whose value beats a threshold that
+## rises with the market cards already in the deck; if nothing is worth it,
+## turn over a full row of unwanted cards with one cheap buy (_cycle_pick).
 ##
 ## Difficulty is only search width, sampling, enemy modelling and noise: no
 ## level reads hidden information. Everything random uses this bot's own rng.
@@ -44,19 +49,33 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## candidate paths) instead of where it is now. Evaluation weights (tuning
 ## knobs, see tests/sim.gd "bots=normal@key=value"): spend_weight /
 ## spend_other (cost per coin of playing an attack / other market card),
-## self_weight, dmg_weight, threat, close, static_arcs, fire_pot, position.
+## self_weight, dmg_weight, threat, close, static_arcs, fire_pot, position,
+## low_ramp (extra weight on own hull lost when low).
+## Aggression (see _context): pressure (damage weight growth per turn),
+## lead_push (no turn limit: extra damage weight / less caution when ahead on
+## hull), lead_keep (turn limit on: extra caution when ahead as turn 15 nears),
+## chase (turn limit on: extra damage weight when behind as turn 15 nears).
+## multi_dmg: damage weight factor with more than 2 players.
+## Shopping (see shop): buy_base, buy_per_card (threshold rises per market
+## card already in the deck), cycle (0 = never buy just to turn the row
+## over), cycle_share (see _cycle_pick).
+## Levels differ only in search size, the enemy model (enemy_tries, aim) and
+## Easy's noise; every level shares the evaluation and shopping weights.
 static func params_for(k: String) -> Dictionary:
 	var p := {
 		"kind": k, "samples": 6, "width": 40, "enemy_tries": 3, "noise": 0.0,
 		"choice_samples": 4, "shop_noise": 0.0, "max_sims": 360,
 		"min_samples": 3, "spend_weight": 0.25, "spend_other": 0.0, "position": 1.0,
-		"self_weight": 1.2, "dmg_weight": 1.0, "threat": 1.2, "close": 0.12,
-		"static_arcs": 1.0, "fire_pot": 0.0, "aim": 0.0,
+		"self_weight": 1.0, "dmg_weight": 1.2, "threat": 1.0, "close": 0.3,
+		"static_arcs": 1.0, "fire_pot": 0.0, "aim": 0.0, "low_ramp": 1.5,
+		"pressure": 1.0, "lead_push": 1.0, "lead_keep": 0.5, "chase": 1.0,
+		"buy_base": 3.0, "buy_per_card": 0.3, "cycle": 1, "cycle_share": 0.3,
+		"multi_dmg": 1.0,
 	}
 	match k:
 		"easy":
 			p.merge({"samples": 2, "width": 10, "enemy_tries": 1, "noise": 2.0,
-				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40, "position": 0.5}, true)
+				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40}, true)
 		"hard":
 			p.merge({"samples": 12, "width": 90, "enemy_tries": 10, "noise": 0.0, "aim": 1.0,
 				"choice_samples": 8, "max_sims": 900}, true)
@@ -215,10 +234,48 @@ func _context(m, i: int) -> Dictionary:
 			if _ci(id)["attack"]:
 				a += cnt
 		att.append(float(a) / max(1, n))
-	return {"me": i, "att": att, "n": m.players.size(),
+	var ctx := {"me": i, "att": att, "n": m.players.size(),
 		"trade": m.board.buoys("trade"), "board": m.board,
 		# Optional turn limit: after this turn the most hull wins.
 		"last": bool(m.use_turn_limit) and int(m.turn) >= TURN_LIMIT}
+	_aggression(m, i, ctx)
+	return ctx
+
+
+## Turn pressure and the hull race (public hulls only). Sets ctx "dmg_w"
+## (weight per enemy hull point dealt) and "self_w" (per own hull point lost).
+##  - pressure: damage weight grows with the turn number (from turn 4).
+##  - No turn limit, ahead on hull: push to finish (lead_push).
+##  - Turn limit on: ahead keeps the lead (lead_keep), behind chases (chase),
+##    both growing as turn 15 nears.
+func _aggression(m, i: int, ctx: Dictionary) -> void:
+	var turn: int = int(m.turn)
+	var my_hull: int = int(m.players[i].hull)
+	var best_enemy := 0
+	for p in m.players:
+		if p.index != i and p.alive:
+			best_enemy = maxi(best_enemy, int(p.hull))
+	var lead: int = my_hull - best_enemy
+	var dmg_w: float = float(params["dmg_weight"])
+	var self_w: float = float(params["self_weight"])
+	dmg_w *= 1.0 + float(params["pressure"]) * clampf((turn - 3) / 10.0, 0.0, 2.0)
+	if bool(m.use_turn_limit):
+		var near := clampf((turn - 5) / 9.0, 0.0, 1.0)
+		if lead > 0:
+			self_w *= 1.0 + float(params["lead_keep"]) * near
+		elif lead < 0:
+			dmg_w *= 1.0 + float(params["chase"]) * near
+			self_w *= 1.0 - 0.3 * minf(1.0, float(params["chase"])) * near
+	elif lead > 0:
+		var l := minf(4.0, float(lead)) / 4.0
+		dmg_w *= 1.0 + float(params["lead_push"]) * l
+		self_w *= 1.0 - 0.3 * minf(1.0, float(params["lead_push"])) * l
+	ctx["dmg_w"] = dmg_w
+	ctx["self_w"] = self_w
+	# Relative boldness: scales the position terms (my arcs vs their threat)
+	# and the reluctance to spend market cards.
+	ctx["bold"] = dmg_w / maxf(0.01, float(params["dmg_weight"]))
+	ctx["wary"] = self_w / maxf(0.01, float(params["self_weight"]))
 
 
 # ================================================================ evaluation
@@ -234,7 +291,7 @@ func _spend_cost(p: Array, ctx: Dictionary) -> float:
 			var ci := _ci(id)
 			if ci["market"]:
 				s += float(ci["cost"]) * float(params["spend_weight"] if ci["attack"] else params["spend_other"])
-	return s
+	return s / float(ctx.get("bold", 1.0))
 
 
 ## Score of the state after a simulated turn, from player i's point of view.
@@ -261,8 +318,9 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 	var lost: int = int(hull_before[i]) - int(hulls[i])
 	var my_hull: int = hulls[i]
 	# Hull matters more when low (same ramp as at 12 hull: +1.5 at 0 hull).
-	s -= float(lost) * (float(params["self_weight"]) + max(0.0, LOW_HULL - my_hull) * 1.5 / LOW_HULL)
-	var dmg_w: float = float(params["dmg_weight"]) * (1.0 if ctx["n"] <= 2 else 0.8)
+	s -= float(lost) * (float(ctx.get("self_w", params["self_weight"]))
+		+ max(0.0, LOW_HULL - my_hull) * float(params["low_ramp"]) / LOW_HULL)
+	var dmg_w: float = float(ctx.get("dmg_w", params["dmg_weight"])) * (1.0 if ctx["n"] <= 2 else float(params["multi_dmg"]))
 	for p in d.players:
 		if p.index == i:
 			continue
@@ -300,11 +358,11 @@ func _position(d, i: int, ctx: Dictionary) -> float:
 		var their_att: float = float(ctx["att"][e.index])
 		if static_w > 0.0:
 			if e.pos in my_arcs:
-				s += static_w * 1.2 * (0.3 + my_att)
+				s += static_w * 1.2 * (0.3 + my_att) * float(ctx.get("bold", 1.0))
 			if dist <= 2:
 				var their: Array = Hex.arc_cells(e.pos, e.facing, "port") + Hex.arc_cells(e.pos, e.facing, "starboard")
 				if P in their:
-					s -= static_w * float(params["threat"]) * (0.3 + their_att)
+					s -= static_w * float(params["threat"]) * (0.3 + their_att) * float(ctx.get("wary", 1.0))
 		if pot_w > 0.0 and dist <= 5:
 			# Next turn's first tick: can I bring a broadside on them / they on me?
 			s += pot_w * _potential(P, F, e.pos) * _presence(my_att)
@@ -505,10 +563,12 @@ func shop(m, i: int) -> void:
 		return
 	_cache_cards(m)
 	var me = m.players[i]
+	if bool(m.use_turn_limit) and int(m.turn) >= TURN_LIMIT:
+		return   # the game ends after this turn: a bought card is never played
 	var deck: Dictionary = m.public_holdings(i)[i]["known_cards"].duplicate()
-	var threshold := 1.8
 	var cycles := 0
 	for _guard in range(8):
+		var threshold := _buy_threshold(m, deck)
 		var coin: int = me.coin
 		var row: Array = m.market_row
 		var vals := []
@@ -533,11 +593,7 @@ func shop(m, i: int) -> void:
 			if cost <= coin and sum > best_sum:
 				best_sum = sum
 				best_pick = top
-		if best_pick < 0 and cycles < 2:
-			# Nothing worth buying: buy the cheapest card anyway to turn the row
-			# over when the refill is likely better (the row only refills on a
-			# purchase, so a row nobody wants would freeze the market). Unspent
-			# coin is lost, so this only costs a little deck dilution.
+		if best_pick < 0 and cycles < int(params["cycle"]) * 2:
 			best_pick = _cycle_pick(m, row, coin, deck, me.hull, threshold)
 			cycles += 1
 		if best_pick < 0 or m.buy_error(i, best_pick) != "":
@@ -548,19 +604,36 @@ func shop(m, i: int) -> void:
 		deck[id] = int(deck.get(id, 0)) + 1
 
 
-## Row index of the cheapest affordable card to buy just to refill the row,
-## or -1 if the refill is not expected to be worth it. The refill comes from
-## the market deck, or from the reshuffled market discard when the deck is
-## empty; both contents are public (only the deck order is secret, and only
-## the multiset is used here).
+## Value a card must beat to be bought: buy_base, plus buy_per_card for every
+## market card already in the deck (each new one is drawn later and crowds the
+## hand), plus 2 on the turn before a turn limit ends the game.
+func _buy_threshold(m, deck: Dictionary) -> float:
+	var market := 0
+	for id in deck:
+		if _ci(id)["market"]:
+			market += int(deck[id])
+	var t: float = float(params["buy_base"]) + float(params["buy_per_card"]) * market
+	if bool(m.use_turn_limit) and int(m.turn) == TURN_LIMIT - 1:
+		t += 2.0
+	return t
+
+
+## Row index of the cheapest affordable card to buy just to turn the row over,
+## or -1. Rules v0.25: a bought-out slot refills at clean-up anyway, but a
+## full row of cards nobody wants is never swept, so with disciplined buying
+## the row can clog for good. Unspent coin is lost, so turning one card over
+## costs only a weak card in the deck; it is worth it when at least
+## cycle_share of the market deck (public multiset, order unknown) would be
+## worth buying.
 func _cycle_pick(m, row: Array, coin: int, deck: Dictionary, hull: int, threshold: float) -> int:
-	var pool: Array = m.market_deck if not m.market_deck.is_empty() else m.market_discard
-	if pool.is_empty():
+	var pool: Array = m.market_deck
+	if pool.is_empty() or row.size() < Match.MARKET_ROW_SIZE:
 		return -1
-	var sum := 0.0
+	var good := 0
 	for id in pool:
-		sum += _card_value(m, id, deck, hull) - threshold
-	if sum / pool.size() <= 0.0:
+		if _card_value(m, id, deck, hull) > threshold:
+			good += 1
+	if float(good) / pool.size() < float(params["cycle_share"]):
 		return -1
 	var pick := -1
 	for r in range(row.size()):

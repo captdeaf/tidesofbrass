@@ -136,6 +136,8 @@ func _run_bots(opts: Dictionary) -> void:
 	var plan_ms := {}         # kind -> [total_ms, calls, max_ms]
 	var turn_ms := []         # per turn: all bots' plan() time together
 	var buys := {}
+	var buy_won := {}         # card name -> buys whose buyer won the game outright
+	var offers := {}          # card name -> times it was in the row when a player began shopping
 	var lengths := []
 	var unfinished := 0
 	var draws := 0
@@ -202,10 +204,16 @@ func _run_bots(opts: Dictionary) -> void:
 				break
 			while m.current_shopper() != -1:
 				var cs: int = m.current_shopper()
+				for id in m.market_row:
+					var on: String = m.db.get_card(id)["name"]
+					offers[on] = int(offers.get(on, 0)) + 1
 				bots[cs].shop(m, cs)
 				m.finish_shopping(cs)
 			m.end_turn()
 		lengths.append(m.turn)
+		var solo := -1
+		if m.is_over() and m.winners().size() == 1:
+			solo = int(m.winners()[0])
 		if m.is_over():
 			var ws: Array = m.winners()
 			if ws.size() > 1:
@@ -242,15 +250,40 @@ func _run_bots(opts: Dictionary) -> void:
 			elif e["type"] == "buy":
 				var name: String = m.db.get_card(e["card"])["name"]
 				buys[name] = int(buys.get(name, 0)) + 1
+				if int(e["player"]) == solo:
+					buy_won[name] = int(buy_won.get(name, 0)) + 1
 				var bk: String = seat_kind[int(e["player"])]
 				if not kind_buys.has(bk):
 					kind_buys[bk] = {}
 				kind_buys[bk][name] = int(kind_buys[bk].get(name, 0)) + 1
 	var total := 0
 	var hist := {}   # game length in turns -> games
+	var reached_15 := 0   # games still going when turn 15 started
 	for n in lengths:
 		total += n
 		hist[str(n)] = int(hist.get(str(n), 0)) + 1
+		if n >= 15:
+			reached_15 += 1
+	# Buy rate per copy: buys of a card name / (copies in the market x games).
+	var copies := {}
+	var probe = Match.create(n_players, str(opts["map"]), 1)
+	for id in probe.db.market_deck():
+		var nm: String = probe.db.get_card(id)["name"]
+		copies[nm] = int(copies.get(nm, 0)) + 1
+	var per_copy := []
+	var n_buys := 0
+	for nm in copies:
+		n_buys += int(buys.get(nm, 0))
+		per_copy.append([nm, snappedf(float(buys.get(nm, 0)) / (copies[nm] * max(1, lengths.size())), 0.001)])
+	per_copy.sort_custom(func(a, b): return a[1] > b[1] or (a[1] == b[1] and a[0] < b[0]))
+	var per_copy_d := {}
+	var take_d := {}   # card name -> buys / offers (a card in the row when a player starts shopping)
+	var won_d := {}   # card name -> [share of its buys made by the outright winner, buys]
+	for e in per_copy:
+		per_copy_d[e[0]] = e[1]
+		take_d[e[0]] = snappedf(float(buys.get(e[0], 0)) / max(1, int(offers.get(e[0], 0))), 0.001)
+		var nb: int = int(buys.get(e[0], 0))
+		won_d[e[0]] = [snappedf(float(buy_won.get(e[0], 0)) / max(1, nb), 0.001), nb]
 	var per_kind := {}
 	for k in kind_games:
 		var gk: int = kind_games[k]
@@ -272,6 +305,11 @@ func _run_bots(opts: Dictionary) -> void:
 		"bots": kinds, "seat_rotate": opts["seat_rotate"],
 		"avg_turns": float(total) / max(1, lengths.size()), "turns_hist": hist,
 		"unfinished_at_turn_limit": unfinished, "draws": draws,
+		"reached_turn_15": reached_15,
+		"buys_per_player_game": snappedf(float(n_buys) / max(1, lengths.size() * n_players), 0.01),
+		"buy_rate_per_copy": per_copy_d,
+		"buyer_win_rate": won_d,
+		"take_rate": take_d,
 		"choice_answers_by_kind": choices, "choice_answer_errors": answer_errors,
 		"plan_errors": plan_errors, "stuck_in_choice": stuck,
 		"wins_by_seat": wins, "by_kind": per_kind,

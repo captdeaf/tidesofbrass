@@ -168,7 +168,11 @@ func test_answers_are_valid_and_pure() -> bool:
 		var m = Match.create(3, "map1", seed)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
-		var bot = _quick(seed)
+		# Buys every card it can (threshold 0) so Spy / Change Orders / Refit
+		# cards reach the decks and their choices get asked.
+		var qp := QUICK.duplicate()
+		qp.merge({"buy_base": 0.0, "buy_per_card": 0.0})
+		var bot = HeuristicBot.new(qp, seed)
 		for _t in range(25):
 			if m.is_over():
 				break
@@ -238,4 +242,67 @@ func test_plan_on_worker_thread() -> bool:
 	var id := WorkerThreadPool.add_task(func(): holder["plan"] = bot.plan(m, 1))
 	WorkerThreadPool.wait_for_task_completion(id)
 	check_eq(holder.get("plan", []), main_plan, "same plan on a worker thread")
+	return true
+
+
+## Aggression (M3 tuning): damage weight grows with the turn; with no turn
+## limit a hull lead makes the bot bolder; with the limit a lead makes it
+## warier and a deficit makes it chase, more so as turn 15 nears.
+func test_aggression_context() -> bool:
+	var bot = HeuristicBot.new(HeuristicBot.params_for("normal"), 1)
+	var m = Match.create(2, "map1", 4)
+	m.turn = 2
+	var early := {}
+	bot._aggression(m, 0, early)
+	m.turn = 12
+	var late := {}
+	bot._aggression(m, 0, late)
+	check(float(late["dmg_w"]) > float(early["dmg_w"]), "turn pressure raises the damage weight")
+	m.players[1].hull = 5
+	var push := {}
+	bot._aggression(m, 0, push)
+	check(float(push["dmg_w"]) > float(late["dmg_w"]), "no limit, ahead: push")
+	check(float(push["self_w"]) < float(late["self_w"]), "no limit, ahead: less cautious")
+	m.use_turn_limit = true
+	var keep := {}
+	bot._aggression(m, 0, keep)
+	check(float(keep["self_w"]) > float(bot.params["self_weight"]), "limit, ahead: keep the lead")
+	var chase := {}
+	bot._aggression(m, 1, chase)
+	check(float(chase["dmg_w"]) > float(late["dmg_w"]), "limit, behind: chase")
+	return true
+
+
+## Shopping: nothing is bought on the last turn of a turn-limit game, and a
+## higher threshold never buys more.
+func test_shop_discipline() -> bool:
+	var m = Match.create(2, "map1", 9)
+	check(_advance(m, 3, 9), "advanced")
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	while m.is_choosing():
+		for c in m.pending_choices():
+			m.answer_choice(c["player"], {})
+		m.resolve_turn()
+	if m.is_over():
+		return true
+	var i: int = m.current_shopper()
+	var counts := []
+	for base in [0.0, 50.0]:
+		var c = m.clone()
+		c.players[i].coin = 6
+		var p: Dictionary = HeuristicBot.params_for("normal")
+		p["buy_base"] = base
+		p["cycle"] = 0
+		HeuristicBot.new(p, 1).shop(c, i)
+		counts.append(c.players[i].coin)
+	check(int(counts[0]) < 6, "a low threshold buys")
+	check_eq(int(counts[1]), 6, "a threshold above every card buys nothing")
+	var d = m.clone()
+	d.players[i].coin = 6
+	d.use_turn_limit = true
+	d.turn = Match.TURN_LIMIT
+	Bots.make("normal", 1).shop(d, i)
+	check_eq(d.players[i].coin, 6, "no buying on the final turn of a turn-limit game")
 	return true
