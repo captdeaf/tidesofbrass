@@ -41,6 +41,7 @@ var market_deck: Array = []   # top = last element
 var market_row: Array = []
 var market_discard: Array = [] # played market cards; reshuffled into market_deck when it runs out
 var scrapped: Array = []      # cards removed from the game by Refit (scrap)
+var scrapped_by: Array = []   # parallel to scrapped: the player who scrapped each card
 var mines: Dictionary = {}    # Vector2i -> {armed: bool, damage: int}
 var turn: int = 0
 var first_buyer: int = 0
@@ -90,6 +91,7 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 	history.clear()
 	mines.clear()
 	scrapped.clear()
+	scrapped_by.clear()
 	market_discard.clear()
 	_choices.clear()
 	_shopping_done.clear()
@@ -762,6 +764,7 @@ func _apply_choices(events: Array) -> void:
 				if a.has("card"):
 					p.hand.erase(a["card"])
 					scrapped.append(a["card"])
+					scrapped_by.append(i)
 					# Private: rules v0.20 say the scrapped card is secret.
 					out.append({"type": "scrap", "tick": t, "player": i, "card": a["card"], "private_to": i})
 					# Public (rules "What players can see"): everyone sees that
@@ -837,7 +840,7 @@ func buy(player_index: int, row_index: int) -> String:
 	var id: String = market_row[row_index]
 	var p = players[player_index]
 	p.coin -= int(db.get_card(id)["cost"])
-	p.discard.append(id)
+	p.discard_add(id)
 	market_row.remove_at(row_index)
 	_refill_row()
 	history.append({"type": "buy", "turn": turn, "player": player_index, "card": id})
@@ -905,7 +908,8 @@ func end_turn() -> void:
 				if p.hull > before:
 					history.append({"type": "repair", "turn": turn, "player": p.index,
 						"amount": p.hull - before, "hull": p.hull, "cause": "port_buoy"})
-		p.discard.append_array(p.hand)
+		# The hand goes down as one face-down stack: only its top card shows.
+		p.discard_add_hidden(p.hand)
 		p.hand.clear()
 		p.coin = 0
 	first_buyer = _next_alive(first_buyer)
@@ -924,7 +928,7 @@ func _clean_up_played(p) -> void:
 		if db.is_market_card(id):
 			market_discard.append(id)
 		else:
-			p.discard.append(id)
+			p.discard_add(id)  # a played starter: everyone saw it
 	p.played.clear()
 
 
@@ -1300,7 +1304,7 @@ func to_dict() -> Dictionary:
 		"first_buyer": first_buyer, "use_turn_limit": use_turn_limit, "replayable": replayable,
 		"players": ps,
 		"market_deck": market_deck, "market_row": market_row, "market_discard": market_discard,
-		"scrapped": scrapped, "mines": mine_list,
+		"scrapped": scrapped, "scrapped_by": scrapped_by, "mines": mine_list,
 		"placed": _placed, "next_tick": _next_tick, "choices": choice_list, "shopping_done": done,
 		"rng_seed": str(rng.seed), "rng_state": str(rng.state),
 		"history": history, "actions": actions,
@@ -1328,6 +1332,401 @@ static func to_json_safe(v):
 		TYPE_STRING_NAME:
 			return str(v)
 	return v
+
+
+# ---------------------------------------------------------------- search support
+#
+# For bots that search (docs/ARCHITECTURE.md, "Search support"):
+#   clone()                  an exact, independent copy (hidden state included)
+#   public_holdings(viewer)  what each player is known to own, from public info
+#   clone_for(viewer, rng)   a copy where everything viewer can't see is redealt
+#   simulate_turn(plans)     resolve a whole turn fast, no action log
+# None of them read or advance the original's rng. Clones share the read-only
+# `db` and `board` with the original (never change those), have an empty
+# action log and replayable = false: a clone is a scratch board, never a save.
+
+
+## An independent deep copy: players (deck, hand, discard, plan, played,
+## status), board state (mines), market deck / row / discard, scrapped cards,
+## open choices, phase, turn, turn-limit setting and the rng state, so the
+## copy continues exactly like the original would. Changing one never changes
+## the other. `history` is copied only with with_history = true or when the
+## game is over (winners() reads it); otherwise the clone starts with an empty
+## history and records its own events. `actions` is always empty.
+func clone(with_history: bool = false):
+	var c = get_script().new()
+	c.db = db
+	c.board = board
+	c.rng = RandomNumberGenerator.new()
+	c.rng.seed = rng.seed
+	c.rng.state = rng.state
+	for p in players:
+		c.players.append(p.copy())
+	c.market_deck = market_deck.duplicate()
+	c.market_row = market_row.duplicate()
+	c.market_discard = market_discard.duplicate()
+	c.scrapped = scrapped.duplicate()
+	c.scrapped_by = scrapped_by.duplicate()
+	c.mines = mines.duplicate(true)
+	c.turn = turn
+	c.first_buyer = first_buyer
+	c.phase = phase
+	c.use_turn_limit = use_turn_limit  # c.actions is empty, so never refused
+	c.history = history.duplicate(true) if with_history or phase == Phase.GAME_OVER else []
+	c.actions = []
+	c.replayable = false
+	c._shopping_done = _shopping_done.duplicate()
+	c._next_tick = _next_tick
+	c._choices = _choices.duplicate(true)
+	c._placed = _placed.duplicate()
+	return c
+
+
+## What every player is known to own, worked out from public information only
+## (RULES.md "What players can see"): starter deck + buys + Boarding Party
+## steals gained - steals lost - played market cards cleaned up to the market
+## discard - Refit scraps (whose identity is hidden). One entry per player:
+##   player, alive
+##   known_cards     {id: count}: every card the player may still own. For
+##                   another player this includes cards they scrapped (hidden),
+##                   so they really own known_cards minus `unknown_removed`
+##                   of them; for the viewer it is exact.
+##   unknown_removed cards scrapped whose identity the viewer doesn't know
+##                   (0 for the viewer's own entry)
+##   played          cards on the command mat this turn (revealed)
+##   hand_size, deck_size, discard_size, discard_top (id or null)
+##   discard_known   one entry per discard card, bottom to top: the id where it
+##                   is public (bought, stolen or played onto the pile, or seen
+##                   as its top card), null where it is hidden
+##   hidden          {id: count}: known_cards - played - the public discard
+##                   cards: the candidates for the hand, the deck and the
+##                   hidden discard cards (hidden_count of them, plus
+##                   unknown_removed that are really gone)
+##   hidden_count    hand_size + deck_size + hidden discard cards
+## The viewer's own entry (viewer >= 0) is exact and also has: hand, plan,
+## deck_cards (sorted, never in draw order), discard (in order), scrapped.
+## The hand includes cards face down in later plan slots (they leave the hand
+## when revealed). viewer = -1: every entry is the public one.
+func public_holdings(viewer: int) -> Array:
+	var out := []
+	for p in players:
+		var me: bool = p.index == viewer
+		var known := {}
+		for arr in [p.deck, p.hand, p.discard, p.played]:
+			for id in arr:
+				known[id] = int(known.get(id, 0)) + 1
+		var own_scraps := []
+		for k in range(scrapped.size()):
+			if k < scrapped_by.size() and int(scrapped_by[k]) == p.index:
+				own_scraps.append(scrapped[k])
+		if not me:
+			for id in own_scraps:
+				known[id] = int(known.get(id, 0)) + 1
+		var flags: Array = p.public_discard_flags()
+		var dk := []
+		for k in range(p.discard.size()):
+			dk.append(p.discard[k] if me or flags[k] else null)
+		var hidden := known.duplicate()
+		var shown: Array = p.played.duplicate()
+		for id in dk:
+			if id != null:
+				shown.append(id)
+		for id in shown:
+			_take(hidden, id)
+		var hidden_count: int = p.hand.size() + p.deck.size()
+		for id in dk:
+			if id == null:
+				hidden_count += 1
+		var e := {
+			"player": p.index, "alive": p.alive,
+			"known_cards": known, "unknown_removed": 0 if me else own_scraps.size(),
+			"played": p.played.duplicate(),
+			"hand_size": p.hand.size(), "deck_size": p.deck.size(), "discard_size": p.discard.size(),
+			"discard_top": p.discard[p.discard.size() - 1] if not p.discard.is_empty() else null,
+			"discard_known": dk, "hidden": hidden, "hidden_count": hidden_count,
+		}
+		if me:
+			var deck_cards: Array = p.deck.duplicate()
+			deck_cards.sort()
+			e["hand"] = p.hand.duplicate()
+			e["plan"] = p.plan.duplicate()
+			e["deck_cards"] = deck_cards
+			e["discard"] = p.discard.duplicate()
+			e["scrapped"] = own_scraps
+		out.append(e)
+	return out
+
+
+## Remove one copy of id from a {id: count} multiset; false if absent.
+static func _take(ms: Dictionary, id) -> bool:
+	var n: int = int(ms.get(id, 0))
+	if n <= 0:
+		return false
+	if n == 1:
+		ms.erase(id)
+	else:
+		ms[id] = n - 1
+	return true
+
+
+## Determinization for a bot: a clone (see clone()) in which everything
+## `viewer` can't see is redealt at random with `rng` (never this match's
+## rng, which is neither read nor advanced), consistent with
+## public_holdings(viewer):
+## - Every other player: their hidden cards (hand, deck, and the discard cards
+##   that are not public) are redealt from their `hidden` candidates, after
+##   removing `unknown_removed` random candidates (their secret scraps, which
+##   also replace the real ids in the clone's `scrapped`). Sizes, the cards on
+##   the mat and every public discard card (the top included) stay in place.
+## - Their plans: revealed slots stay; while PLANNING the rest is empty (not
+##   submitted: the bot samples them); while CHOOSING a later slot that holds a
+##   card (public) gets a random card of the redealt hand, except that the
+##   card the viewer saw with Intercepted Signals in this pause stays in that
+##   slot. Their open choices are reset to unanswered (their `seen` cleared).
+##   Sunk players' plans are emptied.
+## - The viewer's own cards and choice stay exactly; only their deck ORDER is
+##   reshuffled.
+## - The market deck keeps its contents (they are public: every market card
+##   not in the row, the market discard or anyone's holdings) and is reshuffled.
+## - clone.rng is reseeded from `rng`, so the original's rng state can't be
+##   read through the clone. history: [] (or events_for(viewer, history) with
+##   with_history = true or when the game is over).
+## viewer = -1 redeals every player.
+func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = false):
+	var c = clone(false)
+	c.rng = RandomNumberGenerator.new()
+	c.rng.seed = (rng.randi() << 32) | rng.randi()
+	c.history = events_for(viewer, history) if with_history or phase == Phase.GAME_OVER else []
+	PlayerState.shuffle(c.market_deck, rng)
+	var holdings := public_holdings(viewer)
+	var revealed := _revealed_ticks()
+	# Intercepted Signals in this pause: the viewer saw one enemy's next card.
+	var pin := {}
+	if phase == Phase.CHOOSING and _choices.has(viewer) and _choices[viewer]["kind"] == "spy":
+		var seen: Dictionary = _choices[viewer].get("seen", {})
+		if not seen.is_empty() and str(seen["card"]) != "":
+			pin = {"player": int(seen["target"]), "slot": int(_choices[viewer]["tick"]) + 1,
+				"card": str(seen["card"])}
+	var sampled_scraps := {}   # player index -> Array of ids removed at random
+	for p in c.players:
+		if p.index == viewer:
+			PlayerState.shuffle(p.deck, rng)
+			continue
+		var pp: Dictionary = pin if not pin.is_empty() and int(pin["player"]) == p.index else {}
+		sampled_scraps[p.index] = _redeal(p, players[p.index], holdings[p.index], revealed, pp, rng)
+	# Others' secret scraps: the clone holds the sampled ids, not the real ones.
+	var used := {}
+	for k in range(c.scrapped.size()):
+		if k >= c.scrapped_by.size() or int(c.scrapped_by[k]) == viewer:
+			continue
+		var owner := int(c.scrapped_by[k])
+		var list: Array = sampled_scraps.get(owner, [])
+		var n: int = int(used.get(owner, 0))
+		if n < list.size():
+			c.scrapped[k] = list[n]
+			used[owner] = n + 1
+	if c.phase == Phase.CHOOSING:
+		for k in c._choices:
+			if k == viewer:
+				continue
+			var ch: Dictionary = c._choices[k]
+			ch["answered"] = false
+			ch["answer"] = {}
+			match ch["kind"]:
+				"spy":
+					ch["stage"] = "look"
+					ch["seen"] = {}
+				"replan", "scrap":
+					ch["cards"] = c._free_hand_cards(c.players[k], int(ch["tick"]))
+	return c
+
+
+## Ticks whose cards are already revealed: 0 while planning, the paused tick
+## + 1 while choosing, all 3 once the turn is resolved.
+func _revealed_ticks() -> int:
+	match phase:
+		Phase.PLANNING, Phase.PLACEMENT:
+			return 0
+		Phase.CHOOSING:
+			return _next_tick
+	return PlayerState.TICKS
+
+
+## clone_for(): redeal player p's hidden cards (p is the clone's copy, orig
+## the original) from public holdings h. Returns the candidates removed as
+## sampled secret scraps.
+func _redeal(p, orig, h: Dictionary, revealed: int, pin: Dictionary, rng: RandomNumberGenerator) -> Array:
+	var pool := []
+	var ids: Array = h["hidden"].keys()
+	ids.sort()
+	for id in ids:
+		for _n in range(int(h["hidden"][id])):
+			pool.append(id)
+	var pinned := ""
+	if not pin.is_empty() and pin["card"] in pool:
+		pinned = pin["card"]
+		pool.erase(pinned)
+	var removed := []
+	for _k in range(int(h["unknown_removed"])):
+		if pool.is_empty():
+			break
+		var r := rng.randi_range(0, pool.size() - 1)
+		removed.append(pool[r])
+		pool.remove_at(r)
+	var need: int = int(h["hidden_count"]) - (1 if pinned != "" else 0)
+	if pool.size() != need:
+		# Only when the state was edited outside the API (tests): fall back to
+		# the real hidden cards, reshuffled (sizes stay right).
+		push_warning("Match.clone_for(): holdings of player %d don't add up; using the real cards" % p.index)
+		pinned = ""
+		pool = orig.hand.duplicate() + orig.deck.duplicate()
+		var flags: Array = orig.public_discard_flags()
+		for k in range(orig.discard.size()):
+			if not flags[k]:
+				pool.append(orig.discard[k])
+	PlayerState.shuffle(pool, rng)
+	var hs: int = orig.hand.size()
+	p.hand = []
+	if pinned != "":
+		p.hand.append(pinned)
+	while p.hand.size() < hs:
+		p.hand.append(pool.pop_back())
+	p.deck = []
+	for _k in range(orig.deck.size()):
+		p.deck.append(pool.pop_back())
+	var flags2: Array = orig.public_discard_flags()
+	for k in range(orig.discard.size()):
+		if not flags2[k]:
+			p.discard[k] = pool.pop_back()
+	p.discard_public = flags2.duplicate()
+	# Plans: revealed slots stay; later slots are hidden.
+	if not p.alive:
+		p.plan = ["", "", ""]
+		return removed
+	var free: Array = p.hand.duplicate()
+	if pinned != "":
+		free.erase(pinned)
+	for s in range(revealed, PlayerState.TICKS):
+		if phase != Phase.CHOOSING or orig.plan[s] == "":
+			p.plan[s] = ""
+		elif pinned != "" and s == int(pin["slot"]):
+			p.plan[s] = pinned
+		else:
+			p.plan[s] = free.pop_back() if not free.is_empty() else ""
+	return removed
+
+
+## Resolve this turn's 3 ticks in one call, for search (use it on a clone):
+## the PLANNING phase, plans[i] = player i's 3 slots (card id or "") for every
+## living player (null or [] = all drifts; entries for sunk players are
+## ignored). Cards are checked against the hand like submit_plan(). Choices
+## are declined, or answered by `answer` (a Callable (match, choice) ->
+## answer Dictionary, called with choice_for(i); an invalid answer counts as a
+## decline; a Spy may be asked twice: look, then swap). Ends exactly like
+## submit_plan() for every player + resolve_turn() (+ the same answers) would:
+## MARKET phase with coin counted, or GAME_OVER; history gets the events; but
+## nothing is added to `actions` (replayable becomes false).
+## Returns {"error": ""} plus, per player index: hull, hull_before, alive,
+## pos, facing, coin_earned, coin, damage_taken (sum of `damage` events, after
+## Brace / Evade, terrain and collisions included), damage_dealt (sum of `hit`
+## amounts it caused, before Brace / Evade); and sunk (indices that sank this
+## turn), game_over, winners ([] unless over), events (only with
+## with_events = true). On a bad call: {"error": "..."} and nothing changes.
+func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Dictionary:
+	if phase != Phase.PLANNING:
+		return {"error": "Not the planning phase"}
+	if plans.size() != players.size():
+		return {"error": "Need one plan per player"}
+	var use: Array = []
+	for p in players:
+		var plan = plans[p.index]
+		if not p.alive or typeof(plan) == TYPE_NIL or (plan is Array and plan.is_empty()):
+			use.append(["", "", ""])
+			continue
+		if not (plan is Array) or plan.size() != PlayerState.TICKS:
+			return {"error": "Plan of player %d needs exactly 3 slots" % p.index}
+		var hand_copy: Array = p.hand.duplicate()
+		for id in plan:
+			if typeof(id) != TYPE_STRING:
+				return {"error": "Plan slots must be card ids or \"\""}
+			if id == "":
+				continue
+			if not hand_copy.has(id):
+				return {"error": "Card %s is not in the hand of player %d" % [id, p.index]}
+			hand_copy.erase(id)
+		use.append(plan.duplicate())
+	replayable = false
+	var n := players.size()
+	var hull_before := []
+	for p in players:
+		hull_before.append(p.hull)
+		if p.alive:
+			p.plan = use[p.index]
+	var events: Array = []
+	for t in range(PlayerState.TICKS):
+		var live_before := alive_players()
+		var tick_events: Array = TickResolver.resolve_tick(self, t)
+		events.append_array(tick_events)
+		history.append_array(tick_events)
+		for p in live_before:
+			var id: String = p.plan[t]
+			if id != "":
+				p.hand.erase(id)
+				p.played.append(id)
+		if _check_game_over(events):
+			break
+		if _open_choices(t, live_before, events):
+			_next_tick = t + 1
+			phase = Phase.CHOOSING
+			var keys := _choices.keys()
+			keys.sort()
+			for i in keys:
+				var c: Dictionary = _choices[i]
+				for _ask in range(2):
+					if c["answered"]:
+						break
+					var a = {}
+					if answer != null:
+						a = answer.call(self, c.duplicate(true))
+					if typeof(a) != TYPE_DICTIONARY or _answer_by_kind(c, a) != "":
+						_answer_by_kind(c, {})
+				if not c["answered"]:
+					_answer_by_kind(c, {})
+			_apply_choices(events)
+			phase = Phase.PLANNING
+	if phase != Phase.GAME_OVER:
+		phase = Phase.MARKET
+		_compute_income()
+		_shopping_done.clear()
+	var out := {"error": "", "hull": [], "hull_before": hull_before, "alive": [], "pos": [], "facing": [],
+		"coin_earned": [], "coin": [], "damage_taken": [], "damage_dealt": [], "sunk": [],
+		"game_over": phase == Phase.GAME_OVER, "winners": winners() if phase == Phase.GAME_OVER else []}
+	for p in players:
+		out["hull"].append(p.hull)
+		out["alive"].append(p.alive)
+		out["pos"].append(p.pos)
+		out["facing"].append(p.facing)
+		out["coin_earned"].append(p.coin_earned)
+		out["coin"].append(p.coin)
+	var taken := []
+	var dealt := []
+	taken.resize(n)
+	taken.fill(0)
+	dealt.resize(n)
+	dealt.fill(0)
+	for e in events:
+		match e["type"]:
+			"damage":
+				taken[e["player"]] += int(e["amount"])
+			"hit":
+				dealt[e["source"]] += int(e["amount"])
+			"sink":
+				out["sunk"].append(e["player"])
+	out["damage_taken"] = taken
+	out["damage_dealt"] = dealt
+	if with_events:
+		out["events"] = events
+	return out
 
 
 # ---------------------------------------------------------------- helpers

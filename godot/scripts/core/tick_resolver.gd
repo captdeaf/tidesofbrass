@@ -614,9 +614,9 @@ static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 			return x[0] < y[0]
 		return posmod(x[1] - x[0], n) < posmod(y[1] - y[0], n))
 	for t in taken:
-		m.players[t[1]].discard.pop_back()
+		m.players[t[1]].discard_take_top()
 	for t in taken:
-		m.players[t[0]].discard.append(t[2])
+		m.players[t[0]].discard_add(t[2])
 		events.append({"type": "steal", "tick": tick, "player": t[0], "from": t[1], "card": t[2]})
 
 

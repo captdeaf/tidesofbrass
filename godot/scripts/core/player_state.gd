@@ -17,6 +17,13 @@ var facing: int = 0
 var deck: Array = []      # card ids, top of deck = last element
 var hand: Array = []
 var discard: Array = []   # top = last element
+## Parallel to `discard`: true where that card's identity is public (it was
+## bought, stolen or played onto the pile, or was its top card at some point;
+## a hand discarded at clean-up shows only its last card). Kept by
+## discard_add(), discard_add_hidden(), discard_take_top() and draw(); read it
+## through public_discard_flags(), which repairs it if `discard` was edited
+## directly (tests): then only the top card counts as public.
+var discard_public: Array = []
 var plan: Array = ["", "", ""]  # card id per tick, "" = drift
 ## Cards played (revealed) this turn, in tick order: they stay on the command
 ## mat until clean-up (Match.end_turn()), then starters go to `discard` and
@@ -49,8 +56,74 @@ func draw(n: int, rng: RandomNumberGenerator) -> void:
 				return
 			deck = discard.duplicate()
 			discard.clear()
+			discard_public.clear()
 			shuffle(deck, rng)
 		hand.append(deck.pop_back())
+
+
+## Put a card on top of the discard pile. It is the new top card, so its
+## identity is public.
+func discard_add(id: String) -> void:
+	public_discard_flags()
+	discard.append(id)
+	discard_public.append(true)
+
+
+## Put cards on the discard pile in order, face down as one stack (a hand at
+## clean-up): only the last one, the new top card, becomes public.
+func discard_add_hidden(ids: Array) -> void:
+	public_discard_flags()
+	for id in ids:
+		discard.append(id)
+		discard_public.append(false)
+	if not ids.is_empty():
+		discard_public[discard_public.size() - 1] = true
+
+
+## Take the top card of the discard pile ("" if empty). The card below
+## becomes the top card, so it is public from now on.
+func discard_take_top() -> String:
+	if discard.is_empty():
+		return ""
+	public_discard_flags()
+	discard_public.pop_back()
+	var id: String = discard.pop_back()
+	if not discard_public.is_empty():
+		discard_public[discard_public.size() - 1] = true
+	return id
+
+
+## discard_public, repaired if needed (see there). The top card is always
+## public. Returns the internal array: copy it before changing it.
+func public_discard_flags() -> Array:
+	if discard_public.size() != discard.size():
+		discard_public = []
+		discard_public.resize(discard.size())
+		discard_public.fill(false)
+	if not discard.is_empty():
+		discard_public[discard_public.size() - 1] = true
+	return discard_public
+
+
+## An independent deep copy (Match.clone()).
+func copy():
+	var p = get_script().new()
+	p.index = index
+	p.color = color
+	p.hull = hull
+	p.alive = alive
+	p.pos = pos
+	p.facing = facing
+	p.deck = deck.duplicate()
+	p.hand = hand.duplicate()
+	p.discard = discard.duplicate()
+	p.discard_public = discard_public.duplicate()
+	p.plan = plan.duplicate()
+	p.played = played.duplicate()
+	p.coin_earned = coin_earned
+	p.coin = coin
+	p.status = status.duplicate(true)
+	return p
 
 
 ## Deterministic Fisher-Yates using the match RNG (never use Array.shuffle():
@@ -68,6 +141,7 @@ func to_dict() -> Dictionary:
 		"index": index, "color": color, "hull": hull, "alive": alive,
 		"pos": [pos.x, pos.y], "facing": facing,
 		"deck": deck.duplicate(), "hand": hand.duplicate(), "discard": discard.duplicate(),
+		"discard_public": public_discard_flags().duplicate(),
 		"plan": plan.duplicate(), "played": played.duplicate(), "coin_earned": coin_earned, "coin": coin,
 		"status": status.duplicate(true),
 	}
