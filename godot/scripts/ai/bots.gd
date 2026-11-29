@@ -15,8 +15,8 @@ extends RefCounted
 ##   shop(m, i) -> void              m.buy(i, row) zero or more times; never calls
 ##                                   finish_shopping().
 ##   answer(m, choice) -> Dictionary answer for choice = m.choice_for(i) (a
-##                                   pending_choices() entry also works). May be
-##                                   asked twice for a Spy (look, then swap).
+##                                   pending_choices() entry also works). Rules
+##                                   v0.27: the only kind is "replan".
 ##   place(m, i) -> Array            [cell: Vector2i, facing: int] from
 ##                                   m.placement_cells(i), or [] if none.
 ## Each bot owns a RandomNumberGenerator seeded from `seed` (never m.rng).

@@ -35,6 +35,7 @@ const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const CardSlot = preload("res://scripts/ui/planning/card_slot.gd")
 const HandGrid = preload("res://scripts/ui/common/hand_grid.gd")
+const HandOrder = preload("res://scripts/ui/common/hand_order.gd")
 
 const CARD := Vector2(130, 186)
 const BIG_W := 300.0
@@ -53,7 +54,8 @@ var board_view
 var player := -1
 ## The plan being built: 3 card ids ("" = drift). Private.
 var slots: Array = ["", "", ""]
-## Hand cards in display order (a copy of the hand at open). Private.
+## Hand cards in display order (a sorted copy of the hand at open, see
+## HandOrder). Private.
 var hand: Array = []
 ## Slot chosen by clicking an empty slot (-1 = none): the next clicked hand card goes there.
 var target_slot := -1
@@ -281,7 +283,10 @@ func _ready() -> void:
 func _on_requested(i: int) -> void:
 	player = i
 	slots = ["", "", ""]
-	hand = controller.m.players[i].hand.duplicate()
+	# Display order (v0.27): starters first in starter order, then market
+	# cards by name, then id. free_hand() keeps it, so a card taken back from
+	# a slot returns to its sorted place. Never reorders m state.
+	hand = HandOrder.sorted(controller.m.players[i].hand, controller.m.db)
 	target_slot = -1
 	var col: Color = UiTheme.seat_color(controller.m.board, controller.m.players[i].color)
 	_title.text = "%s: plan your orders" % controller.m.players[i].color

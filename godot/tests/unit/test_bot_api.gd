@@ -1,7 +1,8 @@
 extends "res://tests/test_case.gd"
 ## Bots (M3 A1/A2): the bots.gd contract. Bots never change the match, only
 ## plan cards from their own hand, are deterministic for a seed, never use
-## hidden information (only clone_for / public info) and give valid answers.
+## hidden information (face-down plans, market deck order; only clone_for /
+## public info) and give valid answers.
 
 const Bots = preload("res://scripts/ai/bots.gd")
 const HeuristicBot = preload("res://scripts/ai/heuristic_bot.gd")
@@ -109,10 +110,8 @@ func test_whole_game_is_deterministic() -> bool:
 			while m.is_choosing():
 				for c in m.pending_choices():
 					var i: int = c["player"]
-					for _ask in range(2):
-						var ch: Dictionary = m.choice_for(i)
-						if ch.is_empty() or ch["answered"]:
-							break
+					var ch: Dictionary = m.choice_for(i)
+					if not ch.is_empty() and not ch["answered"]:
 						check_eq(m.answer_choice(i, bots[i].answer(m, ch)), "", "answer ok")
 				m.resolve_turn()
 			if m.is_over():
@@ -127,10 +126,10 @@ func test_whole_game_is_deterministic() -> bool:
 	return true
 
 
-## Rules v0.26: every card a player owns is in hand and holdings are public,
-## so the only hidden card identity is a Refit scrap (plus face-down plans).
-## Two positions that differ only in which card the opponent secretly
-## scrapped (the same public holdings) must give the same plan.
+## Rules v0.27: every card a player owns is public (known_cards is exact), so
+## the only hidden information is face-down plans and the market deck order.
+## A bot's plan must not change when (a) the opponent's already-submitted
+## face-down plan changes, or (b) the market deck is reordered.
 func test_plan_ignores_opponents_hidden_cards() -> bool:
 	var tested := 0
 	for seed in range(30, 40):
@@ -138,47 +137,26 @@ func test_plan_ignores_opponents_hidden_cards() -> bool:
 		if not _advance(m, 2, seed):
 			continue
 		var opp = m.players[1]
-		# Make sure the opponent holds a market card, so a scrapped starter
-		# and a scrapped market card can be told apart (same change in both).
-		var mk := -1
-		for a in range(opp.hand.size()):
-			if m.db.is_market_card(opp.hand[a]):
-				mk = a
-		if mk < 0 and not m.market_deck.is_empty():
-			opp.hand.append(m.market_deck.pop_back())
-			mk = opp.hand.size() - 1
-		var sk := -1
-		for a in range(opp.hand.size()):
-			if not m.db.is_market_card(opp.hand[a]):
-				sk = a
-		if mk < 0 or sk < 0:
+		if opp.hand.size() < 3 or m.market_deck.size() < 2:
 			continue
-		# m: the opponent secretly scrapped a starter; m2: a market card.
+		# m: the opponent planned its first three hand cards; m2: the same
+		# cards in another order with a drift; m3: no plan, deck reversed.
 		var m2 = m.clone()
-		var scrap1: String = opp.hand[sk]
-		opp.hand.remove_at(sk)
-		m.scrapped.append(scrap1)
-		m.scrapped_by.append(1)
-		var o2 = m2.players[1]
-		var scrap2: String = o2.hand[mk]
-		o2.hand.remove_at(mk)
-		m2.scrapped.append(scrap2)
-		m2.scrapped_by.append(1)
-		check(scrap1 != scrap2, "different scrapped cards")
-		check(m.players[1].hand != m2.players[1].hand, "different real hands")
-		check_eq(m.public_holdings(0), m2.public_holdings(0), "same public holdings")
-		# m2 is a clone (no history): compare the views without the log
-		# (and the config entry read from it).
-		var v1: Dictionary = m.player_view(0)
-		var v2: Dictionary = m2.player_view(0)
-		for key in ["history", "config"]:
-			v1.erase(key)
-			v2.erase(key)
-		check_eq(v1, v2, "same player view")
+		var m3 = m.clone()
+		var h: Array = opp.hand
+		check_eq(m.submit_plan(1, [h[0], h[1], h[2]]), "", "plan 1")
+		check_eq(m2.submit_plan(1, ["", h[2], h[0]]), "", "plan 2")
+		m3.market_deck.reverse()
+		check(m.players[1].plan != m2.players[1].plan, "different hidden plans")
+		check(m.market_deck != m3.market_deck, "different deck order")
+		for c in [m2, m3]:
+			check_eq(m.public_holdings(0), c.public_holdings(0), "same public holdings")
 		for k in ["easy", "normal"]:
 			var p1: Array = Bots.make(k, seed).plan(m, 0)
 			var p2: Array = Bots.make(k, seed).plan(m2, 0)
-			check_eq(p1, p2, "%s plan independent of the opponent's secret scrap" % k)
+			var p3: Array = Bots.make(k, seed).plan(m3, 0)
+			check_eq(p1, p2, "%s plan independent of the opponent's face-down plan" % k)
+			check_eq(p1, p3, "%s plan independent of the market deck order" % k)
 		tested += 1
 	check(tested >= 5, "enough positions tested (%d)" % tested)
 	return true
@@ -191,9 +169,8 @@ func test_answers_are_valid_and_pure() -> bool:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
 		# On even turns the bot buys every card it can (threshold 0); on odd
-		# turns RandomBot shops (the bot hardly ever wants Refit since rules
-		# v0.26), so Spy / Change Orders / Refit cards reach the hands and
-		# their choices get asked.
+		# turns RandomBot shops, so Change Orders reaches the hands and its
+		# replan choice gets asked (rules v0.27: the only choice).
 		var qp := QUICK.duplicate()
 		qp.merge({"buy_base": 0.0, "buy_per_card": 0.0})
 		var bot = HeuristicBot.new(qp, seed)
@@ -207,18 +184,17 @@ func test_answers_are_valid_and_pure() -> bool:
 			while m.is_choosing():
 				for c in m.pending_choices():
 					var i: int = c["player"]
-					for _ask in range(2):
-						var ch: Dictionary = m.choice_for(i)
-						if ch.is_empty() or ch["answered"]:
-							break
-						var before: Dictionary = m.to_dict()
-						var a: Dictionary = bot.answer(m, ch)
-						check_eq(m.to_dict(), before, "answer() leaves the match unchanged")
-						var err: String = m.answer_choice(i, a)
-						check_eq(err, "", "valid %s answer %s" % [ch["kind"], str(a)])
-						if err != "":
-							m.answer_choice(i, {})
-						asked[ch["kind"]] = int(asked.get(ch["kind"], 0)) + 1
+					var ch: Dictionary = m.choice_for(i)
+					if ch.is_empty() or ch["answered"]:
+						continue
+					var before: Dictionary = m.to_dict()
+					var a: Dictionary = bot.answer(m, ch)
+					check_eq(m.to_dict(), before, "answer() leaves the match unchanged")
+					var err: String = m.answer_choice(i, a)
+					check_eq(err, "", "valid %s answer %s" % [ch["kind"], str(a)])
+					if err != "":
+						m.answer_choice(i, {})
+					asked[ch["kind"]] = int(asked.get(ch["kind"], 0)) + 1
 				m.resolve_turn()
 			if m.is_over():
 				break
@@ -233,10 +209,10 @@ func test_answers_are_valid_and_pure() -> bool:
 				check_eq(m.current_shopper(), cs, "shop() does not finish shopping")
 				m.finish_shopping(cs)
 			m.end_turn()
-		if asked.size() == 3 and int(asked.get("spy", 0)) >= 3:
+		if int(asked.get("replan", 0)) >= 3:
 			break
-	for k in ["spy", "replan", "scrap"]:
-		check(int(asked.get(k, 0)) > 0, "asked a %s choice" % k)
+	check(int(asked.get("replan", 0)) > 0, "asked a replan choice")
+	check_eq(asked.keys().filter(func(k): return k != "replan"), [], "no other choice kinds")
 	return true
 
 
@@ -335,15 +311,14 @@ func test_shop_discipline() -> bool:
 	return true
 
 
-## Rules v0.26: Refit is always declined (a scrapped starter is gone for
-## good, no deck to thin), and Boarding Party is worth more when the enemies
-## hold market cards to steal (public holdings).
-func test_refit_declined_and_boarding_value() -> bool:
+## Boarding Party is worth more when the enemies hold market cards to steal
+## (public holdings). Unknown choice kinds are declined.
+func test_boarding_value_and_unknown_choice() -> bool:
 	var bot = HeuristicBot.new(HeuristicBot.params_for("normal"), 1)
 	var m = Match.create(2, "map1", 6)
 	bot._cache_cards(m)
-	var ch := {"player": 0, "kind": "scrap", "cards": m.players[0].hand.duplicate()}
-	check_eq(bot.answer(m, ch), {}, "Refit scrap declined")
+	var ch := {"player": 0, "kind": "no_such_kind", "cards": m.players[0].hand.duplicate()}
+	check_eq(bot.answer(m, ch), {}, "unknown choice kind declined")
 	var held: Dictionary = m.public_holdings(0)[0]["known_cards"].duplicate()
 	var bp := "boarding_party__gp"
 	var empty: float = bot._card_value(m, 0, bp, held)

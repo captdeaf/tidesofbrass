@@ -45,7 +45,7 @@ var dimmed := false:
 	set(v):
 		dimmed = v
 		_apply_dim()
-var danger := false:              # red outline (e.g. card chosen to scrap)
+var danger := false:              # red outline (e.g. a card to warn about)
 	set(v):
 		danger = v
 		queue_redraw()

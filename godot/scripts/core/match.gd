@@ -24,7 +24,7 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
 const MARKET_ROW_SIZE := 5
-const LOG_VERSION := 3           # format and rules of the `actions` log (see "Action log"); 3 = rules v0.26 (hand only, no decks)
+const LOG_VERSION := 4           # format and rules of the `actions` log (see "Action log"); 4 = rules v0.27 (no Spy / Refit, boarders clockwise from the victim)
 const MAX_JSON_INT := 9007199254740992  # 2^53: larger ints don't survive a JSON round trip
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
 const CATCH_UP_HULL := 4  # +1 coin at income while hull <= this (rules "Income")
@@ -32,7 +32,8 @@ const CATCH_UP_HULL := 4  # +1 coin at income while hull <= this (rules "Income"
 enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT }
 
 ## Action types that open a player choice after the Act step of their tick.
-const CHOICE_KINDS := ["spy", "replan", "scrap"]
+## Rules v0.27: only Change Orders ("replan"); Spy and Scrap were cut.
+const CHOICE_KINDS := ["replan"]
 
 var db
 var board
@@ -41,8 +42,6 @@ var players: Array = []
 var market_deck: Array = []   # top = last element
 var market_row: Array = []
 var market_discard: Array = [] # played market cards; reshuffled into market_deck as soon as it is empty
-var scrapped: Array = []      # cards removed from the game by Refit (scrap)
-var scrapped_by: Array = []   # parallel to scrapped: the player who scrapped each card
 var mines: Dictionary = {}    # Vector2i -> {armed: bool, damage: int}
 var turn: int = 0
 var first_buyer: int = 0
@@ -91,8 +90,6 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 	board = Board.load_map(map)
 	history.clear()
 	mines.clear()
-	scrapped.clear()
-	scrapped_by.clear()
 	market_discard.clear()
 	_choices.clear()
 	_shopping_done.clear()
@@ -350,7 +347,7 @@ func all_plans_submitted() -> bool:
 # ---------------------------------------------------------------- resolving
 
 ## Resolve ticks 1-3. Returns the events for playback.
-## If a tick opens player choices (Spy, Re-plan, Scrap), resolving pauses after
+## If a tick opens player choices (Change Orders), resolving pauses after
 ## that tick: is_choosing() becomes true and the events so far are returned.
 ## Answer every pending choice with answer_choice(), then call resolve_turn()
 ## again: it applies all answers together and continues with the next tick.
@@ -429,30 +426,21 @@ func _check_game_over(events: Array) -> bool:
 
 # ---------------------------------------------------------------- choices
 #
-# Spy (Intercepted Signals), Re-plan (Change Orders) and Scrap (Refit) need a
-# decision. Every choice opened by a tick is made after that tick's Act step;
-# players answer without seeing each other's answers, and all answers take
-# effect together when resolve_turn() continues (docs/RULES.md, "Choices").
+# Change Orders (action type "replan") needs a decision; since rules v0.27 it
+# is the only choice (Intercepted Signals / Spy and Refit / Scrap were cut).
+# Every choice opened by a tick is made after that tick's Act step; players
+# answer without seeing each other's answers, and all answers take effect
+# together when resolve_turn() continues (docs/RULES.md, "Choices").
 #
 # Answers are plain JSON-safe Dictionaries, and each final answer is recorded
 # in history as {"type": "choice", turn, tick, player, kind, answer}. Feeding
 # that `answer` back to answer_choice() replays the choice exactly:
-#   any kind:  {}                              decline (do nothing)
-#   "spy":     {"look": enemy}                 look; then a second answer
-#                                              {"swap": [a, b]} or {} / {"swap": []}
-#                                              if a swap is possible (ticks a, b > tick)
-#              {"look": enemy, "swap": [a, b]} look and swap in one answer
-#              {"look": enemy, "swap": []}     look, no swap, in one answer
-#                                              ("swap": null also means no swap)
-#              When a swap was possible, the recorded answer always has "swap"
-#              ([] if declined), so each record replays in a single call.
-# Events from choices (choice, spy_look, replan, scrap) carry "private_to":
-# the player who may see them. They stay in history for replays. The public
-# swap and replan_slot events (rules v0.22) show others which slots changed;
-# the public scrapped event shows that a card was scrapped (never which).
-#   "replan":  {"slot": s, "card": id}         put card id from hand in later
-#                                              slot s (its card returns to hand)
-#   "scrap":   {"card": id}                    remove card id from the game
+#   {}                              decline (do nothing)
+#   {"slot": s, "card": id}         put card id from hand in later slot s
+#                                   (its card returns to hand)
+# The choice and replan events carry "private_to": the player who may see
+# them. They stay in history for replays. The public replan_slot event (rules
+# v0.22) shows others which slot changed.
 # Slots and ticks are 0-based (0, 1, 2), like PlayerState.plan.
 
 ## True while the turn is paused waiting for choices.
@@ -461,8 +449,8 @@ func is_choosing() -> bool:
 
 
 ## Open choices that still need an answer, ordered by player. Each entry is a
-## copy of the choice (see choice_for()) WITHOUT the private fields `seen` and
-## `answer`, so this list is safe to show to every player.
+## copy of the choice (see choice_for()) WITHOUT the private field `answer`.
+## Not fully public: `cards` lists that player's free hand cards.
 func pending_choices() -> Array:
 	var out := []
 	if phase != Phase.CHOOSING:
@@ -472,22 +460,15 @@ func pending_choices() -> Array:
 	for i in keys:
 		if not _choices[i]["answered"]:
 			var c: Dictionary = _choices[i].duplicate(true)
-			c.erase("seen")
 			c.erase("answer")
 			out.append(c)
 	return out
 
 
 ## The choice open for this player in the current pause, answered or not, or
-## {} if none. Fields: player, tick, kind, card (the card that opened it),
-## answered, answer (so far), and per kind:
-##   spy:    stage ("look" | "swap"), targets (living enemy indices),
-##           swap_slots ([[a, b]] or []), seen ({} until looked, then
-##           {target, card, drift}; card is "" for an empty slot = drift).
-##           PRIVATE: `seen` and `answer` belong to this player only. Send
-##           choice_for(i) to player i alone (netcode must never broadcast it).
-##   replan: slots (later slot indices), cards (hand cards not planned later)
-##   scrap:  cards (hand cards not planned later)
+## {} if none. Fields: player, tick, kind ("replan"), card (the card that
+## opened it), answered, answer (so far), slots (later slot indices), cards
+## (hand cards not planned later). `answer` is private to this player.
 func choice_for(player_index: int) -> Dictionary:
 	if phase != Phase.CHOOSING or not _choices.has(player_index):
 		return {}
@@ -495,8 +476,8 @@ func choice_for(player_index: int) -> Dictionary:
 
 
 ## Answer this player's open choice (formats above). Returns "" or an error;
-## an invalid answer changes nothing. A Spy look can be followed by a swap
-## answer; every other answer completes the choice and cannot be changed.
+## an invalid answer changes nothing. An answer completes the choice and
+## cannot be changed.
 func answer_choice(player_index: int, answer: Dictionary) -> String:
 	if phase != Phase.CHOOSING:
 		return "No choices are pending"
@@ -505,39 +486,28 @@ func answer_choice(player_index: int, answer: Dictionary) -> String:
 	var c: Dictionary = _choices[player_index]
 	if c["answered"]:
 		return "Choice already answered"
-	var before: Dictionary = c["answer"].duplicate(true)
 	var err := _answer_by_kind(c, answer)
 	if err == "":
-		# Log what this call added, normalised (ints, sorted swap, "swap": []
-		# for a declined swap). For a one-call answer this is exactly the
-		# `answer` of the history `choice` record.
-		var added := {}
-		for k in c["answer"]:
-			if not before.has(k):
-				added[k] = c["answer"][k].duplicate() if c["answer"][k] is Array else c["answer"][k]
+		# Logged normalised (ints): exactly the `answer` of the history
+		# `choice` record.
 		actions.append({"type": "choice", "turn": turn, "tick": c["tick"], "player": c["player"],
-			"kind": c["kind"], "answer": added, "private_to": c["player"]})
+			"kind": c["kind"], "answer": c["answer"].duplicate(true), "private_to": c["player"]})
 	return err
 
 
 ## Validate `answer` and record it in choice c (c is changed only on success).
 func _answer_by_kind(c: Dictionary, answer: Dictionary) -> String:
 	match c["kind"]:
-		"spy":
-			return _answer_spy(c, answer)
 		"replan":
 			return _answer_replan(c, answer)
-		"scrap":
-			return _answer_scrap(c, answer)
 	return "Unknown choice"
 
 
 ## Pure: player i's plan (a new Array of 3 slots) as it would be once `answer`
-## to their open choice is applied (Spy swap, Change Orders), without changing
-## anything (not logged, the choice stays open). Uses the same validation and
-## plan update as answer_choice() / resolve_turn(). Returns a copy of the
-## current plan for a decline, an invalid answer, an answer that doesn't
-## change the plan (Spy look only, Refit), an already answered choice, or when
+## to their open choice (Change Orders) is applied, without changing anything
+## (not logged, the choice stays open). Uses the same validation and plan
+## update as answer_choice() / resolve_turn(). Returns a copy of the current
+## plan for a decline, an invalid answer, an already answered choice, or when
 ## no choice is open for i; [] for a bad player index.
 func plan_after_answer(player_index: int, answer: Dictionary) -> Array:
 	if player_index < 0 or player_index >= players.size():
@@ -554,62 +524,10 @@ func plan_after_answer(player_index: int, answer: Dictionary) -> Array:
 
 ## The plan change of a choice answer `a` (normalised, as stored in the
 ## choice), applied to `plan` in place. Shared by _apply_choices() and
-## plan_after_answer(). Only Spy swaps and Change Orders touch the plan.
+## plan_after_answer().
 static func _apply_answer_to_plan(plan: Array, kind: String, a: Dictionary) -> void:
-	match kind:
-		"spy":
-			if a.has("swap") and not a["swap"].is_empty():
-				var s0: int = a["swap"][0]
-				var s1: int = a["swap"][1]
-				var tmp: String = plan[s0]
-				plan[s0] = plan[s1]
-				plan[s1] = tmp
-		"replan":
-			if a.has("slot"):
-				plan[a["slot"]] = a["card"]
-
-
-func _answer_spy(c: Dictionary, answer: Dictionary) -> String:
-	var allowed := ["look", "swap"] if c["stage"] == "look" else ["swap"]
-	var err := _check_keys(answer, allowed)
-	if err != "":
-		return err
-	if answer.is_empty():
-		if c["stage"] == "swap" and not c["swap_slots"].is_empty():
-			c["answer"]["swap"] = []  # looked, then declined the swap
-		c["answered"] = true
-		return ""
-	if c["stage"] == "look" and not answer.has("look"):
-		return "Choose an enemy to look at first"
-	var target := -1
-	if answer.has("look"):
-		target = _to_int(answer["look"])
-		if not (target in c["targets"]):
-			return "Not a living enemy"
-	# "swap": [] or null is an explicit "no swap" and completes the choice.
-	var swap_given: bool = answer.has("swap")
-	var swap := []
-	if swap_given and not _is_no_swap(answer["swap"]):
-		swap = _to_slot_pair(answer["swap"])
-		if not (swap in c["swap_slots"]):
-			return "Can only swap your two later slots"
-	if target >= 0:
-		var card: String = players[target].plan[int(c["tick"]) + 1]
-		c["seen"] = {"target": target, "card": card, "drift": card == ""}
-		c["answer"]["look"] = target
-		c["stage"] = "swap"
-	if c["swap_slots"].is_empty():
-		c["answered"] = true
-	elif not swap.is_empty() or swap_given:
-		# Record "swap" (possibly []) so the history record alone replays the
-		# whole choice in one answer_choice() call.
-		c["answer"]["swap"] = swap
-		c["answered"] = true
-	return ""
-
-
-func _is_no_swap(v) -> bool:
-	return typeof(v) == TYPE_NIL or (typeof(v) == TYPE_ARRAY and v.is_empty())
+	if kind == "replan" and a.has("slot"):
+		plan[a["slot"]] = a["card"]
 
 
 func _answer_replan(c: Dictionary, answer: Dictionary) -> String:
@@ -629,18 +547,6 @@ func _answer_replan(c: Dictionary, answer: Dictionary) -> String:
 	return ""
 
 
-func _answer_scrap(c: Dictionary, answer: Dictionary) -> String:
-	var err := _check_keys(answer, ["card"])
-	if err != "":
-		return err
-	if not answer.is_empty():
-		if typeof(answer["card"]) != TYPE_STRING or not (answer["card"] in c["cards"]):
-			return "Card is not in hand (or is already planned)"
-		c["answer"] = {"card": answer["card"]}
-	c["answered"] = true
-	return ""
-
-
 func _check_keys(answer: Dictionary, allowed: Array) -> String:
 	for k in answer.keys():
 		if not (k in allowed):
@@ -655,17 +561,6 @@ func _to_int(v) -> int:
 	if typeof(v) == TYPE_FLOAT and v == floor(v):
 		return int(v)
 	return -1
-
-
-## [a, b] as two sorted ints, or [] if malformed.
-func _to_slot_pair(v) -> Array:
-	if typeof(v) != TYPE_ARRAY or v.size() != 2:
-		return []
-	var a := _to_int(v[0])
-	var b := _to_int(v[1])
-	if a < 0 or b < 0 or a == b:
-		return []
-	return [mini(a, b), maxi(a, b)]
 
 
 ## After tick t: open a choice for every surviving player whose card this tick
@@ -692,36 +587,16 @@ func _open_choices(t: int, live_before: Array, events: Array) -> bool:
 
 
 ## The choice dictionary, or {} when the card has nothing it could do
-## (Spy and Re-plan in tick 3, no living enemy, no free hand card).
+## (Change Orders in tick 3 or with no free hand card).
 func _make_choice(p, t: int, kind: String, id: String) -> Dictionary:
-	var c := {"player": p.index, "tick": t, "kind": kind, "card": id, "answered": false, "answer": {}}
+	if kind != "replan":
+		return {}
 	var later: Array = range(t + 1, PlayerState.TICKS)
-	match kind:
-		"spy":
-			if later.is_empty():
-				return {}
-			var targets := []
-			for q in alive_players():
-				if q.index != p.index:
-					targets.append(q.index)
-			if targets.is_empty():
-				return {}
-			c["stage"] = "look"
-			c["targets"] = targets
-			c["swap_slots"] = [later] if later.size() == 2 else []
-			c["seen"] = {}
-		"replan":
-			var free := _free_hand_cards(p, t)
-			if later.is_empty() or free.is_empty():
-				return {}
-			c["slots"] = later
-			c["cards"] = free
-		"scrap":
-			var free := _free_hand_cards(p, t)
-			if free.is_empty():
-				return {}
-			c["cards"] = free
-	return c
+	var free := _free_hand_cards(p, t)
+	if later.is_empty() or free.is_empty():
+		return {}
+	return {"player": p.index, "tick": t, "kind": kind, "card": id, "answered": false, "answer": {},
+		"slots": later, "cards": free}
 
 
 ## Cards in hand that are not face down in a slot after tick t.
@@ -753,30 +628,12 @@ func _apply_choices(events: Array) -> void:
 		var out: Array = [{"type": "choice", "turn": turn, "tick": t, "player": i, "kind": c["kind"],
 			"answer": a.duplicate(true), "private_to": i}]
 		_apply_answer_to_plan(p.plan, c["kind"], a)
-		match c["kind"]:
-			"spy":
-				if a.has("look"):
-					out.append({"type": "spy_look", "tick": t, "player": i, "target": a["look"],
-						"card": c["seen"]["card"], "drift": c["seen"]["drift"], "private_to": i})
-				if a.has("swap") and not a["swap"].is_empty():
-					out.append({"type": "swap", "tick": t, "player": i, "slots": a["swap"].duplicate()})
-			"replan":
-				if a.has("slot"):
-					out.append({"type": "replan", "tick": t, "player": i, "slot": a["slot"], "card": a["card"],
-						"private_to": i})
-					# Public (rules v0.22): everyone sees that Change Orders
-					# was used and on which slot, never which card.
-					out.append({"type": "replan_slot", "tick": t, "player": i, "slot": a["slot"]})
-			"scrap":
-				if a.has("card"):
-					p.hand.erase(a["card"])
-					scrapped.append(a["card"])
-					scrapped_by.append(i)
-					# Private: rules v0.20 say the scrapped card is secret.
-					out.append({"type": "scrap", "tick": t, "player": i, "card": a["card"], "private_to": i})
-					# Public (rules "What players can see"): everyone sees that
-					# a card was scrapped, never which one.
-					out.append({"type": "scrapped", "tick": t, "player": i})
+		if c["kind"] == "replan" and a.has("slot"):
+			out.append({"type": "replan", "tick": t, "player": i, "slot": a["slot"], "card": a["card"],
+				"private_to": i})
+			# Public (rules v0.22): everyone sees that Change Orders was used
+			# and on which slot, never which card.
+			out.append({"type": "replan_slot", "tick": t, "player": i, "slot": a["slot"]})
 		events.append_array(out)
 		history.append_array(out)
 	_choices.clear()
@@ -1054,7 +911,8 @@ func events_for(player_index: int, events: Array) -> Array:
 ## events). Never holds the seed, rng state, the action log, other players'
 ## hands, plan card ids or choice details; which slots hold a card is public
 ## ("slots_filled"), and so is each hand's size. Each player entry also has
-## the public holdings (public_holdings(i)): known_cards and unknown_removed.
+## known_cards (public_holdings(i)): since rules v0.27 every holding is
+## public, so this is exactly the player's hand + played cards.
 func player_view(player_index: int) -> Dictionary:
 	var me := player_index if player_index >= 0 and player_index < players.size() else -1
 	var holdings := public_holdings(me)
@@ -1067,7 +925,7 @@ func player_view(player_index: int) -> Dictionary:
 			"coin_earned": p.coin_earned, "coin": p.coin,
 			"played": p.played.duplicate(),
 			"hand_size": p.hand.size(),
-			"known_cards": h["known_cards"].duplicate(), "unknown_removed": h["unknown_removed"],
+			"known_cards": h["known_cards"].duplicate(),
 			"slots_filled": _slots_filled(p),
 		})
 	var mine_list := []
@@ -1095,7 +953,7 @@ func player_view(player_index: int) -> Dictionary:
 		"is_over": is_over(), "winners": winners() if is_over() else [],
 		"players": ps,
 		"market_row": market_row.duplicate(), "market_deck_size": market_deck.size(),
-		"market_discard": market_discard.duplicate(), "scrapped_count": scrapped.size(),
+		"market_discard": market_discard.duplicate(),
 		"mines": mine_list,
 		"choices": others_choices,
 		"history": events_for(me, history),
@@ -1104,7 +962,6 @@ func player_view(player_index: int) -> Dictionary:
 		var p = players[me]
 		view["me"] = {
 			"index": me, "hand": p.hand.duplicate(), "plan": p.plan.duplicate(),
-			"scrapped": holdings[me]["scrapped"].duplicate(),
 			"choice": choice_for(me),
 		}
 	return to_json_safe(view)
@@ -1113,7 +970,7 @@ func player_view(player_index: int) -> Dictionary:
 ## Which of p's 3 tick slots hold a card (public, like face-down cards on a
 ## real command mat): true when the slot holds a card, face down or already
 ## revealed (a revealed card is also in `played`); false for a drift. Follows
-## the current plan, so Change Orders and Spy swaps show once applied. All
+## the current plan, so Change Orders shows once applied. All
 ## false before a plan is submitted this turn and after clean-up.
 func _slots_filled(p) -> Array:
 	var out := []
@@ -1330,7 +1187,7 @@ func to_dict() -> Dictionary:
 		"first_buyer": first_buyer, "use_turn_limit": use_turn_limit, "replayable": replayable,
 		"players": ps,
 		"market_deck": market_deck, "market_row": market_row, "market_discard": market_discard,
-		"scrapped": scrapped, "scrapped_by": scrapped_by, "mines": mine_list,
+		"mines": mine_list,
 		"placed": _placed, "next_tick": _next_tick, "choices": choice_list, "shopping_done": done,
 		"rng_seed": str(rng.seed), "rng_state": str(rng.state),
 		"history": history, "actions": actions,
@@ -1372,8 +1229,8 @@ static func to_json_safe(v):
 # action log and replayable = false: a clone is a scratch board, never a save.
 
 
-## An independent deep copy: players (hand, plan, played, status), board state (mines), market deck / row / discard, scrapped cards,
-## open choices, phase, turn, turn-limit setting and the rng state, so the
+## An independent deep copy: players (hand, plan, played, status), board
+## state (mines), market deck / row / discard, open choices, phase, turn, turn-limit setting and the rng state, so the
 ## copy continues exactly like the original would. Changing one never changes
 ## the other. `history` is copied only with with_history = true or when the
 ## game is over (winners() reads it); otherwise the clone starts with an empty
@@ -1390,8 +1247,6 @@ func clone(with_history: bool = false):
 	c.market_deck = market_deck.duplicate()
 	c.market_row = market_row.duplicate()
 	c.market_discard = market_discard.duplicate()
-	c.scrapped = scrapped.duplicate()
-	c.scrapped_by = scrapped_by.duplicate()
 	c.mines = mines.duplicate(true)
 	c.turn = turn
 	c.first_buyer = first_buyer
@@ -1407,57 +1262,43 @@ func clone(with_history: bool = false):
 	return c
 
 
-## What every player is known to own, worked out from public information only
-## (RULES.md "What players can see", rules v0.26): the 6 starters + buys +
+## What every player owns, as anyone can work it out from public information
+## (RULES.md "What players can see", rules v0.27): the 6 starters + buys +
 ## Boarding Party steals gained (both public, the stolen card is revealed) -
-## steals lost - played market cards cleaned up to the market discard - Refit
-## scraps (whose identity is hidden) - everything, once the player has sunk.
+## steals lost - played market cards cleaned up to the market discard -
+## everything, once the player has sunk. Since v0.27 (Refit cut) nothing is
+## ever removed in secret, so this is exact for every player: known_cards is
+## always the real hand + played cards. Hands stay hidden only as a matter of
+## presentation (show `hand_size` and `known_cards`, not the hand order).
 ## One entry per player:
 ##   player, alive
-##   known_cards     {id: count}: every card the player may still own. For
-##                   another player this includes cards they scrapped (hidden),
-##                   so they really own known_cards minus `unknown_removed`
-##                   of them; for the viewer it is exact.
-##   unknown_removed cards scrapped whose identity the viewer doesn't know
-##                   (0 for the viewer's own entry)
+##   known_cards     {id: count}: every card the player owns (hand + mat)
 ##   played          cards on the command mat this turn (revealed)
 ##   hand_size       cards in hand (public); the hand includes cards face down
 ##                   in later plan slots (they leave the hand when revealed)
-##   hidden          {id: count}: known_cards - played: the candidates for the
-##                   hand (hidden_count of them, plus unknown_removed that are
-##                   really gone)
+##   hidden          {id: count}: known_cards - played = the hand's contents
 ##   hidden_count    hand_size
-## The viewer's own entry (viewer >= 0) is exact and also has: hand, plan,
-## scrapped. viewer = -1: every entry is the public one.
+## The viewer's own entry (viewer >= 0) also has: hand (in order), plan.
+## viewer = -1: every entry is the public one.
 func public_holdings(viewer: int) -> Array:
 	var out := []
 	for p in players:
-		var me: bool = p.index == viewer
 		var known := {}
 		for arr in [p.hand, p.played]:
 			for id in arr:
-				known[id] = int(known.get(id, 0)) + 1
-		var own_scraps := []
-		for k in range(scrapped.size()):
-			if k < scrapped_by.size() and int(scrapped_by[k]) == p.index:
-				own_scraps.append(scrapped[k])
-		# A sunk player's hand left the game (rules v0.26), scraps included.
-		if not me and p.alive:
-			for id in own_scraps:
 				known[id] = int(known.get(id, 0)) + 1
 		var hidden := known.duplicate()
 		for id in p.played:
 			_take(hidden, id)
 		var e := {
 			"player": p.index, "alive": p.alive,
-			"known_cards": known, "unknown_removed": 0 if me or not p.alive else own_scraps.size(),
+			"known_cards": known,
 			"played": p.played.duplicate(),
 			"hand_size": p.hand.size(), "hidden": hidden, "hidden_count": p.hand.size(),
 		}
-		if me:
+		if p.index == viewer:
 			e["hand"] = p.hand.duplicate()
 			e["plan"] = p.plan.duplicate()
-			e["scrapped"] = own_scraps
 		out.append(e)
 	return out
 
@@ -1476,20 +1317,15 @@ static func _take(ms: Dictionary, id) -> bool:
 
 ## Determinization for a bot: a clone (see clone()) in which everything
 ## `viewer` can't see is redealt at random with `rng` (never this match's
-## rng, which is neither read nor advanced), consistent with
-## public_holdings(viewer):
-## - Every other player: their hand (the only hidden cards since rules v0.26)
-##   is redealt from their `hidden` candidates (known starters still held plus
-##   known market holdings), after removing `unknown_removed` random
-##   candidates (their secret scraps, which also replace the real ids in the
-##   clone's `scrapped`). The hand size and the cards on the mat stay exactly
-##   as they are.
+## rng, which is neither read nor advanced). Since rules v0.27 every holding
+## is public, so the only hidden information is face-down plans and the
+## market deck order:
+## - Every other player keeps exactly their cards (public_holdings(viewer));
+##   only the order of their hand is reshuffled.
 ## - Their plans: revealed slots stay; while PLANNING the rest is empty (not
 ##   submitted: the bot samples them); while CHOOSING a later slot that holds a
-##   card (public) gets a random card of the redealt hand, except that the
-##   card the viewer saw with Intercepted Signals in this pause stays in that
-##   slot. Their open choices are reset to unanswered (their `seen` cleared).
-##   Sunk players' plans are emptied.
+##   card (public) gets a random card of their hand. Their open choices are
+##   reset to unanswered. Sunk players' plans are emptied.
 ## - The viewer's own cards and choice stay exactly.
 ## - The market deck keeps its contents (they are public: every market card
 ##   not in the row, the market discard or anyone's holdings) and is reshuffled.
@@ -1502,33 +1338,15 @@ func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = fal
 	c.rng = RandomNumberGenerator.new()
 	c.rng.seed = (rng.randi() << 32) | rng.randi()
 	c.history = events_for(viewer, history) if with_history or phase == Phase.GAME_OVER else []
+	# Sort first, so the clone's deck order depends only on rng, never on the
+	# real (hidden) order.
+	c.market_deck.sort()
 	PlayerState.shuffle(c.market_deck, rng)
-	var holdings := public_holdings(viewer)
 	var revealed := _revealed_ticks()
-	# Intercepted Signals in this pause: the viewer saw one enemy's next card.
-	var pin := {}
-	if phase == Phase.CHOOSING and _choices.has(viewer) and _choices[viewer]["kind"] == "spy":
-		var seen: Dictionary = _choices[viewer].get("seen", {})
-		if not seen.is_empty() and str(seen["card"]) != "":
-			pin = {"player": int(seen["target"]), "slot": int(_choices[viewer]["tick"]) + 1,
-				"card": str(seen["card"])}
-	var sampled_scraps := {}   # player index -> Array of ids removed at random
 	for p in c.players:
 		if p.index == viewer:
 			continue
-		var pp: Dictionary = pin if not pin.is_empty() and int(pin["player"]) == p.index else {}
-		sampled_scraps[p.index] = _redeal(p, players[p.index], holdings[p.index], revealed, pp, rng)
-	# Others' secret scraps: the clone holds the sampled ids, not the real ones.
-	var used := {}
-	for k in range(c.scrapped.size()):
-		if k >= c.scrapped_by.size() or int(c.scrapped_by[k]) == viewer:
-			continue
-		var owner := int(c.scrapped_by[k])
-		var list: Array = sampled_scraps.get(owner, [])
-		var n: int = int(used.get(owner, 0))
-		if n < list.size():
-			c.scrapped[k] = list[n]
-			used[owner] = n + 1
+		_redeal(p, players[p.index], revealed, rng)
 	if c.phase == Phase.CHOOSING:
 		for k in c._choices:
 			if k == viewer:
@@ -1536,12 +1354,8 @@ func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = fal
 			var ch: Dictionary = c._choices[k]
 			ch["answered"] = false
 			ch["answer"] = {}
-			match ch["kind"]:
-				"spy":
-					ch["stage"] = "look"
-					ch["seen"] = {}
-				"replan", "scrap":
-					ch["cards"] = c._free_hand_cards(c.players[k], int(ch["tick"]))
+			if ch["kind"] == "replan":
+				ch["cards"] = c._free_hand_cards(c.players[k], int(ch["tick"]))
 	return c
 
 
@@ -1556,57 +1370,23 @@ func _revealed_ticks() -> int:
 	return PlayerState.TICKS
 
 
-## clone_for(): redeal player p's hidden cards (p is the clone's copy, orig
-## the original) from public holdings h. Returns the candidates removed as
-## sampled secret scraps.
-func _redeal(p, orig, h: Dictionary, revealed: int, pin: Dictionary, rng: RandomNumberGenerator) -> Array:
-	var pool := []
-	var ids: Array = h["hidden"].keys()
-	ids.sort()
-	for id in ids:
-		for _n in range(int(h["hidden"][id])):
-			pool.append(id)
-	var pinned := ""
-	if not pin.is_empty() and pin["card"] in pool:
-		pinned = pin["card"]
-		pool.erase(pinned)
-	var removed := []
-	for _k in range(int(h["unknown_removed"])):
-		if pool.is_empty():
-			break
-		var r := rng.randi_range(0, pool.size() - 1)
-		removed.append(pool[r])
-		pool.remove_at(r)
-	var need: int = int(h["hidden_count"]) - (1 if pinned != "" else 0)
-	if pool.size() != need:
-		# Can't happen through the API (the hand IS the candidates minus the
-		# scraps); only if the state was edited outside it. Fall back to the
-		# real hand, reshuffled (the size stays right).
-		push_warning("Match.clone_for(): holdings of player %d don't add up; using the real cards" % p.index)
-		pinned = ""
-		pool = orig.hand.duplicate()
+## clone_for(): player p (the clone's copy; orig is the original) keeps the
+## cards of their hand, in a new random order; the unrevealed plan slots are
+## hidden (see clone_for()).
+func _redeal(p, orig, revealed: int, rng: RandomNumberGenerator) -> void:
+	var pool: Array = orig.hand.duplicate()
+	pool.sort()  # start from a fixed order, so the result depends only on rng
 	PlayerState.shuffle(pool, rng)
-	var hs: int = orig.hand.size()
-	p.hand = []
-	if pinned != "":
-		p.hand.append(pinned)
-	while p.hand.size() < hs and not pool.is_empty():
-		p.hand.append(pool.pop_back())
-	# Plans: revealed slots stay; later slots are hidden.
+	p.hand = pool
 	if not p.alive:
 		p.plan = ["", "", ""]
-		return removed
+		return
 	var free: Array = p.hand.duplicate()
-	if pinned != "":
-		free.erase(pinned)
 	for s in range(revealed, PlayerState.TICKS):
 		if phase != Phase.CHOOSING or orig.plan[s] == "":
 			p.plan[s] = ""
-		elif pinned != "" and s == int(pin["slot"]):
-			p.plan[s] = pinned
 		else:
 			p.plan[s] = free.pop_back() if not free.is_empty() else ""
-	return removed
 
 
 ## Resolve this turn's 3 ticks in one call, for search (use it on a clone):
@@ -1615,7 +1395,7 @@ func _redeal(p, orig, h: Dictionary, revealed: int, pin: Dictionary, rng: Random
 ## ignored). Cards are checked against the hand like submit_plan(). Choices
 ## are declined, or answered by `answer` (a Callable (match, choice) ->
 ## answer Dictionary, called with choice_for(i); an invalid answer counts as a
-## decline; a Spy may be asked twice: look, then swap). Ends exactly like
+## decline). Ends exactly like
 ## submit_plan() for every player + resolve_turn() (+ the same answers) would:
 ## MARKET phase with coin counted, or GAME_OVER; history gets the events; but
 ## nothing is added to `actions` (replayable becomes false).
@@ -1671,15 +1451,10 @@ func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Di
 			keys.sort()
 			for i in keys:
 				var c: Dictionary = _choices[i]
-				for _ask in range(2):
-					if c["answered"]:
-						break
-					var a = {}
-					if answer != null:
-						a = answer.call(self, c.duplicate(true))
-					if typeof(a) != TYPE_DICTIONARY or _answer_by_kind(c, a) != "":
-						_answer_by_kind(c, {})
-				if not c["answered"]:
+				var a = {}
+				if answer != null:
+					a = answer.call(self, c.duplicate(true))
+				if typeof(a) != TYPE_DICTIONARY or _answer_by_kind(c, a) != "":
 					_answer_by_kind(c, {})
 			_apply_choices(events)
 			phase = Phase.PLANNING

@@ -2,19 +2,19 @@ extends RefCounted
 ## HeuristicBot (M3 A1/A2): one-turn lookahead plus a position score.
 ## Same API as every bot (see bots.gd): plan(), shop(), answer(), place().
 ##
-## Rules v0.26: there is no deck, draw or discard; every card a player owns is
-## in hand, so the whole hand is always available, and holdings are public
-## (public_holdings / known_cards). The only hidden card identities are
-## secret Refit scraps and face-down plans.
+## Rules v0.26/v0.27: there is no deck, draw or discard; every card a player
+## owns is in hand, so the whole hand is always available, and holdings are
+## public and exact (public_holdings / known_cards). The only hidden
+## information is face-down plans and the market deck order.
 ##
 ## Plan: list the candidate plans from the own hand (ordered picks of up to 3
 ## cards, drifts included, duplicates by card id pruned; with a big hand only
 ## the starters and the best `max_hand_market` market cards by a one-card
 ## preview take part, see _plan_hand); rank them with a cheap solo preview
 ## (m.preview_plan on a determinized clone) and keep the top `width`; then for
-## `samples` determinizations c = m.clone_for(i, rng) (other hands redealt
-## from their public holdings: exact unless they scrapped with Refit; never
-## the real hands), sample one plan per enemy from its hand, and score every
+## `samples` determinizations c = m.clone_for(i, rng) (other hands are their
+## exact public holdings in a shuffled order, face-down plans hidden, market
+## deck reshuffled), sample one plan per enemy from its hand, and score every
 ## kept candidate with c.clone().simulate_turn() against those same enemy
 ## plans (common random numbers). Score = hull won/lost (sinks weighted
 ## heavily), coin earned, the value of market cards spent (one use each: they
@@ -28,9 +28,6 @@ extends RefCounted
 ## out another, since every card is always in hand, but only 3 cards are
 ## played a turn, so a big hand has diminishing returns); if nothing is worth
 ## it, turn over a full row of unwanted cards with one cheap buy (_cycle_pick).
-##
-## Refit scraps are always declined: scrapping a starter loses one of the 6
-## basic maneuvers for good, and there is no deck left to thin.
 ##
 ## Difficulty is only search width, sampling, enemy modelling and noise: no
 ## level reads hidden information. Everything random uses this bot's own rng.
@@ -56,7 +53,7 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## plans kept after the solo prefilter; enemy_tries: random enemy plans tried
 ## per sample (best by a solo score; 1 = uniformly random enemy plans);
 ## noise: Gaussian noise (hull points) on each plan's final score;
-## choice_samples: rollouts per option when answering Spy / Change Orders;
+## choice_samples: rollouts per option when answering Change Orders;
 ## shop_noise: noise on card values in the market; max_sims / min_samples:
 ## cap on simulated turns per plan() (scaled by 2 / ships afloat); aim: enemy
 ## shots in the enemy model are scored against where this bot may be (its own
@@ -404,7 +401,7 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 
 
 ## Total cost of the market cards every player owns (hand + command mat), so
-## during a turn only steals (and scraps) change it.
+## during a turn only Boarding Party steals change it.
 func _held_values(c) -> Array:
 	var out := []
 	for p in c.players:
@@ -565,9 +562,9 @@ func _solo_score(c, j: int, p: Array, ctx: Dictionary, own: bool, collect = null
 
 
 ## One plausible plan for enemy j on determinized clone c: the best of
-## enemy_tries random plans from its hand by the solo score. Rules v0.26: in
-## the clone that hand is its public holdings, exact unless it scrapped with
-## Refit (then the scrapped card is guessed at random by clone_for).
+## enemy_tries random plans from its hand by the solo score. Rules v0.27: in
+## the clone that hand is exactly its public holdings (only the order and the
+## face-down plan are unknown), so no card is guessed.
 func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 	var hand: Array = c.players[j].hand
 	var tries: int = maxi(1, int(params["enemy_tries"]))
@@ -600,13 +597,10 @@ func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 ## always in hand until then, so the value is that of one well-timed use.
 const CARD_VALUE := {
 	"heavy_broadside": 8.0, "crossing_the_t": 7.5, "raking_pass": 5.5, "chain_shot": 3.5,
-	"boarding_party": 3.0, "ramming_speed": 4.5, "full_steam": 1.0, "hard_to_port": 1.5,
+	"boarding_party": 3.0, "ramming_speed": 4.5, "hard_to_port": 1.5,
 	"hard_to_starboard": 1.5, "slingshot": 2.0, "head_of_steam": 2.0, "evasive_zigzag": 3.0,
 	"wheel_over": 2.0, "sweeping_turn": 1.5,
-	# Refit (v0.26): no deck to thin and a scrapped starter is gone for good,
-	# so the bot never scraps; the card is just a hard turn with 1 coin.
-	"lay_mines": 3.0, "refit": 0.5, "smoke_screen": 3.5, "intercepted_signals": 1.5,
-	"change_orders": 2.0, "feint": 2.5,
+	"lay_mines": 3.0, "smoke_screen": 3.5, "change_orders": 2.0, "feint": 2.5,
 	# v0.24 Gunnery cards.
 	"opening_salvo": 5.0,    # hard turn, one side 2, cost 2, coin 1
 	"running_fire": 3.5,     # S2, both sides 1, cost 2
@@ -650,7 +644,7 @@ func _card_value(m, i: int, id: String, held: Dictionary) -> float:
 
 
 ## Boarding Party: expected extra value of its steal, from the market cards
-## the living enemies hold (public holdings; scraps can only lower it).
+## the living enemies hold (public holdings, exact).
 func _steal_bonus(m, i: int) -> float:
 	var hold: Array = m.public_holdings(i)
 	var n := 0
@@ -767,38 +761,9 @@ func answer(m, choice: Dictionary) -> Dictionary:
 	var i: int = int(choice["player"])
 	_cache_cards(m)
 	match str(choice.get("kind", "")):
-		"spy":
-			return _answer_spy(m, i, choice)
 		"replan":
 			return _answer_replan(m, i, choice)
-		"scrap":
-			return _answer_scrap(m, i, choice)
-	return {}
-
-
-func _answer_spy(m, i: int, ch: Dictionary) -> Dictionary:
-	var swaps: Array = ch.get("swap_slots", [])
-	if str(ch.get("stage", "look")) == "look":
-		var targets: Array = ch.get("targets", [])
-		if targets.is_empty() or swaps.is_empty():
-			return {}   # nothing to gain from a look without a swap
-		# The most threatening enemy: the nearest (then the healthiest).
-		var me = m.players[i]
-		var best: int = targets[0]
-		var best_k := INF
-		for t in targets:
-			var q = m.players[int(t)]
-			var k: float = float(Hex.distance(me.pos, q.pos)) * 100.0 - float(q.hull)
-			if k < best_k:
-				best_k = k
-				best = int(t)
-		return {"look": best}
-	if swaps.is_empty() or not ch.has("seen"):
-		return {"swap": []}
-	var opts := [{"swap": []}]
-	for sw in swaps:
-		opts.append({"swap": sw})
-	return opts[_best_option(m, i, opts)]
+	return {}   # rules v0.27: Change Orders (replan) is the only choice
 
 
 func _answer_replan(m, i: int, ch: Dictionary) -> Dictionary:
@@ -814,14 +779,6 @@ func _answer_replan(m, i: int, ch: Dictionary) -> Dictionary:
 	if opts.size() == 1:
 		return {}
 	return opts[_best_option(m, i, opts)]
-
-
-## Refit: always decline. Rules v0.26 have no deck to thin (every card is
-## always in hand, so a weak card costs nothing to hold), a scrapped starter
-## is one of only 6 basic maneuvers lost for good, and a scrapped market card
-## is a free use thrown away.
-func _answer_scrap(_m, _i: int, _ch: Dictionary) -> Dictionary:
-	return {}
 
 
 ## Roll every option out on determinized clones (same clone per option within

@@ -85,7 +85,7 @@ func test_maneuver_end_hex_and_facing() -> bool:
 	var cases := [
 		["bear_to_starboard__gs", Vector2i(0, -1), 1],      # GS: F R
 		["come_about_starboard__hs", Vector2i(1, -1), 1],   # HS: R F
-		["full_steam__s3", Vector2i(0, -3), 0],             # S3: F F F
+		["ramming_speed__s3", Vector2i(0, -3), 0],          # S3: F F F (alone: no ram)
 		["hard_to_port__hp2", Vector2i(-2, 0), 5],          # HP2: L F F
 		["hard_to_starboard__hs2", Vector2i(2, -2), 1],     # HS2: R F F
 		["wheel_over__sp", Vector2i.ZERO, 4],               # SP: L L

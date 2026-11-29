@@ -5,7 +5,7 @@ extends PanelContainer
 ## doing now, and which tick slots hold a card. Rules v0.26: every card a
 ## player owns is in the hand, which is hidden; the strip shows "Hand N"
 ## (hand_size) and a "Known N" chip whose tooltip lists the cards that player
-## is publicly known to own (known_cards, unknown_removed). Never hand ids.
+## is publicly known to own (known_cards). Never hand ids.
 ## Fed only PUBLIC data: one entry of m.player_view(-1)["players"] plus a few
 ## flags the HUD works out from the controller (see update_from()).
 ## Use via: const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
@@ -13,6 +13,7 @@ extends PanelContainer
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const PipRow = preload("res://scripts/ui/hud/pip_row.gd")
 const PlayerState = preload("res://scripts/core/player_state.gd")
+const HandOrder = preload("res://scripts/ui/common/hand_order.gd")
 
 const SMALL := 16
 const NORMAL := 19
@@ -205,39 +206,45 @@ static func known_count(p: Dictionary) -> int:
 
 
 ## Tooltip text for a player-view entry's PUBLIC known cards: every card the
-## player may still own (starters, buys, steals, less played market cards),
-## market cards first, then starters, each sorted by name. unknown_removed > 0:
-## that many of them were scrapped (Refit) and nobody else knows which.
+## player may still own (starters, buys, steals, less played market cards).
+## Hand order (v0.27, HandOrder): starters first in starter order, then market
+## cards sorted by name; port / starboard copies share a name and one line.
 static func known_cards_text(p: Dictionary, db) -> String:
 	var known = p.get("known_cards", {})
 	var who := str(p.get("color", "?"))
 	if not bool(p.get("alive", true)):
 		return "%s has sunk." % who
 	var lines := PackedStringArray()
-	lines.append("%s's known cards (public: starters, buys and steals,\nless market cards played). Hand: %d cards." % [who, int(p.get("hand_size", 0))])
-	# Grouped by name: port / starboard copies have different ids, same name.
-	var market := {}
-	var starters := {}
+	lines.append("%s's known cards (public: starters, buys and steals,
+less market cards played). Hand: %d cards." % [who, int(p.get("hand_size", 0))])
+	var ids: Array = []
 	if known is Dictionary:
 		for id in known:
-			var nm := str(id)
-			if db != null and db.has_card(str(id)):
-				nm = str(db.get_card(str(id)).get("name", id))
-			var group: Dictionary = starters if db != null and db.has_card(str(id)) and not db.is_market_card(str(id)) else market
-			group[nm] = int(group.get(nm, 0)) + int(known[id])
-	for pair in [["Market cards:", market], ["Starters:", starters]]:
-		var names: Array = pair[1].keys()
-		if names.is_empty():
-			continue
-		names.sort()
-		lines.append(pair[0])
-		for nm in names:
-			var n: int = pair[1][nm]
-			lines.append("  %s%s" % [nm, "  x%d" % n if n > 1 else ""])
-	var unk := int(p.get("unknown_removed", 0))
-	if unk > 0:
-		lines.append("+%d unknown: %d of these were scrapped (Refit); which is hidden." % [unk, unk])
-	return "\n".join(lines)
+			for _n in range(int(known[id])):
+				ids.append(str(id))
+	ids = HandOrder.sorted(ids, db)
+	# Grouped by name in that order: [[name, count, is_starter], ...].
+	var groups: Array = []
+	for id in ids:
+		var nm: String = id
+		if db != null and db.has_card(id):
+			nm = str(db.get_card(id).get("name", id))
+		var starter: bool = db != null and db.has_card(id) and not db.is_market_card(id)
+		if not groups.is_empty() and groups[-1][0] == nm and groups[-1][2] == starter:
+			groups[-1][1] += 1
+		else:
+			groups.append([nm, 1, starter])
+	for pair in [["Starters:", true], ["Market cards:", false]]:
+		var head := false
+		for g in groups:
+			if g[2] != pair[1]:
+				continue
+			if not head:
+				lines.append(pair[0])
+				head = true
+			lines.append("  %s%s" % [g[0], "  x%d" % g[1] if g[1] > 1 else ""])
+	return "
+".join(lines)
 
 
 ## [text, bg, fg, tooltip] for each public status of a player-view entry.

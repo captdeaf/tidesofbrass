@@ -57,19 +57,15 @@ def parse_action(card):
         return {"type": "head_of_steam", "extra": 1}
     if low == "ride the current":
         return {"type": "slingshot", "distance": 4}
-    if low == "spy":
-        return {"type": "spy"}
     if low == "re-plan":
         return {"type": "replan"}
-    if low == "scrap":
-        return {"type": "scrap"}
     if a == "":
         return {"type": "none"}
     raise ValueError(f"Unparsed action on {name}: {a!r}")
 
 
 def export_cards():
-    out = {"version": "0.26", "maneuvers": {}, "starter": [], "market": []}
+    out = {"version": "0.27", "maneuvers": {}, "starter": [], "market": []}
     for code, (label, steps) in C.MANEUVERS.items():
         out["maneuvers"][code] = {"label": label, "steps": steps}
     # Individual images are sliced from the sheets in the same order as expand().

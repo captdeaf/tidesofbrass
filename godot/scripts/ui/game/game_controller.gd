@@ -20,8 +20,6 @@ extends Node
 ##   placement_requested(i)          submit_placement(i, cell, facing) -> ""|error
 ##   plan_requested(i)               submit_plan(i, plan) -> ""|error
 ##   choice_requested(i, choice)     submit_choice(i, answer) -> ""|error
-##                                   (choice.answered == true: a Spy look result
-##                                   to show; answered by choice_acknowledged(i))
 ##   playback_requested(events)      playback_done()          (events already public)
 ##   shopping_requested(i)           buy(i, row) -> ""|error (repeatable), finish_shopping(i)
 ##
@@ -47,11 +45,9 @@ const DEFAULT_BOT := "normal"
 signal handoff_requested(player: int, reason: String)
 signal placement_requested(player: int)
 signal plan_requested(player: int)
-## `choice` is m.choice_for(player): it holds PRIVATE fields (`seen`), show
-## it only after the handoff. Re-emitted for the second step of a Spy
-## (stage "swap"). Also re-emitted once with `answered == true` when a Spy
-## look completed the choice (no swap possible): show `seen`, then call
-## choice_acknowledged(player).
+## `choice` is m.choice_for(player) (rules v0.27: always kind "replan",
+## Change Orders). It holds the player's PRIVATE hand (`cards`): show it only
+## after the handoff.
 signal choice_requested(player: int, choice: Dictionary)
 ## Public events (private_to removed) to animate. Answer with playback_done().
 signal playback_requested(events: Array)
@@ -238,12 +234,6 @@ func playback_done() -> void:
 		_answer()
 
 
-## The player has seen the result of a Spy look that completed the choice.
-func choice_acknowledged(i: int) -> void:
-	if waiting_kind == "choice" and waiting_player == i and m.choice_for(i).get("answered", false):
-		_answer()
-
-
 ## Called by the playback as it shows a public event (damage, sink).
 func report_shown(e: Dictionary) -> void:
 	if not playback_view.is_empty():
@@ -369,17 +359,11 @@ func _resolve_phase() -> void:
 			var i: int = int(c["player"])
 			if is_human(i):
 				await _handoff(i, "choice")
-				# A Spy may need two answers (look, then swap): ask until done.
-				var saw := false
+				# One answer per choice (Change Orders); ask again only if the
+				# panel's answer was refused and the choice is still open.
 				while not m.choice_for(i).is_empty() and not m.choice_for(i).get("answered", false):
 					var choice: Dictionary = m.choice_for(i)
-					saw = saw or not choice.get("seen", {}).is_empty()
 					await _request("choice", i, func(): choice_requested.emit(i, choice))
-				# A look that completed the choice: show what was seen until
-				# the player acknowledges it (before any handoff).
-				var done: Dictionary = m.choice_for(i)
-				if not saw and done.get("kind", "") == "spy" and not done.get("seen", {}).is_empty():
-					await _request("choice", i, func(): choice_requested.emit(i, done))
 			else:
 				await _bot_answer(c)
 		before = m.player_view(-1)
@@ -397,8 +381,7 @@ func _bot_answer(c: Dictionary) -> void:
 		var err: String = m.answer_choice(i, a) if a is Dictionary else "no answer"
 		if err != "":
 			push_warning("bot answer rejected (%s): %s" % [c["kind"], err])
-			if m.answer_choice(i, {}) != "":
-				m.answer_choice(i, {"swap": []})
+			m.answer_choice(i, {})
 
 
 func _market_phase() -> void:

@@ -20,11 +20,10 @@ extends Node
 ##   steal        the stolen card flies from the victim to the boarder
 ##   damage       floating "-N"; "Blocked" when a hit did no damage
 ##   replan_slot  "Changed orders: slot N" over the ship (never the card)
-##   scrapped     "Scrapped a card" over the ship (never the card)
 ##   sink         ship sinks (fades, tilts, ripples) + "Sunk!"
 ##   mine_placed  mine fades in (unarmed, half transparent); mines arm with a
 ##                pulse at the start of the next tick
-##   needs_choice / swap / game_over  banners
+##   needs_choice / game_over  banners
 ## No rules are computed here: everything comes from the events, card data
 ## (CardDB) and Hex.arc_cells.
 ## As each damage / sink is shown, controller.report_shown(e) lets
@@ -65,7 +64,7 @@ const RED := Color(0.95, 0.2, 0.15)
 const ORANGE := Color(1.0, 0.6, 0.15)
 const CURRENT_TINT := Color(0.65, 0.85, 1.0)
 
-const CHOICE_NAMES := {"spy": "Intercepted Signals", "replan": "Change Orders", "scrap": "Refit"}
+const CHOICE_NAMES := {"replan": "Change Orders"}
 
 var controller
 var board_view
@@ -329,21 +328,14 @@ func _play_group(g: Dictionary) -> void:
 	if by.has("mine_placed"):
 		await _sleep(0.45)
 
-	# Choices, swaps, game over
+	# Choices, game over
 	for e in by.get("needs_choice", []):
 		var kind := str(e.get("kind", ""))
 		await _show_banner("%s is choosing: %s" % [_name(int(e["player"])), CHOICE_NAMES.get(kind, kind)], 1.1)
-	for e in by.get("swap", []):
-		await _show_banner("%s swapped two planned cards" % _name(int(e["player"])), 1.1)
 	if by.has("replan_slot"):
 		for e in by["replan_slot"]:
 			_float_text_ship(int(e["player"]), "Changed orders: slot %d" % (int(e.get("slot", 0)) + 1),
 				Color(0.75, 0.85, 1.0), 24, 0.9)
-		await _sleep(1.3)
-	if by.has("scrapped"):
-		# Public: that a card was scrapped, never which one.
-		for e in by["scrapped"]:
-			_float_text_ship(int(e["player"]), "Scrapped a card", Color(0.95, 0.8, 0.55), 24, 0.9)
 		await _sleep(1.3)
 	for e in by.get("game_over", []):
 		await _show_banner(_game_over_text(e), 2.0)

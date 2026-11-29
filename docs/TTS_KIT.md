@@ -14,7 +14,7 @@ Leave "Unique backs" unchecked.
 | Deck | Face image | Back image | Width | Height | Number |
 |---|---|---|---|---|---|
 | Starter (make one per player) | cards/deck_starter_3x2_6cards.png | cards/back_fleet.png | 3 | 2 | 6 |
-| Market | cards/deck_market_9x6_53cards.png | cards/back_fleet.png | 9 | 6 | 53 |
+| Market | cards/deck_market_8x6_48cards.png | cards/back_fleet.png | 8 | 6 | 48 |
 
 Each player's starter deck is one of each of the 6 starter cards. Players have no deck or discard pile of their own: take your 6 starter cards into your hand at setup, and every card you own stays in your hand (bought cards go straight into it). Starter and market cards share one back, so the cards in a hand don't give away what anyone bought.
 

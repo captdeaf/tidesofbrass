@@ -143,8 +143,8 @@ static func resolve_tick(m, tick: int) -> Array:
 				p.status["evade"] = ev
 			"head_of_steam":
 				p.status["head_of_steam"] = int(a["extra"])
-			"spy", "replan", "scrap":
-				# Player choices: nothing happens during Act. Match opens a
+			"replan":
+				# Change Orders: nothing happens during Act. Match opens a
 				# pending choice after the tick (see Match.pending_choices()).
 				pass
 			_:
@@ -577,18 +577,19 @@ static func _push_rams(group: Array, orders: Dictionary, moves: Dictionary, ends
 	return rams
 
 
-## Boarding Party steals (rules v0.26) happen together, from the hands as
+## Boarding Party steals (rules v0.27) happen together, from the hands as
 ## they were before any card moved: a card stolen this tick can't be stolen
 ## again in the same tick. Only market cards in the victim's hand can be taken:
 ## never a starter, never a card on the command mat (played, or face down in
 ## this or a later slot). Victims are handled in seat order; each victim's
-## boarders pick in seat order (clockwise from the lowest seat), each taking a
-## different card chosen with Match.rng from the victim's candidates sorted by
-## id (a fixed order, so replays match). Fewer cards than boarders: later
-## boarders get nothing. Exception: if exactly one card is contested by two or
-## more boarders, it stays with the victim. Each steal is a public `steal`
-## event (the card is revealed). A boarder that sinks this tick still steals
-## (the card then leaves the game with its hand).
+## boarders pick one after another in seat order clockwise starting from the
+## victim (the first boarder clockwise after the victim picks first), each
+## taking a different card chosen with Match.rng from the victim's candidates
+## sorted by id (a fixed order, so replays match), until the victim has none
+## left: later boarders get nothing (one card and two boarders: the first
+## boarder gets it). Each steal is a public `steal` event (the card is
+## revealed). A boarder that sinks this tick still steals (the card then
+## leaves the game with its hand).
 static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 	var thieves := {}   # victim index -> Array of thief indices
 	for s in steals:
@@ -600,11 +601,8 @@ static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 	victims.sort()
 	var taken: Array = []  # [thief, victim, card], in pick order
 	for v in victims:
-		var by: Array = thieves[v]
-		by.sort()
+		var by: Array = boarding_order(m.players.size(), v, thieves[v])
 		var cand := stealable_cards(m, m.players[v], tick)
-		if cand.size() == 1 and by.size() >= 2:
-			continue  # one card, several boarders: it stays
 		for t in by:
 			if cand.is_empty():
 				break
@@ -616,6 +614,15 @@ static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 	for x in taken:
 		m.players[x[0]].hand.append(x[2])
 		events.append({"type": "steal", "tick": tick, "player": x[0], "from": x[1], "card": x[2]})
+
+
+## The order in which boarders pick from victim v (rules v0.27): seat order
+## clockwise starting from the victim, i.e. by (boarder - v) mod n.
+## Player i sits at seat i, and seats run clockwise (see Match.placement_order()).
+static func boarding_order(n: int, v: int, boarders: Array) -> Array:
+	var out: Array = boarders.duplicate()
+	out.sort_custom(func(a, b): return posmod(a - v, n) < posmod(b - v, n))
+	return out
 
 
 ## Market cards Boarding Party could take from player p in this tick: its hand

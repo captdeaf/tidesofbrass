@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 ## to_dict() snapshots. Games are played by random "players" that use their own
 ## RandomNumberGenerator (never m.rng), like RandomBot.
 
+const CardDB = preload("res://scripts/core/card_db.gd")
 const MAPS := ["map1", "map2", "map3", "blank"]
 
 
@@ -23,8 +24,9 @@ func _random_plan(m, i: int, rng: RandomNumberGenerator) -> Array:
 
 ## Plays a random game through the public API, including some refused calls
 ## (which must not reach the lg). Stops after max_turns if nobody has won.
-func _play(n: int, match_seed: int, manual: bool = false, limit: bool = false, max_turns: int = 25):
-	var m = Match.create(n, MAPS[match_seed % MAPS.size()], match_seed, null, manual)
+func _play(n: int, match_seed: int, manual: bool = false, limit: bool = false, max_turns: int = 25,
+		card_db = null):
+	var m = Match.create(n, MAPS[match_seed % MAPS.size()], match_seed, card_db, manual)
 	m.use_turn_limit = limit
 	var rng := RandomNumberGenerator.new()
 	rng.seed = match_seed * 7919 + n
@@ -66,7 +68,7 @@ func _play(n: int, match_seed: int, manual: bool = false, limit: bool = false, m
 						affordable.append(r)
 				if affordable.is_empty() or rng.randi_range(0, 4) == 0:
 					break
-				# Favour choice cards so games exercise Spy, Re-plan and Scrap.
+				# Favour choice cards so games exercise Change Orders.
 				var choosy := []
 				for r in affordable:
 					if m.db.get_card(m.market_row[r])["action"]["type"] in Match.CHOICE_KINDS:
@@ -166,12 +168,12 @@ func test_full_random_games_replay_identically() -> bool:
 			for t in _types(m):
 				seen[t] = true
 			for a in m.actions:
-				if a["type"] == "choice" and a["answer"].keys() == ["look"]:
-					seen["spy_look_only"] = true
+				if a["type"] == "choice" and a["answer"].has("slot"):
+					seen["replan_answer"] = true
 			if m.is_over():
 				seen["game_over"] = true
 	for t in ["config", "start_turn", "plan", "resolve_turn", "choice", "buy", "finish_shopping",
-			"end_turn", "spy_look_only", "game_over"]:
+			"end_turn", "replan_answer", "game_over"]:
 		check(seen.has(t), "random games covered " + t)
 	return true
 
@@ -330,7 +332,7 @@ func test_flow_refused_after_game_over() -> bool:
 ## Replays lg[0 .. k-1], checks the live match, then applies the rest one
 ## action at a time (as netcode would) and compares with the original.
 func _resume(m, lg: Array, k: int, label: String, expect_phase: int = -1) -> void:
-	var r: Dictionary = Match.replay(lg, null, k)
+	var r: Dictionary = Match.replay(lg, m.db, k)
 	check_eq(r["error"], "", label + ": partial replay")
 	var live = r["match"]
 	if live == null:
@@ -346,18 +348,31 @@ func _resume(m, lg: Array, k: int, label: String, expect_phase: int = -1) -> voi
 	check_eq(_diff(m.to_dict(), live.to_dict()), "", label + ": resumed game ends identically")
 
 
+## The default card database with 8 copies of each Change Orders.
+func _replan_heavy_db():
+	var db = CardDB.load_default()
+	for id in ["change_orders__gp", "change_orders__gs"]:
+		db.cards[id]["count"] = 8
+	return db
+
+
 func test_resume_mid_game_from_partial_log() -> bool:
 	var points := {}
 	# The first four games always run; more seeded games are tried only until
 	# every resume point is covered (which seed covers what depends on the rules).
+	# Rules v0.27: Change Orders is the only choice and the market has two, so
+	# two choices in one pause ("between") are rare; the extra games use a
+	# card database with more copies of Change Orders (same version, so its
+	# logs replay with that database).
 	var games: Array = [[3, 1], [3, 2], [6, 3], [6, 4]]
-	for extra in range(5, 25):
+	for extra in range(5, 40):
 		games.append([6, extra])
+	var heavy = _replan_heavy_db()
 	for game in games:
 		if int(game[1]) > 4 and points.has("choosing") and points.has("market") and points.has("between"):
 			break
 		var s: int = game[1]
-		var m = _play(game[0], s, true)
+		var m = _play(game[0], s, true, false, 25, heavy if s > 4 else null)
 		var lg: Array = _json(m.actions)
 		var t: Array = _types(m)
 		_resume(m, lg, 1, "seed %d after config" % s, Match.Phase.PLACEMENT)

@@ -2,13 +2,24 @@ extends "res://tests/test_case.gd"
 
 const CardDB = preload("res://scripts/core/card_db.gd")
 const KNOWN_ACTIONS := ["none", "fire", "board", "ram", "mine", "brace", "evade",
-	"head_of_steam", "slingshot", "spy", "replan", "scrap"]
+	"head_of_steam", "slingshot", "replan"]  # rules v0.27: no spy / scrap
 
 
 func test_deck_sizes() -> bool:
 	var db = CardDB.load_default()
 	check_eq(db.starter_hand().size(), 6, "starter hand size (rules v0.26)")
-	check_eq(db.market_deck().size(), 53, "market deck size")
+	check_eq(db.market_deck().size(), 48, "market deck size (rules v0.27)")
+	return true
+
+
+## Rules v0.27 cut Refit, Intercepted Signals and Full Steam.
+func test_cut_cards_are_gone() -> bool:
+	var db = CardDB.load_default()
+	for id in ["refit__hp", "refit__hs", "intercepted_signals__hp", "intercepted_signals__hs", "full_steam__s3"]:
+		check(not db.has_card(id), "%s is cut" % id)
+	for id in db.cards:
+		var t: String = db.get_card(id)["action"]["type"]
+		check(not (t in ["spy", "scrap"]), "%s has no spy / scrap action" % id)
 	return true
 
 

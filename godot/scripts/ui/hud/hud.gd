@@ -15,7 +15,7 @@ extends Control
 ## updates it, so hulls tick down as the shots land.
 ## Rules v0.26: there are no player decks or discards. A strip shows the hand
 ## size and, on hover over "Known N", that player's public known cards
-## (player_view(-1) known_cards / unknown_removed), never the hand itself.
+## (player_view(-1) known_cards, in hand order), never the hand itself.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
@@ -211,10 +211,6 @@ func _refresh() -> void:
 		var tt := _thinking_text()
 		if tt != "":
 			_phase.text = tt if _phase.text == "" else "%s: %s" % [_phase.text, tt]
-	# Scrapped cards: how many is public (RULES), which ones never.
-	var scrapped := int(v.get("scrapped_count", 0))
-	if scrapped > 0:
-		_phase.text += "\nCards scrapped (Refit): %d" % scrapped
 	var aborted: String = str(controller.get("aborted")) if controller.get("aborted") != null else ""
 	if aborted != "":
 		_phase.text = "Game stopped: %s" % aborted

@@ -71,8 +71,7 @@ MARKET = [
     C('Heavy Gun Starboard', 'Gunnery', 'GS', 'Fire starboard: 3 dmg', '', 0, 1, 3, 1),
     C('Grapeshot', 'Gunnery', 'SP', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
     C('Grapeshot', 'Gunnery', 'SS', 'Fire both sides: 1 dmg', '', 0, 0, 2, 1),
-    # Speed (17)
-    C("Full Steam", "Speed", "S3", "", "", 0, 0, 1, 1),
+    # Speed (16)
     C('Ramming Speed', 'Speed', 'S3', 'Ram: 4 dmg', 'If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.', 0, 1, 3, 1),
     C('Ramming Speed', 'Speed', 'S3', 'Ram: 4 dmg', 'If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.', 0, 1, 3, 1),
     C('Hard to Port', 'Speed', 'HP2', '', '', 0, 0, 1, 1),
@@ -89,16 +88,12 @@ MARKET = [
     C('Wheel Over', 'Speed', 'SS', '', 'Turn 120 degrees without moving.', 0, 1, 1, 1),
     C('Sweeping Turn', 'Speed', 'WP', '', '', 0, 1, 1, 1),
     C('Sweeping Turn', 'Speed', 'WS', '', '', 0, 1, 1, 1),
-    # Engineering (4)
+    # Engineering (2)
     C('Lay Mines', 'Engineering', 'GP', 'Drop a mine: 3 dmg', 'Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.', 0, 1, 2, 1),
     C('Lay Mines', 'Engineering', 'GS', 'Drop a mine: 3 dmg', 'Place a mine in the hex this ship left. It arms next tick and deals 3 damage to the ship that enters it.', 0, 1, 2, 1),
-    C('Refit', 'Engineering', 'HP', 'Scrap', 'Remove one card in your hand from the game.', 0, 1, 2, 1),
-    C('Refit', 'Engineering', 'HS', 'Scrap', 'Remove one card in your hand from the game.', 0, 1, 2, 1),
-    # Deception (8)
+    # Deception (6)
     C('Smoke Screen', 'Deception', 'GP', 'Smoke', 'Attacks on this ship deal 1 less damage this tick and next tick.', 0, 1, 2, 1),
     C('Smoke Screen', 'Deception', 'GS', 'Smoke', 'Attacks on this ship deal 1 less damage this tick and next tick.', 0, 1, 2, 1),
-    C('Intercepted Signals', 'Deception', 'HP', 'Spy', "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.", 0, 1, 2, 1),
-    C('Intercepted Signals', 'Deception', 'HS', 'Spy', "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.", 0, 1, 2, 1),
     C('Change Orders', 'Deception', 'GP', 'Re-plan', 'After this reveal, you may replace one of your later face-down cards with a card from your hand.', 0, 1, 3, 1),
     C('Change Orders', 'Deception', 'GS', 'Re-plan', 'After this reveal, you may replace one of your later face-down cards with a card from your hand.', 0, 1, 3, 1),
     C('Feint', 'Deception', 'REV', 'Brace', 'This ship takes half damage this tick (round down).', 0, 1, 1, 1),
@@ -137,8 +132,9 @@ def expand(cards):
     return out
 
 
-# TTS sheet for the market deck: 9 columns, as many rows as needed (max 10 columns for TTS).
-MARKET_COLS = 9
+# TTS sheet for the market deck: 8 columns, as many rows as needed (max 10 columns for TTS).
+# 48 cards -> 8x6, a full grid.
+MARKET_COLS = 8
 MARKET_COUNT = len(expand(MARKET))
 MARKET_ROWS = -(-MARKET_COUNT // MARKET_COLS)
 MARKET_SHEET = f"deck_market_{MARKET_COLS}x{MARKET_ROWS}_{MARKET_COUNT}cards.png"

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b7mcrjvaolnwl"
-path="res://.godot/imported/refit__hs.png-5ce18e5db870ccae08c39d798dcf148b.ctex"
+uid="uid://c05io4vv4pmnp"
+path="res://.godot/imported/deck_market_8x6_48cards.png-9bcde15d0efe0934be23b18de02549b4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/market/refit__hs.png"
-dest_files=["res://.godot/imported/refit__hs.png-5ce18e5db870ccae08c39d798dcf148b.ctex"]
+source_file="res://assets/cards/deck_market_8x6_48cards.png"
+dest_files=["res://.godot/imported/deck_market_8x6_48cards.png-9bcde15d0efe0934be23b18de02549b4.ctex"]
 
 [params]
 

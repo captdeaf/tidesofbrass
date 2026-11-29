@@ -116,13 +116,8 @@ func describe(e: Dictionary) -> String:
 			return "    %s boards %s and takes %s" % [_pn(e["player"]), _pn(e["from"]), _card(e.get("card", "?"))]
 		"needs_choice":
 			return "    %s must choose (%s)" % [_pn(e["player"]), _card(e.get("card", e.get("kind", "")))]
-		"swap":
-			return "    %s's planned cards were swapped" % _pn(e["player"])
 		"replan_slot":
 			return "    %s changed orders: slot %d" % [_pn(e["player"]), int(e.get("slot", 0)) + 1]
-		"scrapped":
-			# Public: that a card was scrapped, never which one.
-			return "    %s scrapped a card" % _pn(e["player"])
 		"sink":
 			return "[b]%s's Flagship sinks![/b]" % _pn(e["player"])
 		"place":

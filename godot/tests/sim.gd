@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless balance simulator. Plays many bot-vs-bot games and prints a JSON
 ## summary: game length, seat win rates, how often each card is bought.
-##   godot --headless --path godot -s res://tests/sim.gd -- games=200 players=2 map=map1 seed=1
+##   godot --headless --path godot -s res://tests/sim.gd -- games=10 players=2 map=map1 seed=1
 ## Options:
 ##   bots=hard,random   bot kind per seat (Bots.KINDS), cycled across seats.
 ##                      Without bots= the old RandomBot path runs unchanged
@@ -22,7 +22,7 @@ const HeuristicBot = preload("res://scripts/ai/heuristic_bot.gd")
 
 
 func _init() -> void:
-	var opts := {"games": 100, "players": 2, "map": "map1", "seed": 1, "turns": 40,
+	var opts := {"games": 10, "players": 2, "map": "map1", "seed": 1, "turns": 40,
 		"bots": "", "seat_rotate": 0, "manual": 0, "turn_limit": 0}
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.split("=", true, 1)
@@ -88,7 +88,7 @@ func _run_legacy(opts: Dictionary) -> void:
 			unfinished += 1
 		for e in m.history:
 			if e["type"] == "choice":
-				# One completed choice per event (a two-stage Spy counts once).
+				# One completed choice per event.
 				var k: String = str(e["kind"])
 				choices[k] = int(choices.get(k, 0)) + 1
 			elif e["type"] == "buy":
@@ -195,14 +195,11 @@ func _run_bots(opts: Dictionary) -> void:
 					break
 				for c in m.pending_choices():
 					var i: int = c["player"]
-					for _ask in range(2):
-						var ch: Dictionary = m.choice_for(i)
-						if ch.is_empty() or ch["answered"]:
-							break
-						if m.answer_choice(i, bots[i].answer(m, ch)) != "":
-							answer_errors += 1
-							m.answer_choice(i, {})
-					if not m.choice_for(i).is_empty() and not m.choice_for(i)["answered"]:
+					var ch: Dictionary = m.choice_for(i)
+					if ch.is_empty() or ch["answered"]:
+						continue
+					if m.answer_choice(i, bots[i].answer(m, ch)) != "":
+						answer_errors += 1
 						m.answer_choice(i, {})
 				m.resolve_turn()
 			if m.is_choosing() or m.is_over():

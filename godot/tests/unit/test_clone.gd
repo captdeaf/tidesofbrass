@@ -6,9 +6,9 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 
 const MAPS := ["map1", "map2", "map3", "blank"]
 const BOARD := "boarding_party__gp"
-const SPY := "intercepted_signals__hp"
-const SCRAP := "refit__hp"
-const MARKET_CARD := "full_steam__s3"
+const REPLAN := "change_orders__gp"
+const REPLAN_2 := "change_orders__gs"
+const MARKET_CARD := "hard_to_port__hp2"
 const A := "heave_to__hold"
 const B := "full_ahead__s2"
 const C := "bear_to_port__gp"
@@ -39,17 +39,11 @@ func _all_plans(m, rng: RandomNumberGenerator) -> Array:
 
 
 ## Answer every open choice like simulate_turn() does with `answer`: sorted by
-## player, a Spy asked up to twice, an error falls back to a decline.
+## player, asked once, an error falls back to a decline.
 func _answer_all(m, answer: Callable) -> void:
 	for c in m.pending_choices():
 		var i: int = c["player"]
-		for _ask in range(2):
-			var ch: Dictionary = m.choice_for(i)
-			if ch["answered"]:
-				break
-			if m.answer_choice(i, answer.call(m, ch)) != "":
-				m.answer_choice(i, {})
-		if not m.choice_for(i)["answered"]:
+		if m.answer_choice(i, answer.call(m, m.choice_for(i))) != "":
 			m.answer_choice(i, {})
 
 
@@ -87,7 +81,7 @@ func _shop(m, rng: RandomNumberGenerator) -> void:
 				var card: Dictionary = m.db.get_card(m.market_row[r])
 				if int(card["cost"]) <= m.players[i].coin:
 					affordable.append(r)
-					if card["action"]["type"] in ["spy", "replan", "scrap", "board"]:
+					if card["action"]["type"] in ["replan", "board"]:
 						interesting.append(r)
 			if affordable.is_empty():
 				break
@@ -143,7 +137,7 @@ func _sub(ms: Dictionary, arr: Array) -> Dictionary:
 
 ## Every card id the match knows about, as a multiset (for conservation).
 func _all_market_cards(m) -> Dictionary:
-	var all: Array = m.market_deck + m.market_row + m.market_discard + m.scrapped
+	var all: Array = m.market_deck + m.market_row + m.market_discard
 	for p in m.players:
 		all += p.hand + p.played
 	var out := {}
@@ -231,7 +225,6 @@ func test_mutating_clone_leaves_original_unchanged() -> bool:
 		c.market_row.clear()
 		c.market_deck.append("q")
 		c.market_discard.append("r")
-		c.scrapped.append("s")
 		c.mines[Vector2i(0, 0)] = {"armed": true, "damage": 99}
 		for cell in c.mines:
 			c.mines[cell]["damage"] = 77
@@ -252,28 +245,6 @@ func test_mutating_clone_leaves_original_unchanged() -> bool:
 	return true
 
 
-func test_clone_with_mines_and_choices_is_deep() -> bool:
-	var m = Match.create(2, "blank", 3)
-	m.place(0, Vector2i(-4, 2), 0)
-	m.place(1, Vector2i(4, -2), 0)
-	m.start_turn()
-	m.mines[Vector2i(1, 1)] = {"armed": false, "damage": 3}
-	m.players[0].hand = [SPY, A, B, C, D]
-	m.market_row.erase(SPY)
-	m.market_deck.erase(SPY)
-	check_eq(m.submit_plan(0, [SPY, A, B]), "", "plan 0")
-	check_eq(m.submit_plan(1, m.players[1].hand.slice(0, 3)), "", "plan 1")
-	m.resolve_turn()
-	check(m.is_choosing(), "spy choice open")
-	var before: Dictionary = m.to_dict()
-	var c = m.clone()
-	check_eq(c.answer_choice(0, {"look": 1}), "", "clone answers")
-	c.mines[Vector2i(1, 1)]["armed"] = true
-	check_eq(m.to_dict(), before, "original choice and mines untouched")
-	check(not m.choice_for(0)["seen"].size() > 0, "original has not looked")
-	return true
-
-
 # ---------------------------------------------------------------- holdings
 
 func test_holdings_track_buys() -> bool:
@@ -281,7 +252,7 @@ func test_holdings_track_buys() -> bool:
 	m.start_turn()
 	var start: Array = m.public_holdings(1)
 	check_eq(start[0]["known_cards"], _ms(m.db.starter_hand()), "starts with the 6 starters")
-	check_eq(start[0]["unknown_removed"], 0, "nothing scrapped")
+	check(not start[0].has("unknown_removed"), "no unknown_removed (rules v0.27: nothing is secret)")
 	check_eq(start[0]["hidden_count"], 6, "all 6 in the hidden hand")
 	m.submit_plan(0, ["", "", ""])
 	m.submit_plan(1, ["", "", ""])
@@ -360,36 +331,6 @@ func test_holdings_track_steals() -> bool:
 	return true
 
 
-func test_holdings_track_scraps() -> bool:
-	var m = Match.create(2, "blank", 5)
-	m.place(0, Vector2i(-4, 2), 0)
-	m.place(1, Vector2i(4, -2), 0)
-	m.start_turn()
-	m.market_row.erase(SCRAP)
-	m.market_deck.erase(SCRAP)
-	m.players[0].hand = [SCRAP, A, B, C, D]
-	var base: Dictionary = m.public_holdings(1)[0]["known_cards"].duplicate()
-	m.submit_plan(0, [SCRAP, "", ""])
-	m.submit_plan(1, ["", "", ""])
-	m.resolve_turn()
-	check_eq(m.answer_choice(0, {"card": C}), "", "scrap C")
-	m.resolve_turn()
-	var seen_by_1: Dictionary = m.public_holdings(1)[0]
-	check_eq(seen_by_1["known_cards"], base, "the enemy can't tell which card went")
-	check_eq(seen_by_1["unknown_removed"], 1, "but knows one did")
-	check(seen_by_1["hidden"].has(C), "C is still a candidate for the enemy")
-	check_eq(seen_by_1["hidden_count"], 3, "A, B, D in hand")
-	var own: Dictionary = m.public_holdings(0)[0]
-	var want: Dictionary = base.duplicate()
-	Match._take(want, C)
-	check_eq(own["known_cards"], want, "the scrapper knows exactly")
-	check_eq(own["unknown_removed"], 0, "nothing unknown to itself")
-	check_eq(own["scrapped"], [C], "own scraps listed")
-	check_eq(m.scrapped_by, [0], "scrap owner recorded")
-	check_eq(m.public_holdings(-1)[0]["unknown_removed"], 1, "spectator: unknown too")
-	return true
-
-
 func test_holdings_add_up_in_random_games() -> bool:
 	for n in [2, 4, 6]:
 		for s in range(1, 9):
@@ -400,13 +341,13 @@ func test_holdings_add_up_in_random_games() -> bool:
 					var total := 0
 					for id in h["hidden"]:
 						total += int(h["hidden"][id])
-					check_eq(total, int(h["hidden_count"]) + int(h["unknown_removed"]),
-						"n%d s%d v%d p%d: candidates = hidden + unknown scraps" % [n, s, viewer, h["player"]])
+					check_eq(total, int(h["hidden_count"]),
+						"n%d s%d v%d p%d: candidates = the hand" % [n, s, viewer, h["player"]])
 					var size_sum: int = h["hand_size"] + h["played"].size()
 					var known := 0
 					for id in h["known_cards"]:
 						known += int(h["known_cards"][id])
-					check_eq(known - int(h["unknown_removed"]), size_sum, "holdings match card counts")
+					check_eq(known, size_sum, "holdings match card counts")
 					check_eq(h["hidden_count"], h["hand_size"], "hidden = the hand")
 					check_eq(h["hand_size"], m.players[h["player"]].hand.size(), "hand size is real")
 	return true
@@ -423,7 +364,7 @@ func test_clone_for_redeals_opponent_hand_consistently() -> bool:
 		var c = m.clone_for(0, rng)
 		var q = c.players[1]
 		check_eq(q.hand.size(), 6, "hand size kept")
-		# No scraps yet: public info pins the hand down (the 6 starters).
+		# Public info pins the hand down (here the 6 starters).
 		check_eq(_ms(q.hand), _ms(m.db.starter_hand()), "only starter cards")
 		check_eq(q.plan, ["", "", ""], "enemy plan not submitted")
 		check_eq(c.players[0].hand, m.players[0].hand, "viewer's hand exact")
@@ -431,7 +372,6 @@ func test_clone_for_redeals_opponent_hand_consistently() -> bool:
 
 
 func test_clone_for_respects_holdings_in_random_games() -> bool:
-	var scrap_cases := 0
 	for n in [2, 3, 6]:
 		for s in range(1, 9):
 			var m = _game(n, s, 5)
@@ -463,93 +403,12 @@ func test_clone_for_respects_holdings_in_random_games() -> bool:
 							check_eq(p.hand, o.hand, "own hand exact")
 							check_eq(p.plan, o.plan, "own plan exact")
 							continue
-						# The redealt hand comes from the candidates.
-						var hidden_now: Array = p.hand
-						var cand: Dictionary = h["hidden"].duplicate()
-						for id in hidden_now:
-							check(Match._take(cand, id), "n%d s%d: %s is a candidate" % [n, s, id])
-						var left := 0
-						for id in cand:
-							left += int(cand[id])
-						check_eq(left, int(h["unknown_removed"]), "exactly the unknown scraps are left out")
-						if int(h["unknown_removed"]) > 0:
-							scrap_cases += 1
+						# Rules v0.27: holdings are public, so the redealt hand
+						# holds exactly the real cards (order aside).
+						check_eq(_ms(p.hand), h["hidden"], "n%d s%d: hand = public holdings" % [n, s])
+						check_eq(_ms(p.hand), _ms(o.hand), "n%d s%d: hand = the real cards" % [n, s])
 						check_eq(p.plan, ["", "", ""], "enemy plans empty while planning")
 			check_eq(m.to_dict(), before, "n%d s%d: original unchanged (rng included)" % [n, s])
-	check(scrap_cases > 0, "covers secret scraps (%d)" % scrap_cases)
-	return true
-
-
-func test_clone_for_hides_rng_and_secret_scraps() -> bool:
-	var m = Match.create(2, "blank", 5)
-	m.place(0, Vector2i(-4, 2), 0)
-	m.place(1, Vector2i(4, -2), 0)
-	m.start_turn()
-	m.market_row.erase(SCRAP)
-	m.market_deck.erase(SCRAP)
-	m.players[0].hand = [SCRAP, A, B, C, D]
-	m.submit_plan(0, [SCRAP, "", ""])
-	m.submit_plan(1, ["", "", ""])
-	m.resolve_turn()
-	m.answer_choice(0, {"card": C})
-	m.resolve_turn()
-	var rng_state: int = m.rng.state
-	var scraps := {}
-	for s in range(30):
-		var rng := RandomNumberGenerator.new()
-		rng.seed = s
-		var c = m.clone_for(1, rng)
-		check(c.rng.state != m.rng.state or c.rng.seed != m.rng.seed, "clone rng reseeded")
-		check(c.actions.is_empty() and c.history.is_empty(), "no log, no private events")
-		check_eq(c.scrapped.size(), 1, "one scrap")
-		scraps[c.scrapped[0]] = true
-		var q = c.players[0]
-		check_eq(q.hand.size(), m.players[0].hand.size(), "hand size")
-		var own = m.clone_for(0, rng)
-		check_eq(own.scrapped, [C], "the scrapper's own clone keeps the real scrap")
-	check_eq(m.rng.state, rng_state, "original rng not advanced")
-	check(scraps.size() >= 2, "the sampled scrap varies (%s)" % str(scraps.keys()))
-	return true
-
-
-func test_clone_for_while_choosing_keeps_spy_look() -> bool:
-	var m = Match.create(2, "blank", 4)
-	m.place(0, Vector2i(-4, 2), 0)
-	m.place(1, Vector2i(4, -2), 0)
-	m.start_turn()
-	m.market_row.erase(SPY)
-	m.market_deck.erase(SPY)
-	m.market_row.erase(SCRAP)
-	m.market_deck.erase(SCRAP)
-	m.players[0].hand = [SPY, A, B, C, D]
-	m.players[1].hand = [SCRAP, A, B, C, E]
-	m.submit_plan(0, [SPY, A, B])
-	m.submit_plan(1, [SCRAP, E, C])
-	m.resolve_turn()
-	check(m.is_choosing(), "choices open")
-	check_eq(m.answer_choice(0, {"look": 1}), "", "look")
-	check_eq(m.answer_choice(1, {"card": A}), "", "enemy scraps (hidden from 0)")
-	for s in range(20):
-		var rng := RandomNumberGenerator.new()
-		rng.seed = s
-		var c = m.clone_for(0, rng)
-		check_eq(c.players[1].plan[0], SCRAP, "revealed slot stays")
-		check_eq(c.players[1].plan[1], E, "the card the spy saw stays in its slot")
-		check(c.players[1].plan[2] != "" and c.players[1].plan[2] in c.players[1].hand,
-			"filled later slot gets a hand card")
-		check(E in c.players[1].hand, "seen card is in the hand")
-		var ch1: Dictionary = c.choice_for(1)
-		check(not ch1["answered"] and ch1["answer"].is_empty(), "enemy answer hidden")
-		check_eq(_ms(ch1["cards"]), _ms(c._free_hand_cards(c.players[1], 0)), "choice cards from redealt hand")
-		check_eq(c.choice_for(0), m.choice_for(0), "own choice kept")
-		var c1 = m.clone_for(1, rng)
-		var ch0: Dictionary = c1.choice_for(0)
-		check(ch0["seen"].is_empty() and ch0["stage"] == "look" and not ch0["answered"], "spy look hidden")
-		check(c1.players[0].plan[1] in c1.players[0].hand and c1.players[0].plan[2] in c1.players[0].hand,
-			"enemy later slots hold cards of the redealt hand")
-		check(c1.players[0].plan[1] != c1.players[0].plan[2] or c1.players[0].hand.count(c1.players[0].plan[1]) > 1,
-			"distinct hand cards")
-		check_eq(c1.choice_for(1), m.choice_for(1), "own answered choice kept")
 	return true
 
 
@@ -623,45 +482,179 @@ func test_simulate_turn_summary_and_errors() -> bool:
 	return true
 
 
-## Rules v0.26: the only hidden cards are other players' hands, and the only
-## thing public info can't pin down is which card a Refit scrapped. The clone
-## must sample that, never copy the real hand: over many rngs the enemy's
-## redealt hand sometimes holds the card it really scrapped and sometimes
-## lacks a card it really holds.
-func test_clone_for_never_exposes_real_hidden_hand() -> bool:
-	var m = Match.create(2, "blank", 5)
+func test_clone_with_mines_and_choices_is_deep() -> bool:
+	var m = Match.create(2, "blank", 3)
 	m.place(0, Vector2i(-4, 2), 0)
 	m.place(1, Vector2i(4, -2), 0)
 	m.start_turn()
-	for id in [SCRAP, MARKET_CARD, BOARD]:
+	m.mines[Vector2i(1, 1)] = {"armed": false, "damage": 3}
+	m.players[0].hand = [REPLAN, A, B, C, D]
+	m.market_row.erase(REPLAN)
+	m.market_deck.erase(REPLAN)
+	check_eq(m.submit_plan(0, [REPLAN, A, B]), "", "plan 0")
+	check_eq(m.submit_plan(1, m.players[1].hand.slice(0, 3)), "", "plan 1")
+	m.resolve_turn()
+	check(m.is_choosing(), "Change Orders choice open")
+	var before: Dictionary = m.to_dict()
+	var c = m.clone()
+	check_eq(c.answer_choice(0, {"slot": 1, "card": C}), "", "clone answers")
+	c.mines[Vector2i(1, 1)]["armed"] = true
+	check_eq(m.to_dict(), before, "original choice and mines untouched")
+	check(not m.choice_for(0)["answered"], "original has not answered")
+	return true
+
+
+func test_clone_for_hides_rng() -> bool:
+	var m = _game(2, 5, 2)
+	var rng_state: int = m.rng.state
+	for s in range(30):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		var c = m.clone_for(1, rng)
+		check(c.rng.state != m.rng.state or c.rng.seed != m.rng.seed, "clone rng reseeded")
+		check(c.actions.is_empty() and c.history.is_empty(), "no log, no private events")
+		check_eq(c.players[0].hand.size(), m.players[0].hand.size(), "hand size")
+	check_eq(m.rng.state, rng_state, "original rng not advanced")
+	return true
+
+
+## While choosing: revealed slots stay, later filled slots get cards of the
+## enemy's hand, the enemy's answer is hidden (reset to unanswered) and the
+## viewer's own choice is kept.
+func test_clone_for_while_choosing_hides_answers() -> bool:
+	var m = Match.create(2, "blank", 4)
+	m.place(0, Vector2i(-4, 2), 0)
+	m.place(1, Vector2i(4, -2), 0)
+	m.start_turn()
+	for id in [REPLAN, REPLAN_2]:
 		m.market_row.erase(id)
 		m.market_deck.erase(id)
-	m.players[1].hand = [SCRAP, MARKET_CARD, BOARD, A, B]
-	m.submit_plan(0, ["", "", ""])
-	m.submit_plan(1, [SCRAP, "", ""])
+	m.players[0].hand = [REPLAN, A, B, C, D]
+	m.players[1].hand = [REPLAN_2, A, B, C, E]
+	m.submit_plan(0, [REPLAN, A, B])
+	m.submit_plan(1, [REPLAN_2, E, C])
 	m.resolve_turn()
-	check_eq(m.answer_choice(1, {"card": MARKET_CARD}), "", "p1 scraps a market card in secret")
-	m.resolve_turn()
-	var real: Array = m.players[1].hand.duplicate()
-	check_eq(_ms(real), _ms([BOARD, A, B]), "real hand")
-	var with_scrapped := 0
-	var missing_real := 0
-	for s in range(40):
+	check(m.is_choosing(), "choices open")
+	check_eq(m.answer_choice(0, {"slot": 2, "card": C}), "", "p0 answers")
+	check_eq(m.answer_choice(1, {"slot": 1, "card": A}), "", "p1 answers (hidden from 0)")
+	for s in range(20):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = s
 		var c = m.clone_for(0, rng)
 		var q = c.players[1]
-		check_eq(q.hand.size(), 3, "hand size kept")
-		for id in q.hand:
-			check(id in [MARKET_CARD, BOARD, A, B], "%s is a public candidate" % id)
-		if MARKET_CARD in q.hand:
-			with_scrapped += 1
-		for id in real:
-			if not (id in q.hand):
-				missing_real += 1
-				break
-	check(with_scrapped > 0, "the clone sometimes holds the card really scrapped (%d / 40)" % with_scrapped)
-	check(missing_real > 0, "the clone sometimes lacks a card really held (%d / 40)" % missing_real)
-	var own = m.clone_for(1, RandomNumberGenerator.new())
-	check_eq(own.players[1].hand, real, "the owner's own clone is exact")
+		check_eq(q.plan[0], REPLAN_2, "revealed slot stays")
+		check(q.plan[1] != "" and q.plan[1] in q.hand, "filled later slot gets a hand card")
+		check(q.plan[2] != "" and q.plan[2] in q.hand, "filled later slot gets a hand card")
+		check(q.plan[1] != q.plan[2], "distinct hand cards")
+		check_eq(_ms(q.hand), _ms(m.players[1].hand), "hand is exactly the real cards")
+		var ch1: Dictionary = c.choice_for(1)
+		check(not ch1["answered"] and ch1["answer"].is_empty(), "enemy answer hidden")
+		check_eq(_ms(ch1["cards"]), _ms(c._free_hand_cards(q, 0)), "choice cards from the clone's plan")
+		check_eq(c.choice_for(0), m.choice_for(0), "own choice kept")
+		check_eq(c.players[0].plan, m.players[0].plan, "own plan kept")
+	return true
+
+
+## Rules v0.27: no secret scraps, so the clone's enemy hand holds exactly the
+## real cards; only its order (and unrevealed plans) is hidden.
+func test_clone_for_enemy_hand_is_exact_but_reshuffled() -> bool:
+	var m = _game(3, 4, 3)
+	check(not m.is_over(), "game still running")
+	var orders := {}
+	for s in range(30):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		var c = m.clone_for(0, rng)
+		for j in [1, 2]:
+			check_eq(_ms(c.players[j].hand), _ms(m.players[j].hand), "p%d: exact cards" % j)
+		orders[str(c.players[1].hand)] = true
+		check_eq(c.players[0].hand, m.players[0].hand, "own hand exact")
+	check(orders.size() >= 2, "the enemy hand order is resampled (%d orders)" % orders.size())
+	return true
+
+
+## Rules v0.27: every holding is public. Through whole games (steals, buys,
+## plays, clean-up, sinking), public_holdings(viewer) and player_view(viewer)
+## give every player's exact cards: known_cards = hand + played and hidden =
+## the hand, for every viewer, at every step.
+func test_known_cards_exact_through_full_games() -> bool:
+	var checks := 0
+	var steals := 0
+	for n in [2, 4, 6]:
+		for s in range(1, 4):
+			var m = Match.create(n, MAPS[s % MAPS.size()], s)
+			var rng := RandomNumberGenerator.new()
+			rng.seed = s * 7919 + n
+			var answer := _answerer(s)
+			for _t in range(40):
+				if m.is_over():
+					break
+				m.start_turn()
+				checks += _check_known_exact(m, "n%d s%d t%d planning" % [n, s, m.turn])
+				for p in m.alive_players():
+					m.submit_plan(p.index, _random_plan(m, p.index, rng))
+				m.resolve_turn()
+				var guard := 0
+				while m.is_choosing() and guard < 10:
+					guard += 1
+					checks += _check_known_exact(m, "n%d s%d t%d choosing" % [n, s, m.turn])
+					_answer_all(m, answer)
+					m.resolve_turn()
+				checks += _check_known_exact(m, "n%d s%d t%d resolved" % [n, s, m.turn])
+				if m.is_over():
+					break
+				_shop(m, rng)
+				checks += _check_known_exact(m, "n%d s%d t%d shopped" % [n, s, m.turn])
+				m.end_turn()
+				checks += _check_known_exact(m, "n%d s%d t%d cleaned up" % [n, s, m.turn])
+			for e in m.history:
+				if e["type"] == "steal":
+					steals += 1
+	check(checks > 100, "many checkpoints (%d)" % checks)
+	check(steals > 0, "the games included Boarding Party steals (%d)" % steals)
+	return true
+
+
+## Checks known_cards / hidden against the real cards for every viewer.
+## Returns 1 (a checkpoint count).
+func _check_known_exact(m, label: String) -> int:
+	for viewer in range(-1, m.players.size()):
+		var hs: Array = m.public_holdings(viewer)
+		var view: Dictionary = m.player_view(viewer)
+		for p in m.players:
+			var h: Dictionary = hs[p.index]
+			var real := _ms(p.hand + p.played)
+			check_eq(h["known_cards"], real, "%s v%d p%d: known_cards = hand + played" % [label, viewer, p.index])
+			check_eq(h["hidden"], _ms(p.hand), "%s v%d p%d: hidden = the hand" % [label, viewer, p.index])
+			check_eq(view["players"][p.index]["known_cards"], real, "%s v%d p%d: player_view known_cards" % [label, viewer, p.index])
+			check(not h.has("unknown_removed") and not view["players"][p.index].has("unknown_removed"),
+				"no unknown_removed")
+	return 1
+
+
+## clone_for() must not leak the real market deck order (or enemy hand
+## order): two matches that differ only in those orders give identical
+## clones for the same viewer and the same rng seed.
+func test_clone_for_hides_market_deck_and_hand_order() -> bool:
+	for n in [2, 3]:
+		var a = _game(n, 6, 2)
+		check(not a.is_over(), "game still running")
+		var b = a.clone()
+		b.market_deck.reverse()
+		check(a.market_deck != b.market_deck, "real deck orders differ")
+		for j in range(1, n):
+			b.players[j].hand.reverse()
+		for viewer in range(n):
+			var ra := RandomNumberGenerator.new()
+			ra.seed = 77 + viewer
+			var rb := RandomNumberGenerator.new()
+			rb.seed = 77 + viewer
+			var ca = a.clone_for(viewer, ra)
+			var cb = b.clone_for(viewer, rb)
+			check_eq(ca.market_deck, cb.market_deck, "n%d v%d: same clone deck order" % [n, viewer])
+			for j in range(n):
+				if j != viewer:
+					check_eq(ca.players[j].hand, cb.players[j].hand, "n%d v%d: same hand order for p%d" % [n, viewer, j])
+					check_eq(ca.players[j].plan, cb.players[j].plan, "n%d v%d: same plan for p%d" % [n, viewer, j])
+			check_eq(str(ca.rng.state), str(cb.rng.state), "n%d v%d: same clone rng" % [n, viewer])
 	return true

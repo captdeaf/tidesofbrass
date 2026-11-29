@@ -47,7 +47,7 @@ must stay last (no panel calls `move_to_front()`).
 | Board (any time) | right / middle drag or WASD / arrows pan, wheel zooms toward the cursor, F or Home resets the view |
 | Placement | click a highlighted hex, Q / E (or wheel over a legal hex, or the compass) turn, Enter confirms |
 | Planning | drag cards (or click), right-click a planned card to take it back; buttons for Clear, Lock in, Hide cards; with a big hand the hand grid scrolls (wheel) |
-| Spy result | "Got it" (ignores clicks in the first 0.6 s, so a double-click on "Look" can't skip the result) |
+| Change Orders | drag a hand card onto a later slot (or click card, then slot), Confirm; or Decline |
 | Playback (while it plays) | 1 / 2 / 3 = speed 1x / 2x / Instant, P = pause each tick on/off, Space = Continue (next tick), Enter = skip the rest of the turn |
 | Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
 | Another player's cards (any time) | hover "Known N" in a player strip (top left) or the "N cards" cell on the end screen: the cards they are publicly known to own |
@@ -65,8 +65,7 @@ inside the signal handler is fine.
 | `placement_requested(i)` | `submit_placement(i, cell, facing) -> ""/error` | legal hexes: `m.placement_cells(i)`; `bot_placement(i)` returns a default `[cell, facing]`, or `[]` when i has no legal hex (never an illegal default) |
 | `handoff_requested(i, reason)` | `handoff_done(i)` | pass-the-device cover before `"plan"` / `"choice"`; only when 2+ humans (`needs_handoff()`) |
 | `plan_requested(i)` | `submit_plan(i, [id, id, id]) -> ""/error` | `""` = drift. The hand (`m.players[i].hand`) is private: show it only while this request is open |
-| `choice_requested(i, choice)` | `submit_choice(i, answer) -> ""/error` | `choice` = `m.choice_for(i)` (holds private `seen`). Re-emitted for a Spy's second step (`stage == "swap"`) |
-| `choice_requested(i, choice)` with `choice.answered == true` | `choice_acknowledged(i)` | a Spy look that completed the choice (no swap possible, e.g. Spy in tick 2): show `choice.seen` until the player acknowledges. The request stays open, so the next handoff waits for it |
+| `choice_requested(i, choice)` | `submit_choice(i, answer) -> ""/error` | `choice` = `m.choice_for(i)`; rules v0.27: always `kind == "replan"` (Change Orders), holding the private hand (`cards`). One request per choice |
 | `playback_requested(events)` | `playback_done()` | events are already **public** (`private_to` removed). Skipped if nothing is connected |
 | `shopping_requested(i)` | `buy(i, row) -> ""/error` (any number of times), then `finish_shopping(i)` | `buy` emits `state_changed` |
 
@@ -138,14 +137,14 @@ each hit lands). The match itself is already resolved at that point.
 Turn loop: placement (manual: one request per human, in `m.placement_order()`) →
 `start_turn` → plans (every bot starts thinking; humans plan in seat order, each
 behind a handoff; then the bots' plans are submitted in seat order) → `resolve_turn`
-→ playback → while `is_choosing()`: choices (handoff + request per human, plus the
-Spy result acknowledgement) → `resolve_turn` → playback … → market
+→ playback → while `is_choosing()`: choices (handoff + request per human)
+→ `resolve_turn` → playback … → market
 (`current_shopper()` order) → `end_turn` (nothing to animate; its history-only
 events are logged) → repeat.
 
 Privacy: only public events (`m.events_for(-1, events)`, through the thin
 wrapper `EventFilter.public(m, events)`) reach playback and the log. A panel may
-show private data (hand, plan, `choice.seen`, the plan preview) only between the
+show private data (hand, plan, `choice.cards`, the plan preview) only between the
 handoff for player i and `request_closed(kind, i)`.
 
 ## Private panels: planning, placement, choices, handoff (U2)
@@ -171,7 +170,18 @@ The size is worked out for the whole hand, so it doesn't change while cards move
 to the slots, and is redone when the window resizes. The info line reads
 "Hull N   Hand N   Coin N" from `player_view(i)`. Readable for tests:
 `hand_card` (card size), `hand_columns`, `viewport_override` (lay out for a given
-window size). The choice panel's Change Orders and Refit hands use the same grid.
+window size). The choice panel's Change Orders hand uses the same grid.
+
+**Hand order** (`common/hand_order.gd`, designer rule since v0.27): wherever a
+hand is shown (planning grid, Change Orders hand, "Known N" tooltip, end
+screen), the starters come first in starter order (cards.json /
+`CardDB.starter_hand()` order: Full Ahead, Bear to Port, Bear to Starboard,
+Come About Port, Come About Starboard, Heave To), then the market cards sorted
+by card name, then by id (so port / starboard copies sit together). UI
+ordering only: `HandOrder.sorted(ids, db)` returns a copy, match state is
+never reordered. The planning panel sorts its copy of the hand once at open;
+`free_hand()` keeps that order, so a card taken back from a slot returns to
+its sorted place.
 
 **Placement** (`placement/placement_panel.gd`, bottom-right box). Legal hexes
 highlighted; hovering one shows the ghost; left-click picks it. Facing: Q / E,
@@ -179,19 +189,12 @@ mouse wheel over a legal hex (elsewhere the wheel still zooms), or the six-way
 compass (`placement/facing_picker.gd`). Confirm / Enter places; Auto-place
 uses `controller.bot_placement(i)`.
 
-**Choices** (`choice/choice_panel.gd`, bottom box). Spy: pick a living enemy
-(buttons or click their ship), Look; with a swap possible the second request
-shows their card (or "Drift") and your two later orders: "Swap them" (or drag
-one onto the other) then Confirm, or "Keep order". Spy in tick 2 (nothing to
-swap): the controller's acknowledgement request (`answered == true`) shows the
-card seen and a separate "Got it" button (Confirm is hidden) that calls
-`choice_acknowledged` via `acknowledge_result()`; it ignores clicks for
-`hold_seconds` (0.6 s, like the handoff cover) after the result appears.
-The "plan after this answer" sent to the preview comes from
-`m.plan_after_answer(i, answer)`. On close every card node is freed and the
-title, status, big card and selections are cleared. Change Orders: drag a hand card
-onto a later slot (or click card, then slot), Confirm. Refit: click a hand card,
-Confirm. Decline is always there (not on the Spy result).
+**Choices** (`choice/choice_panel.gd`, bottom box). Rules v0.27: the only
+choice is Change Orders. Drag a hand card (in hand order) onto a later slot
+(or click card, then slot), Confirm; Decline is always there. The "plan after
+this answer" sent to the preview comes from `m.plan_after_answer(i, answer)`.
+On close every card node is freed and the title, status, big card and
+selections are cleared.
 
 **Handoff** (`handoff/handoff_screen.gd`). Opaque full-screen "Pass the device
 to <colour>", click anywhere or the button. Clicks in the first 0.6 s are
@@ -208,7 +211,7 @@ requested.
 |---|---|---|
 | `UI/Root/PlanningPanel` | `plan_changed(player, plan)` | every slot change, and once on open (`["", "", ""]`) |
 | `UI/Root/PlanningPanel` | `plan_closed(player)` | the panel closed (`request_closed("plan")`) |
-| `UI/Root/ChoicePanel` | `plan_changed(player, plan)` | Spy / Change Orders: the plan as it would be after the answer being built |
+| `UI/Root/ChoicePanel` | `plan_changed(player, plan)` | Change Orders: the plan as it would be after the answer being built |
 | `UI/Root/ChoicePanel` | `plan_closed(player)` | the choice closed |
 
 `plan` is a copy of the 3 slots (`""` = drift), ready for `m.preview_plan(player, plan)`
@@ -238,8 +241,7 @@ and on any `waiting_changed` to another request or player. Readable for tests:
 
 Animates each public segment tick by tick (reveal pop-ups, moves along `path`
 with `pushed` current hops, collisions, mines, arcs, shots, steals, `-N` damage,
-"Changed orders: slot N" from `replan_slot`,
-"Scrapped a card" from the public `scrapped` event (never the card), a blue
+"Changed orders: slot N" from `replan_slot`, a blue
 shake + "Current: island / edge" from `move.push_blocked`, sinks, banners),
 then calls `board_view.sync()` and `controller.playback_done()`.
 Bar at the bottom while playing: speed, "Pause each tick", Continue, Skip turn.
@@ -257,13 +259,13 @@ leak onto the shared screen. Top-left: turn, phase, Menu, one `player_strip.gd`
 per player (seat kind "Human" / "Hard bot", hull pips, "Coin N   Hand N" (the
 public hand size), a "Known N" chip whose tooltip lists the cards that player is
 publicly known to own (`known_cards`: starters + buys + steals - played market
-cards, market cards first; "+N unknown" when `unknown_removed` > 0, i.e. N of
-them were scrapped and which is hidden),
+cards, in hand order: starters first, then market cards by name),
 status chips, First Buyer, activity or an animated "Thinking..." while its bot
 thinks, which slots hold a card). Top-right: `event_log.gd` (public events incl.
-`replan_slot` "Red changed orders: slot 3", `scrapped` "Red scrapped a card",
-`steal` "Red boards Blue and takes Grapeshot": steals are public since v0.26). Unknown event types are skipped. Under the phase line: "Cards scrapped (Refit): N"
-(`scrapped_count`) once any card was scrapped.
+`replan_slot` "Red changed orders: slot 3",
+`steal` "Red boards Blue and takes Grapeshot": steals are public since v0.26 and
+arrive in pick order, clockwise from the victim, since v0.27). Unknown event
+types are skipped.
 `end_screen.gd`: results, Rematch, Main menu, and each player's hand size
 (hover for their known cards).
 
@@ -319,11 +321,11 @@ label and Thinking chip, and freeing the controller mid-think.
 `godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
 drives `GameController` with the real HUD, planning, choice, market and handoff
 panels and the plan preview, outside the scene tree (a stub board view). It
-checks the request order (handoff, plan, Spy look / swap / result and its
-acknowledgement), that panels drop private data on close, that no event with
+checks the request order (handoff, plan, Change Orders choice), that panels drop private data on close, that no event with
 `private_to` reaches `events_logged` / `playback_requested`, the HUD's
 pre-playback hulls, game over in tick 2, the placement abort, the hand grid
-(every owned card shown, 15 cards at 1920x1080 and 1600x900, 59 cards scroll),
+(every owned card shown, 15 cards at 1920x1080 and 1600x900, 59 cards scroll;
+hand order after buys, steals and slot drags, and in the Change Orders hand),
 strips showing hand size and only public known cards, the steal log line, and
 full hot-seat games (every plan checks the panel shows the whole hand) (2, 3 and 6 seats, mixed and
 all-human) to game over with a replay check. The placement abort test prints

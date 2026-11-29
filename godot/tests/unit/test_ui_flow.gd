@@ -18,16 +18,15 @@ const PANELS := {
 	"HandoffScreen": "res://scenes/game/handoff_screen.tscn",
 }
 
-const SPY := "intercepted_signals__hp"
-const SPY_2 := "intercepted_signals__hs"
 const REPLAN := "change_orders__gp"
-const SCRAP := "refit__hp"
+const REPLAN_2 := "change_orders__gs"
 const BROADSIDE := "heavy_broadside__hold"
 const A := "heave_to__hold"
 const B := "full_ahead__s2"
 const C := "bear_to_port__gp"
 const D := "bear_to_starboard__gs"
 const E := "come_about_starboard__hs"
+const F := "come_about_port__hp"
 
 
 ## Minimal board view: the signals and calls the panels use, no rendering.
@@ -134,10 +133,7 @@ func _rig(cfg: Dictionary, hands: Dictionary = {}, before_start: Callable = Call
 	ctrl.placement_requested.connect(func(i): r.log.append("placement:%d" % i))
 	ctrl.plan_requested.connect(func(i): r.log.append("plan:%d" % i))
 	ctrl.choice_requested.connect(func(i, c):
-		var st := "result" if c.get("answered", false) else str(c.get("stage", c.get("kind", "")))
-		if c.get("kind", "") != "spy":
-			st = str(c.get("kind", ""))
-		r.log.append("choice:%d:%s" % [i, st]))
+		r.log.append("choice:%d:%s" % [i, str(c.get("kind", ""))]))
 	ctrl.shopping_requested.connect(func(i): r.log.append("shopping:%d" % i))
 	ctrl.request_closed.connect(func(k, i): r.log.append("closed:%s:%d" % [k, i]))
 	ctrl.game_over.connect(func(_w): r.log.append("game_over"))
@@ -195,10 +191,13 @@ func _since(r: Rig, mark: int) -> Array:
 	return r.log.slice(mark)
 
 
-# ---------------------------------------------------------------- Spy
+# ---------------------------------------------------------------- Change Orders
 
-func test_ui_spy_tick2_two_humans_result_then_handoff() -> bool:
-	var hands := {1: {0: [A, B, C, D, E, SPY], 1: [A, B, C, D, E, SPY_2]}}
+## Two humans both play Change Orders in tick 1: each choice sits behind its
+## own handoff, the panel shows only the chooser's hand (in hand order) and
+## drops everything on close, before the next player's handoff.
+func test_ui_change_orders_two_humans_handoff_between_choices() -> bool:
+	var hands := {1: {0: [A, B, C, D, E, REPLAN], 1: [A, B, C, D, E, REPLAN_2]}}
 	var r := _rig(_base_cfg(["human", "human"]), hands)
 	var ctrl = r.ctrl
 	ctrl.start()
@@ -207,68 +206,41 @@ func test_ui_spy_tick2_two_humans_result_then_handoff() -> bool:
 	check_eq(_last(r), "plan:0", "plan request after the handoff")
 	check(r.planning().hand.size() == 6, "hand shown while planning")
 	check(r.preview.player == 0, "preview follows the open plan")
-	_plan_via_panel(r, 0, [A, SPY, B])
+	_plan_via_panel(r, 0, [REPLAN, A, B])
 	check(r.planning().hand.is_empty(), "planning panel hand empty after close")
 	check_eq(r.planning().player, -1, "planning panel closed")
 	check(not r.preview.is_showing(), "preview cleared on request_closed(plan)")
 	check_eq(_last(r), "handoff:1", "handoff to Blue next")
 	check(not r.preview.is_showing(), "no preview under the handoff cover")
 	ctrl.handoff_done(1)
-	_plan_via_panel(r, 1, [A, SPY_2, B])
-	# Tick 1 plays, tick 2 pauses for both Spies.
+	_plan_via_panel(r, 1, [REPLAN_2, A, B])
+	# Tick 1 plays, then pauses for both choices.
 	check_eq(r.log.slice(r.log.find("closed:plan:1") + 1), ["playback", "closed:playback:-1", "handoff:0"],
 		"playback then the handoff for Red's choice")
-	ctrl.handoff_done(0)
-	check_eq(_last(r), "choice:0:look", "Red picks a target")
 	var cp = r.choice_panel()
+	check_eq(cp.player, -1, "no choice shown under the cover")
+	ctrl.handoff_done(0)
+	check_eq(_last(r), "choice:0:replan", "Red's Change Orders")
 	check_eq(cp.player, 0, "choice panel open for Red")
-	cp.select_target(1)
-	cp._on_confirm()   # "Look at Blue's order"
-	check_eq(_last(r), "choice:0:result", "result shown after the look")
-	check(cp.is_result(), "panel shows the Spy result")
-	check(not cp._confirm.visible and cp._got_it.visible, "Got it is its own button")
-	# A double-click: the second click lands within the hold time.
+	check_eq(_choice_hand_ids(cp), _expected_order(ctrl.m, ctrl.m.choice_for(0)["cards"]), "Red's choice hand in hand order")
+	check(r.preview.player == 0, "preview shows Red's plan after the answer")
+	cp.select_card(C)
+	cp.select_slot(2)
+	check_eq(cp._plan_after(), ctrl.m.plan_after_answer(0, {"slot": 2, "card": C}), "preview from the core")
 	cp._on_confirm()
-	cp.acknowledge_result()
-	check_eq(ctrl.waiting_kind, "choice", "result not skipped by a quick second click")
-	check_eq(ctrl.m.choice_for(0).get("answered"), true, "choice already answered")
-	cp.hold_seconds = 0.0
-	cp.acknowledge_result()
-	check_eq(r.log.slice(r.log.size() - 2), ["closed:choice:0", "handoff:1"], "acknowledged, then Blue's handoff")
+	check_eq(r.log.slice(r.log.size() - 2), ["closed:choice:0", "handoff:1"], "answered, then Blue's handoff")
 	check_eq(cp.player, -1, "ChoicePanel.player reset")
 	check_eq(cp.choice, {}, "ChoicePanel.choice dropped")
+	check_eq(cp.my_plan, [], "ChoicePanel.my_plan dropped")
 	check_eq(cp._big.card_id, "", "big card cleared")
 	check_eq(cp._status.text, "", "status cleared")
 	check_eq(cp._body.get_child_count(), 0, "card nodes freed")
+	check(not r.preview.is_showing(), "no preview under Blue's cover")
 	ctrl.handoff_done(1)
-	check_eq(_last(r), "choice:1:look", "Blue's look")
+	check_eq(_last(r), "choice:1:replan", "Blue's Change Orders")
 	cp._on_decline()
-	check(not ("choice:1:result" in r.log), "no result after a decline")
+	check_eq(cp.player, -1, "declined and closed")
 	check(r.log.has("shopping:0") or r.log.has("shopping:1"), "market reached")
-	r.free_all()
-	return true
-
-
-func test_ui_spy_tick1_look_then_swap_no_ack() -> bool:
-	var hands := {1: {0: [A, B, C, D, E, SPY]}}
-	var r := _rig(_base_cfg(["human", "bot"]), hands)
-	var ctrl = r.ctrl
-	ctrl.start()
-	check_eq(r.log, ["plan:0"], "one human: no handoff")
-	_plan_via_panel(r, 0, [SPY, A, B])
-	check_eq(_last(r), "choice:0:look", "look first")
-	var cp = r.choice_panel()
-	cp.select_target(1)
-	cp._on_confirm()
-	check_eq(_last(r), "choice:0:swap", "then the swap step")
-	check_eq(cp.choice.get("stage"), "swap", "panel on the swap stage")
-	# Swap preview comes from m.plan_after_answer.
-	cp.toggle_swap()
-	check_eq(cp._plan_after(), ctrl.m.plan_after_answer(0, {"swap": cp.choice["swap_slots"][0]}),
-		"plan after swap from the core")
-	cp._on_confirm()
-	check(not ("choice:0:result" in r.log), "no acknowledgement step after a swap")
-	check_eq(cp.player, -1, "panel closed")
 	r.free_all()
 	return true
 
@@ -288,11 +260,11 @@ class FixedBot extends RefCounted:
 		return []
 
 
-func test_ui_bot_spy_makes_no_request() -> bool:
-	var hands := {1: {0: [A, B, C, D, E, SPY]}}
+func test_ui_bot_change_orders_makes_no_request() -> bool:
+	var hands := {1: {0: [A, B, C, D, E, REPLAN]}}
 	var r := _rig(_base_cfg(["bot", "human"]), hands)
 	var ctrl = r.ctrl
-	ctrl.bots[0] = FixedBot.new([SPY, A, B])
+	ctrl.bots[0] = FixedBot.new([REPLAN, A, B])
 	ctrl.start()
 	check_eq(_last(r), "plan:1", "the human plans while the bot thinks")
 	_plan_via_panel(r, 1, ["", "", ""])
@@ -312,50 +284,52 @@ func test_ui_bot_spy_makes_no_request() -> bool:
 
 # ---------------------------------------------------------------- privacy
 
+## Change Orders answers are private (`choice` / `replan` events carry
+## private_to): only the public replan_slot reaches the shared screen, and the
+## log never names the card moved.
 func test_ui_no_private_event_reaches_shared_screen() -> bool:
-	var hands := {1: {0: [A, B, C, D, E, SCRAP, REPLAN], 1: [A, B, C, D, E, SPY_2]}}
+	var hands := {1: {0: [A, B, C, D, E, REPLAN], 1: [A, B, C, D, E, REPLAN_2]}}
 	var r := _rig(_base_cfg(["human", "human"]), hands)
 	var ctrl = r.ctrl
 	var cp = r.choice_panel()
 	ctrl.start()
 	ctrl.handoff_done(0)
-	_plan_via_panel(r, 0, [SCRAP, REPLAN, B])
+	_plan_via_panel(r, 0, [REPLAN, B, ""])
 	ctrl.handoff_done(1)
-	_plan_via_panel(r, 1, [SPY_2, A, B])
-	# Tick 1: Red's Refit, Blue's Spy.
+	_plan_via_panel(r, 1, [A, REPLAN_2, ""])
+	# Tick 1: Red's Change Orders.
 	check_eq(_last(r), "handoff:0", "Red chooses first")
 	ctrl.handoff_done(0)
-	check_eq(_last(r), "choice:0:scrap", "Refit")
-	cp.select_card(C)
-	cp._on_confirm()
-	check_eq(_last(r), "handoff:1", "then Blue")
-	ctrl.handoff_done(1)
-	cp.select_target(0)
-	cp._on_confirm()
-	check_eq(_last(r), "choice:1:swap", "Blue may swap")
-	cp.toggle_swap()
-	cp._on_confirm()
-	# Tick 2: Red's Change Orders.
-	check_eq(_last(r), "handoff:0", "Red's Change Orders")
-	ctrl.handoff_done(0)
-	check_eq(_last(r), "choice:0:replan", "replan")
+	check_eq(_last(r), "choice:0:replan", "Red's replan")
 	cp.select_card(D)
 	cp.select_slot(2)
 	check_eq(cp._plan_after(), ctrl.m.plan_after_answer(0, {"slot": 2, "card": D}), "replan preview from the core")
 	check_eq(cp._plan_after()[2], D, "D goes in tick 3")
 	cp._on_confirm()
+	# Tick 2: Blue's Change Orders.
+	check_eq(_last(r), "handoff:1", "Blue's Change Orders")
+	ctrl.handoff_done(1)
+	check_eq(_last(r), "choice:1:replan", "Blue's replan")
+	cp.select_card(C)
+	cp.select_slot(2)
+	cp._on_confirm()
 	var types := {}
 	for e in r.public_events:
 		check(not e.has("private_to"), "public event without private_to: %s" % str(e))
 		types[e["type"]] = true
-	for t in ["scrapped", "replan_slot", "swap"]:
-		check(types.has(t), "public %s event shown" % t)
+	check(types.has("replan_slot"), "public replan_slot event shown")
+	check(not types.has("replan") and not types.has("choice"), "private replan / choice events never shown")
 	for e in r.public_events:
-		if e["type"] == "scrapped":
-			check(not e.has("card"), "scrapped never names the card")
+		if e["type"] == "replan_slot":
+			check(not e.has("card"), "replan_slot never names the card")
 	var log_text: String = r.panels["Hud"].log_text()
-	check(log_text.contains("Red scrapped a card"), "HUD log: Red scrapped a card")
-	check(not log_text.contains("Bear to Port"), "HUD log never names the scrapped card")
+	check(log_text.contains("Red changed orders: slot 3"), "HUD log: Red changed orders")
+	check(log_text.contains("Blue changed orders: slot 3"), "HUD log: Blue changed orders")
+	# The moved card is revealed when its tick plays, never on the replan line.
+	for l in log_text.split("\n"):
+		if l.contains("changed orders"):
+			check(not l.contains("Bear to Starboard") and not l.contains("Bear to Port"),
+				"replan line never names the moved card: " + l)
 	r.free_all()
 	return true
 
@@ -377,12 +351,12 @@ func test_ui_sink_in_tick2_ends_game() -> bool:
 		m.place(0, red, 0)
 		m.place(1, blue_start, 0)
 		m.players[1].hull = 1
-	var hands := {1: {0: [A, B, C, D, E, BROADSIDE, SCRAP], 1: [A, B, C, D, E]}}
+	var hands := {1: {0: [A, B, C, D, E, BROADSIDE], 1: [A, B, C, D, E]}}
 	var r := _rig(_base_cfg(["human", "human"]), hands, setup_ships)
 	var ctrl = r.ctrl
 	ctrl.start()
 	ctrl.handoff_done(0)
-	_plan_via_panel(r, 0, [A, BROADSIDE, SCRAP])
+	_plan_via_panel(r, 0, [A, BROADSIDE, C])
 	ctrl.handoff_done(1)
 	_plan_via_panel(r, 1, [A, "", ""])
 	check(ctrl.m.is_over(), "game over")
@@ -448,10 +422,38 @@ func _check_hand_shown(r: Rig, i: int) -> void:
 	var got := []
 	for c in pp._hand_row.get_children():
 		got.append(c.card_id)
-	var a := want.duplicate()
-	a.sort()
-	got.sort()
-	check_eq(got, a, "planning panel shows player %d's whole hand" % i)
+	check_eq(got, _expected_order(r.ctrl.m, want), "planning panel shows player %d's whole hand, in hand order" % i)
+
+
+## Hand order (designer rule, v0.27), worked out here independently of
+## HandOrder: starters first in CardDB.starter_hand() order, then market
+## cards by name, then id.
+func _expected_order(m, ids: Array) -> Array:
+	var starters: Array = m.db.starter_hand()
+	var out := []
+	for s in starters:
+		for id in ids:
+			if id == s:
+				out.append(id)
+	var market := []
+	for id in ids:
+		if not (id in starters):
+			market.append(id)
+	market.sort_custom(func(a, b):
+		var na := str(m.db.get_card(a)["name"])
+		var nb := str(m.db.get_card(b)["name"])
+		return na < nb if na != nb else str(a) < str(b))
+	return out + market
+
+
+## Card ids of the choice panel's hand grid, in display order.
+func _choice_hand_ids(cp) -> Array:
+	var grid = cp._body.find_child("HandGrid", true, false)
+	var out := []
+	if grid != null:
+		for c in grid.get_children():
+			out.append(c.card_id)
+	return out
 
 
 ## A 15-card hand (6 starters + 9 market cards) is laid out in full at
@@ -545,9 +547,8 @@ func test_ui_strips_show_hand_size_not_hand_ids() -> bool:
 	hud._strips[1].update_from(fake, {})
 	var all_text: String = hud._strips[1]._counts.text + hud._strips[1]._known.tooltip_text + hud._strips[1]._known.text
 	check(not all_text.contains(secret_name), "strip never names a hand card")
-	# Scrapped with identity unknown: "+N unknown".
-	var p := {"color": "Blue", "alive": true, "hand_size": 5, "known_cards": {m.players[1].hand[0]: 1}, "unknown_removed": 1}
-	check(hud._strips[1].known_cards_text(p, m.db).contains("+1 unknown"), "+N unknown when scraps are hidden")
+	# v0.27: no scrapping, so no "+N unknown" line.
+	check(not hud._strips[1]._known.tooltip_text.contains("unknown"), "no unknown line")
 	# The HUD's view is the spectator view: no hand, no me.
 	check(not hud.last_view.has("me"), "HUD draws the public view")
 	for pv in hud.last_view["players"]:
@@ -608,13 +609,11 @@ func _play_out(r: Rig, rng: RandomNumberGenerator, max_steps: int = 4000) -> int
 			"choice":
 				var c: Dictionary = ctrl.m.choice_for(i)
 				var cp = r.choice_panel()
-				if c.get("answered", false):
-					cp.hold_seconds = 0.0
-					cp.acknowledge_result()
-				else:
-					var err: String = ctrl.submit_choice(i, RandomBot.answer(ctrl.m, c, rng))
-					if err != "":
-						ctrl.submit_choice(i, {"swap": []} if c.get("stage", "") == "swap" else {})
+				check_eq(cp.player, i, "choice panel open for %d" % i)
+				check_eq(_choice_hand_ids(cp), _expected_order(ctrl.m, c.get("cards", [])), "Change Orders hand in hand order")
+				var err: String = ctrl.submit_choice(i, RandomBot.answer(ctrl.m, c, rng))
+				if err != "":
+					ctrl.submit_choice(i, {})
 			"shopping":
 				for _n in range(3):
 					var ok := []
@@ -759,14 +758,14 @@ func test_ui_unknown_and_repair_events_are_ignored() -> bool:
 	return true
 
 
-## A full 53-card market discard fits the market browser (scrolling grid,
+## A full 48-card market discard (v0.27) fits the market browser (scrolling grid,
 ## every card drawn).
 func test_ui_big_market_discard_and_new_cards() -> bool:
 	var r := _rig(_base_cfg(["human", "human"]))
 	var ctrl = r.ctrl
 	var m = ctrl.m
 	var market_ids: Array = m.db.market_ids.duplicate()
-	check(market_ids.size() >= 53, "53 market cards in the data (got %d)" % market_ids.size())
+	check_eq(m.db.market_deck().size(), 48, "48 market cards in the data")
 	ctrl.start()
 	m.market_discard = market_ids.duplicate()   # unlogged test edit
 	var mp = r.panels["MarketPanel"]
@@ -896,5 +895,180 @@ func test_ui_market_refill_at_clean_up_shows_in_log_and_drawer() -> bool:
 			check_eq(cv.card_id, m.market_row[s], "slot %d shows the match's card" % s)
 	check(mp._recent_label.text.contains("Clean-up: Market refills: " + name),
 		"drawer lists the clean-up refill this turn: " + mp._recent_label.text)
+	r.free_all()
+	return true
+
+
+# ---------------------------------------------------------------- hand order (v0.27)
+
+const STARTER_NAMES := ["Full Ahead", "Bear to Port", "Bear to Starboard",
+	"Come About Port", "Come About Starboard", "Heave To"]
+const BOARD := "boarding_party__gp"
+const WHEEL := "wheel_over__ss"
+const CROSS := "crossing_the_t__gs"
+const CHAIN := "chain_shot__hp"
+const HTP := "hard_to_port__hp2"
+const HTP_2 := "hard_to_port__hp2_2"
+
+
+func _grid_ids(pp) -> Array:
+	var out := []
+	for c in pp._hand_row.get_children():
+		out.append(c.card_id)
+	return out
+
+
+func _names(m, ids: Array) -> Array:
+	var out := []
+	for id in ids:
+		out.append(str(m.db.get_card(id)["name"]))
+	return out
+
+
+## Planning hand order: starters first in starter order (named here, so a
+## data change that breaks the designer's order fails), then market cards by
+## name, then id. Holds through slot drags (a card taken back from a slot
+## returns to its sorted place), a real Boarding Party steal and a buy. The
+## match's hands are never reordered.
+func test_ui_hand_order_planning_after_drags_steals_and_buys() -> bool:
+	var scrambled := [WHEEL, "come_about_starboard__hs", HTP_2, BOARD, "heave_to__hold", "come_about_port__hp",
+		"full_ahead__s2", CHAIN, "bear_to_starboard__gs", HTP, "bear_to_port__gp"]
+	var blue := ["heave_to__hold", CROSS, "full_ahead__s2", "bear_to_port__gp", "bear_to_starboard__gs",
+		"come_about_port__hp", "come_about_starboard__hs"]
+	var hands := {1: {0: scrambled.duplicate(), 1: blue.duplicate()}}
+	# Red boards Blue in tick 1 (as in test_combat's Boarding Party test).
+	var ships := func(m):
+		m.place(0, Vector2i.ZERO, 0)
+		m.place(1, Vector2i(1, -1), 0)
+	var r := _rig(_base_cfg(["human", "human"]), hands, ships)
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	var pp = r.planning()
+	ctrl.start()
+	ctrl.handoff_done(0)
+	check_eq(pp.player, 0, "Red plans")
+	var want: Array = ["full_ahead__s2", "bear_to_port__gp", "bear_to_starboard__gs", "come_about_port__hp",
+		"come_about_starboard__hs", "heave_to__hold", BOARD, CHAIN, HTP, HTP_2, WHEEL]
+	check_eq(_grid_ids(pp), want, "starters in starter order, then market by name then id")
+	check_eq(_names(m, _grid_ids(pp).slice(0, 6)), STARTER_NAMES, "the designer's starter order")
+	check_eq(_names(m, m.db.starter_hand()), STARTER_NAMES, "starter_hand() is the starter order")
+	check_eq(m.players[0].hand, scrambled, "the match's hand is not reordered")
+	# Drags: hand -> slot, slot -> slot, slot -> hand (both drop targets).
+	var ts: Array = pp._tick_slots
+	pp._on_slot_dropped(ts[0], {"tob_card": true, "zone": "hand", "index": 7, "card": HTP})
+	pp._on_slot_dropped(ts[1], {"tob_card": true, "zone": "hand", "index": 1, "card": "bear_to_port__gp"})
+	check_eq(pp.slots, [HTP, "bear_to_port__gp", ""], "two cards placed")
+	var w2 := want.duplicate()
+	w2.erase(HTP)
+	w2.erase("bear_to_port__gp")
+	check_eq(_grid_ids(pp), w2, "placing keeps the rest in order")
+	pp._on_slot_dropped(ts[2], {"tob_card": true, "zone": "slot", "index": 0, "card": HTP})
+	check_eq(pp.slots, ["", "bear_to_port__gp", HTP], "slot to slot")
+	check_eq(_grid_ids(pp), w2, "a slot swap doesn't touch the hand order")
+	pp._hand_drop(Vector2.ZERO, {"tob_card": true, "zone": "slot", "index": 1, "card": "bear_to_port__gp"})
+	var w3 := want.duplicate()
+	w3.erase(HTP)
+	check_eq(_grid_ids(pp), w3, "Bear to Port goes back to its sorted place (2nd)")
+	pp._on_hand_card_dropped(pp._hand_row.get_child(0), {"tob_card": true, "zone": "slot", "index": 2, "card": HTP})
+	check_eq(_grid_ids(pp), want, "Hard to Port goes back between Chain Shot and its twin")
+	pp.place_card(WHEEL, 0)
+	pp.unplace(0)
+	check_eq(_grid_ids(pp), want, "click place / take back keeps the order")
+	check_eq(m.players[0].hand, scrambled, "still not reordered")
+	_plan_via_panel(r, 0, [BOARD, "", ""])
+	ctrl.handoff_done(1)
+	_plan_via_panel(r, 1, ["heave_to__hold", "", ""])
+	# Tick 1: the steal. Then the market: each shopper buys one card.
+	var stole := false
+	for e in r.public_events:
+		if e["type"] == "steal" and int(e["player"]) == 0:
+			stole = e["card"] == CROSS
+	check(stole, "Red stole Crossing the T")
+	check(m.players[0].hand.has(CROSS), "stolen card in Red's hand")
+	var bought := []
+	var guard := 0
+	while not (ctrl.waiting_kind == "plan" and m.turn == 2) and not ctrl.finished and guard < 50:
+		guard += 1
+		var i: int = ctrl.waiting_player
+		match ctrl.waiting_kind:
+			"handoff":
+				ctrl.handoff_done(i)
+			"choice":
+				ctrl.submit_choice(i, {})
+			"shopping":
+				m.players[i].coin = 10   # unlogged test edit
+				for row in range(m.market_row.size()):
+					if m.buy_error(i, row) == "":
+						var id: String = m.market_row[row]
+						check_eq(ctrl.buy(i, row), "", "buy")
+						if i == 0:
+							bought.append(id)
+						break
+				ctrl.finish_shopping(i)
+			_:
+				break
+	check_eq(ctrl.waiting_kind, "plan", "turn 2 planning")
+	if ctrl.waiting_player != 0:
+		_plan_via_panel(r, ctrl.waiting_player, ["", "", ""])
+		ctrl.handoff_done(0)
+	check_eq(pp.player, 0, "Red plans turn 2")
+	check_eq(bought.size(), 1, "Red bought a card")
+	var hand_now: Array = m.players[0].hand.duplicate()
+	check(hand_now.has(CROSS) and hand_now.has(bought[0]), "stolen and bought cards in the hand")
+	check_eq(_grid_ids(pp), _expected_order(m, hand_now), "after a steal and a buy: still in hand order")
+	check_eq(_names(m, _grid_ids(pp).slice(0, 6)), STARTER_NAMES, "starters still first, in order")
+	check_eq(m.players[0].hand, hand_now, "the match's hand is not reordered by the panel")
+	r.free_all()
+	return true
+
+
+## The Change Orders hand uses the same order; choice.cards and the match
+## are left as they are.
+func test_ui_hand_order_change_orders_hand() -> bool:
+	var scrambled := [WHEEL, "come_about_starboard__hs", REPLAN, HTP_2, "heave_to__hold", "come_about_port__hp",
+		"full_ahead__s2", CHAIN, "bear_to_starboard__gs", HTP, "bear_to_port__gp"]
+	var hands := {1: {0: scrambled.duplicate()}}
+	var r := _rig(_base_cfg(["human", "bot"]), hands)
+	var ctrl = r.ctrl
+	var m = ctrl.m
+	ctrl.start()
+	_plan_via_panel(r, 0, [REPLAN, CHAIN, ""])
+	check_eq(_last(r), "choice:0:replan", "Change Orders open")
+	var cp = r.choice_panel()
+	var raw: Array = m.choice_for(0)["cards"].duplicate()
+	var want: Array = ["full_ahead__s2", "bear_to_port__gp", "bear_to_starboard__gs", "come_about_port__hp",
+		"come_about_starboard__hs", "heave_to__hold", HTP, HTP_2, WHEEL]
+	check_eq(_choice_hand_ids(cp), want, "Change Orders hand: starters in order, then market by name then id")
+	check_eq(_names(m, _choice_hand_ids(cp).slice(0, 6)), STARTER_NAMES, "the designer's starter order")
+	cp.select_card(HTP_2)
+	cp.select_slot(2)
+	check_eq(_choice_hand_ids(cp), want, "selecting doesn't reorder")
+	check_eq(m.choice_for(0)["cards"], raw, "choice.cards not reordered")
+	check_eq(cp.choice["cards"], raw, "the panel's copy of choice.cards not reordered")
+	check(m.players[0].hand.has(WHEEL) and m.players[0].hand[0] == WHEEL, "the match's hand not reordered")
+	cp._on_confirm()
+	check_eq(m.players[0].plan[2], HTP_2, "answer applied")
+	r.free_all()
+	return true
+
+
+## "Known N" tooltip (also the end screen's): starters first in starter
+## order, then market cards by name.
+func test_ui_hand_order_known_cards_tooltip() -> bool:
+	var r := _rig(_base_cfg(["human", "human"]))
+	var m = r.ctrl.m
+	var PlayerStrip = load("res://scripts/ui/hud/player_strip.gd")
+	var known := {WHEEL: 1, "heave_to__hold": 1, HTP: 1, HTP_2: 1, "full_ahead__s2": 1, CHAIN: 2,
+		"come_about_port__hp": 1, "bear_to_port__gp": 1, "come_about_starboard__hs": 1, "bear_to_starboard__gs": 1}
+	var p := {"color": "Blue", "alive": true, "hand_size": 11, "known_cards": known}
+	var text: String = PlayerStrip.known_cards_text(p, m.db)
+	var lines: Array = text.split("\n")
+	var body := []
+	for l in lines:
+		if l.begins_with("  "):
+			body.append(l.strip_edges())
+	check_eq(body, STARTER_NAMES + ["Chain Shot  x2", "Hard to Port  x2", "Wheel Over"], "tooltip order:\n" + text)
+	check(text.find("Starters:") < text.find("Market cards:"), "starters section first")
+	check(not text.contains("unknown"), "no unknown line (v0.27)")
 	r.free_all()
 	return true

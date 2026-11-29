@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.26 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices for Spy, Re-plan and Scrap (v0.20); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25); no player deck or discard: a 6-card starter hand, every card you own is always in hand, Boarding Party steals a random market card from the hand (v0.26). RULES.md is the authority on exact rules; this doc explains intent.
+v0.27 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices (v0.20; since v0.27 only Change Orders); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25); no player deck or discard: a 6-card starter hand, every card you own is always in hand, Boarding Party steals a random market card from the hand (v0.26); Refit, Intercepted Signals and Full Steam cut, so every holding is public, and several boarders pick clockwise from the boarded ship (v0.27). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -95,11 +95,11 @@ Market cards are single-shot power plays: after a market card is revealed and re
 
 **Pricing.** Because each card fires once, costs are low: 1 for simple maneuvers, 2 for most attacks and tricks, 3–4 for the strongest. A typical 3-coin turn buys one or two cards. Attack cards earn 1 coin when played, hit or miss. Cards that fire both sides (Crossing the T, Chain Shot, Heavy Broadside, Running Fire, Grapeshot) earn 0, since they are already the strongest shots.
 
-**Turns first.** 46 of the 53 market cards turn, hold or reverse; only Full Steam, Ramming Speed, Slingshot and Running Fire move straight. Most cards come as a port/starboard pair with the same effect.
+**Turns first.** 42 of the 48 market cards turn, hold or reverse; only Ramming Speed, Slingshot and Running Fire move straight. Most cards come as a port/starboard pair with the same effect.
 
 **Doctrines.** Market cards are color-coded as Gunnery, Speed, Engineering or Deception to signal their style of play. Doctrines have no rules effect.
 
-**Market cards (v0.24)**
+**Market cards (v0.27)**
 
 | Card | Doctrine | Count | Maneuver | Action | Cost | Coin |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -117,7 +117,6 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Heavy Gun Port | Gunnery | 1 | Gentle port | Fire port: 3 dmg | 3 | 1 |
 | Heavy Gun Starboard | Gunnery | 1 | Gentle starboard | Fire starboard: 3 dmg | 3 | 1 |
 | Grapeshot | Gunnery | 2 | Spin 120° port / starboard in place | Fire both sides: 1 dmg | 2 | 0 |
-| Full Steam | Speed | 1 | Straight 3 | — | 1 | 0 |
 | Ramming Speed | Speed | 2 | Straight 3 | Ram: 4 dmg if you collide; you take 1 | 3 | 1 |
 | Hard to Port | Speed | 2 | Turn port, then Straight 2 | — | 1 | 0 |
 | Hard to Starboard | Speed | 2 | Turn starboard, then Straight 2 | — | 1 | 0 |
@@ -127,13 +126,11 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Wheel Over | Speed | 2 | Spin 120° port / starboard in place | — | 1 | 1 |
 | Sweeping Turn | Speed | 2 | Straight 2, then turn port / starboard | — | 1 | 1 |
 | Lay Mines | Engineering | 2 | Gentle port / starboard | Mine in the hex you left; arms next tick; 3 dmg | 2 | 1 |
-| Refit | Engineering | 2 | Hard port / starboard | Remove a card in your hand from the game | 2 | 1 |
 | Smoke Screen | Deception | 2 | Gentle port / starboard | Attacks on you deal 1 less this tick and next | 2 | 1 |
-| Intercepted Signals | Deception | 2 | Hard port / starboard | See one enemy's next card; you may swap your two later cards | 2 | 1 |
 | Change Orders | Deception | 2 | Gentle port / starboard | Replace one of your later face-down cards with one from hand | 3 | 1 |
 | Feint | Deception | 2 | Reverse 1 | Brace: take half damage | 1 | 1 |
 
-There is no line of sight: islands and reefs affect movement only, and nothing blocks a broadside. Hands are hidden, but every buy, steal and played card is public, so players can work out what the opponent is holding (only a secret Refit scrap leaves doubt).
+There is no line of sight: islands and reefs affect movement only, and nothing blocks a broadside. Hands are hidden, but every buy, steal and played card is public, so players can always work out exactly what each opponent holds (v0.27: with Refit cut, nothing leaves a hand in secret). The secrets are which cards are face down in which slots, and the market deck order.
 
 ## Board
 
@@ -163,7 +160,7 @@ Simultaneous turns let the game run both live and async, which protects against 
 
 ## Scope, risks and tuning
 
-**Content scope:** 6 starting cards, 53 market cards, 1 ship, 1 tileset, 6 terrain token types (the port buoy token was cut in v0.24). Card art shares one template: maneuver diagram plus action text.
+**Content scope:** 6 starting cards, 48 market cards, 1 ship, 1 tileset, 6 terrain token types (the port buoy token was cut in v0.24). Card art shares one template: maneuver diagram plus action text.
 
 | Risk | Mitigation |
 | --- | --- |

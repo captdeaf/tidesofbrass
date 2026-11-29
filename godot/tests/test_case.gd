@@ -32,6 +32,21 @@ func duel(p0_pos: Vector2i, p0_facing: int, p1_pos: Vector2i, p1_facing: int):
 	return m
 
 
+## Id of the test-only card added by add_test_s3().
+const TEST_S3 := "test_straight_3__s3"
+
+
+## Registers a test-only market card in m.db (and so in its clones): Straight
+## 3, no action, cost 1, coin 0 (what Full Steam was before rules v0.27 cut
+## it). For tests that need a plain 3-hex mover with no ram damage. It is not
+## in the market deck. Returns its id (TEST_S3).
+func add_test_s3(m) -> String:
+	m.db.cards[TEST_S3] = {"id": TEST_S3, "name": "Test Straight 3", "doctrine": "Speed", "kind": "market",
+		"maneuver": "S3", "action": {"type": "none"}, "action_text": "", "rules_text": "",
+		"cost": 1, "coin": 0, "count": 1}
+	return TEST_S3
+
+
 ## Resolve a single tick with the given cards ("" = drift) without hand checks.
 func run_tick(m, cards: Array, tick: int = 0) -> Array:
 	for i in range(cards.size()):
@@ -47,13 +62,7 @@ func random_answer(c: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	if rng.randi_range(0, 3) == 0:
 		return {}
 	match c["kind"]:
-		"spy":
-			if c["stage"] == "look":
-				return {"look": c["targets"][rng.randi_range(0, c["targets"].size() - 1)]}
-			return {"swap": c["swap_slots"][0]}
 		"replan":
 			return {"slot": c["slots"][rng.randi_range(0, c["slots"].size() - 1)],
 				"card": c["cards"][rng.randi_range(0, c["cards"].size() - 1)]}
-		"scrap":
-			return {"card": c["cards"][rng.randi_range(0, c["cards"].size() - 1)]}
 	return {}

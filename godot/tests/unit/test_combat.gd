@@ -2,7 +2,7 @@ extends "res://tests/test_case.gd"
 
 const STARTERS := ["full_ahead__s2", "bear_to_port__gp", "bear_to_starboard__gs",
 	"come_about_port__hp", "come_about_starboard__hs", "heave_to__hold"]
-const M1 := "full_steam__s3"
+const M1 := "hard_to_port__hp2"
 const M2 := "raking_pass_port__gp"
 const M3 := "smoke_screen__gp"
 
@@ -189,12 +189,25 @@ func test_boarding_party_hits_every_adjacent_enemy() -> bool:
 	return true
 
 
-## Two boarders, one market card in the victim's hand: it stays (rules v0.26).
-func test_two_boarders_one_card_steal_nothing() -> bool:
+## Two boarders, one market card in the victim's hand (rules v0.27): the
+## first boarder clockwise after the victim takes it (the v0.26 "it stays"
+## exception is gone).
+func test_two_boarders_one_card_first_clockwise_gets_it() -> bool:
+	# Victim 0, boarders 1 and 2: seat 1 is first clockwise after seat 0.
 	var m = _two_boarders(STARTERS + [M1])
 	check_eq(m.players[0].hull, 6, "boarded twice")
-	check_eq(m.players[0].hand, STARTERS + [M1], "contested card stays")
-	check(m.players[1].hand.is_empty() and m.players[2].hand.is_empty(), "neither boarder gets it")
+	check_eq(m.players[0].hand, STARTERS, "the card is taken")
+	check_eq(m.players[1].hand, [M1], "seat 1 (first after the victim) gets it")
+	check(m.players[2].hand.is_empty(), "seat 2 gets nothing")
+	# Victim 1, boarders 0 and 2: clockwise from seat 1 is 2, then 0.
+	var r := _board_victim(3, 1, [0, 2], [M1])
+	check_eq(r["m"].players[2].hand, [M1], "victim 1: seat 2 picks first")
+	check(r["m"].players[0].hand.is_empty(), "victim 1: seat 0 gets nothing")
+	# Victim 2, boarders 0 and 1: clockwise from seat 2 wraps to 0, then 1.
+	r = _board_victim(3, 2, [1, 0], [M1])
+	check_eq(r["m"].players[0].hand, [M1], "victim 2: seat 0 picks first")
+	check(r["m"].players[1].hand.is_empty(), "victim 2: seat 1 gets nothing")
+	check_eq(r["thieves"], [0], "one steal event")
 	return true
 
 
@@ -212,6 +225,18 @@ func test_two_boarders_two_cards_each_get_one() -> bool:
 	return true
 
 
+## Two boarders on victim 1 (3 players): the steal events (pick order) go
+## seat 2, then seat 0.
+func test_two_boarders_pick_clockwise_from_victim() -> bool:
+	for sd in range(1, 8):
+		var r := _board_victim(3, 1, [0, 2], [M1, M2], sd)
+		check_eq(r["thieves"], [2, 0], "seed %d: seat 2 picks before seat 0" % sd)
+		check_eq(r["m"].players[0].hand.size(), 1, "seat 0 got one")
+		check_eq(r["m"].players[2].hand.size(), 1, "seat 2 got one")
+		check(r["m"].players[1].hand.is_empty(), "victim emptied")
+	return true
+
+
 ## Two boarders, three market cards: one each, the third stays.
 func test_two_boarders_three_cards() -> bool:
 	var m = _two_boarders([M1, M2, M3], 4)
@@ -226,32 +251,56 @@ func test_two_boarders_three_cards() -> bool:
 	return true
 
 
-## Three boarders, two market cards: picks go in seat order, so the two
-## lowest seats get one each and the last boarder gets nothing.
-func test_three_boarders_two_cards_last_gets_nothing() -> bool:
-	for sd in range(1, 10):
-		var m = Match.create(4, "blank", sd)
-		m.place(0, Vector2i.ZERO, 0)        # victim, holds still
-		m.place(1, Vector2i(0, 2), 0)       # Gentle Port -> (0,1)
-		m.place(2, Vector2i(0, -2), 3)      # Gentle Starboard -> (0,-1)
-		m.place(3, Vector2i(2, 0), 5)       # Gentle Port -> (1,0)
-		m.players[0].hand = [M1, M2]
-		for i in [1, 2, 3]:
-			m.players[i].hand = []
-		var events := run_tick(m, ["heave_to__hold", "boarding_party__gp", "boarding_party__gs",
-			"boarding_party__gp"])
-		var boarders: Array = events.filter(func(e): return e["type"] == "hit" and e["side"] == "board" 			and e["target"] == 0).map(func(e): return e["source"])
-		boarders.sort()
-		check_eq(boarders, [1, 2, 3], "setup: three boarders")
-		check_eq(m.players[1].hand.size(), 1, "seat 1 gets a card")
-		check_eq(m.players[2].hand.size(), 1, "seat 2 gets a card")
-		check(m.players[3].hand.is_empty(), "seat 3 gets nothing")
-		check(m.players[0].hand.is_empty(), "both cards taken")
+## Three boarders, three market cards: one each, in seat order clockwise
+## from the victim (victim 2 of 4: seats 3, 0, 1).
+func test_three_boarders_pick_clockwise_from_victim() -> bool:
+	for sd in range(1, 8):
+		var r := _board_victim(4, 2, [0, 1, 3], [M1, M2, M3], sd)
+		check_eq(r["thieves"], [3, 0, 1], "seed %d: picks go 3, 0, 1" % sd)
+		var got: Array = []
+		for i in [0, 1, 3]:
+			check_eq(r["m"].players[i].hand.size(), 1, "seat %d got one" % i)
+			got.append_array(r["m"].players[i].hand)
+		got.sort()
+		var want := [M1, M2, M3]
+		want.sort()
+		check_eq(got, want, "every card taken once")
+		check(r["m"].players[2].hand.is_empty(), "victim emptied")
+	# Victim 0: plain seat order 1, 2, 3.
+	var r0 := _board_victim(4, 0, [3, 1, 2], [M1, M2, M3])
+	check_eq(r0["thieves"], [1, 2, 3], "victim 0: picks go 1, 2, 3")
 	return true
 
 
-## A boarder that sinks in the same tick still steals (steals happen in the
-## Act step, before damage); the card then leaves the game with its hand
+## Three boarders, two market cards: the first two boarders clockwise from
+## the victim get one each, the last gets nothing (victim 2 of 4: seats 3
+## and 0 get cards, seat 1 nothing).
+func test_three_boarders_two_cards_last_clockwise_gets_nothing() -> bool:
+	for sd in range(1, 10):
+		var r := _board_victim(4, 2, [0, 1, 3], [M1, M2], sd)
+		var m = r["m"]
+		check_eq(r["boarders"], [0, 1, 3], "setup: three boarders")
+		check_eq(r["thieves"], [3, 0], "seats 3 then 0 take the cards")
+		check_eq(m.players[3].hand.size(), 1, "seat 3 gets a card")
+		check_eq(m.players[0].hand.size(), 1, "seat 0 gets a card")
+		check(m.players[1].hand.is_empty(), "seat 1 (last clockwise) gets nothing")
+		check(m.players[2].hand.is_empty(), "both cards taken")
+	# Victim 0 (old and new orders agree): seats 1 and 2 get them, 3 nothing.
+	var r0 := _board_victim(4, 0, [1, 2, 3], [M1, M2])
+	check_eq(r0["thieves"], [1, 2], "victim 0: seats 1 and 2")
+	check(r0["m"].players[3].hand.is_empty(), "victim 0: seat 3 gets nothing")
+	return true
+
+
+func test_boarding_order_helper() -> bool:
+	check_eq(TickResolver.boarding_order(6, 4, [1, 5, 3]), [5, 1, 3], "clockwise from seat 4")
+	check_eq(TickResolver.boarding_order(3, 0, [2, 1]), [1, 2], "victim 0: seat order")
+	check_eq(TickResolver.boarding_order(2, 1, [0]), [0], "one boarder")
+	return true
+
+
+## A sinking boarder still steals (steals happen in the Act step, before
+## damage); the card then leaves the game with its hand
 ## once Match cleans up the tick.
 func test_sinking_boarder_still_steals() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)  # both board: (0,-1) and (1,-2)
@@ -278,6 +327,42 @@ func _two_boarders(victim_hand: Array, sd: int = 7):
 	m.players[2].hand = []
 	run_tick(m, ["heave_to__hold", "boarding_party__gp", "boarding_party__gs"])
 	return m
+
+
+## n players; `victim` holds still at (0,0) with hand `victim_hand`; each
+## seat in `boarders` (up to 3) sails next to it with Boarding Party and starts
+## with an empty hand; everyone else holds far away. Returns {m, boarders
+## (sorted sources of board hits on the victim), thieves (steal event players
+## from the victim, in event = pick order)}.
+func _board_victim(n: int, victim: int, boarders: Array, victim_hand: Array, sd: int = 7) -> Dictionary:
+	var spots := [[Vector2i(0, 2), 0, "boarding_party__gp"],    # Gentle Port -> (0,1)
+		[Vector2i(0, -2), 3, "boarding_party__gs"],             # Gentle Starboard -> (0,-1)
+		[Vector2i(2, 0), 5, "boarding_party__gp"]]              # Gentle Port -> (1,0)
+	var far := [Vector2i(-5, 5), Vector2i(5, -5), Vector2i(-5, 0)]
+	var m = Match.create(n, "blank", sd)
+	var cards := []
+	var f := 0
+	for i in range(n):
+		m.players[i].hand = []
+		if i == victim:
+			m.place(i, Vector2i.ZERO, 0)
+			m.players[i].hand = victim_hand.duplicate()
+			cards.append("heave_to__hold")
+		elif i in boarders:
+			var s: Array = spots[boarders.find(i)]
+			m.place(i, s[0], s[1])
+			cards.append(s[2])
+		else:
+			m.place(i, far[f], 0)
+			f += 1
+			cards.append("heave_to__hold")
+	var events := run_tick(m, cards)
+	var hit_by: Array = events.filter(func(e): return e["type"] == "hit" and e["side"] == "board" \
+		and e["target"] == victim).map(func(e): return e["source"])
+	hit_by.sort()
+	var thieves: Array = events.filter(func(e): return e["type"] == "steal" and e["from"] == victim) \
+		.map(func(e): return e["player"])
+	return {"m": m, "boarders": hit_by, "thieves": thieves}
 
 
 ## Ruling A6: Crossing the T's 4 damage goes to a target whose step forward

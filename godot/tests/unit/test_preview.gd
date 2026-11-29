@@ -15,14 +15,13 @@ const MINES := "lay_mines__gp"
 const HEAVY := "heavy_broadside__hold"
 const RAKE := "raking_pass_port__gp"
 const BOARD := "boarding_party__gp"
-const SPY := "intercepted_signals__hp"
 const REPLAN := "change_orders__gp"
-const SCRAP := "refit__hp"
+const REPLAN_2 := "change_orders__gs"
 const FAR := Vector2i(6, -6)
 
 # Cards the fuzz picks more often, so every movement rule gets exercised.
 const FAVOURITES := [SLING, "slingshot__cur_2", STEAM, STEAM_S, WHEEL, "wheel_over__ss", FEINT,
-	MINES, HOLD, "ramming_speed__s3", "full_steam__s3", "hard_to_port__hp2", "evasive_zigzag__zz"]
+	MINES, HOLD, "ramming_speed__s3", "hard_to_starboard__hs2", "hard_to_port__hp2", "evasive_zigzag__zz"]
 
 
 ## Resolve the whole turn, declining every choice. Returns all events.
@@ -341,40 +340,38 @@ func _keys(v, out: Dictionary = {}) -> Dictionary:
 	return out
 
 
-## A 3-player match paused for choices after tick 1: player 0 spied on 1 (and
-## looked), player 1 is choosing a replan, player 2 already scrapped earlier.
+## A 3-player match paused for choices after tick 1 of turn 2: in turn 1
+## player 0 used Change Orders (private replan, public replan_slot) and
+## player 1 declined; in turn 2 player 0 has answered (answer private, not yet
+## applied) and player 1 is still choosing.
 func _secret_match():
 	var m = Match.create(3, "blank", 9)
 	m.place(0, Vector2i(-4, 2), 0)
 	m.place(1, Vector2i(4, -2), 0)
 	m.place(2, Vector2i(0, 5), 0)
 	m.start_turn()
-	m.players[0].hand = [SPY, GP, S2, HOLD]
-	m.players[1].hand = [REPLAN, GP, S2, HOLD]
-	m.players[2].hand = [SCRAP, GP, S2, HOLD]
-	check_eq(m.submit_plan(0, [SPY, GP, S2]), "", "plan 0")
-	check_eq(m.submit_plan(1, [REPLAN, "", GP]), "", "plan 1")
-	check_eq(m.submit_plan(2, [SCRAP, HOLD, ""]), "", "plan 2")
+	m.players[0].hand = [REPLAN, GP, S2, HOLD]
+	m.players[1].hand = [REPLAN_2, GP, S2, HOLD]
+	m.players[2].hand = [GP, S2, HOLD]
+	check_eq(m.submit_plan(0, [REPLAN, GP, ""]), "", "plan 0")
+	check_eq(m.submit_plan(1, [REPLAN_2, "", GP]), "", "plan 1")
+	check_eq(m.submit_plan(2, [HOLD, "", ""]), "", "plan 2")
 	m.resolve_turn()
 	check(m.is_choosing(), "choosing")
-	check_eq(m.answer_choice(2, {"card": S2}), "", "player 2 scraps")
-	check_eq(m.answer_choice(0, {"look": 1}), "", "player 0 looks")
-	check_eq(m.answer_choice(0, {"swap": [1, 2]}), "", "and swaps")
+	check_eq(m.answer_choice(0, {"slot": 2, "card": S2}), "", "player 0 re-plans")
 	check_eq(m.answer_choice(1, {}), "", "player 1 declines")
 	m.resolve_turn()
-	# Tick 2 is Change Orders for no one; play on into a second pause? No:
-	# the turn ran to the market. Start a second turn with a pending choice.
 	m.end_turn()
 	m.start_turn()
-	m.players[0].hand = [SPY, GP, S2]
-	m.players[1].hand = [REPLAN, GP, S2]
+	m.players[0].hand = [REPLAN, GP, S2]
+	m.players[1].hand = [REPLAN_2, GP, S2]
 	m.players[2].hand = [GP, S2, HOLD]
-	m.submit_plan(0, [SPY, GP, ""])
-	m.submit_plan(1, [REPLAN, "", ""])
+	m.submit_plan(0, [REPLAN, GP, ""])
+	m.submit_plan(1, [REPLAN_2, "", ""])
 	m.submit_plan(2, [GP, "", ""])
 	m.resolve_turn()
 	check(m.is_choosing(), "second pause")
-	check_eq(m.answer_choice(0, {"look": 2}), "", "player 0 looks at 2, swap pending")
+	check_eq(m.answer_choice(0, {"slot": 2, "card": S2}), "", "player 0 answers, player 1 pending")
 	return m
 
 
@@ -383,9 +380,9 @@ func test_player_view_hides_other_players_secrets() -> bool:
 	for viewer in [0, 1, 2, -1]:
 		var v: Dictionary = m.player_view(viewer)
 		var keys := _keys(v)
-		for bad in ["seed", "rng_state", "rng_seed", "actions", "deck", "answer", "seen", "targets",
-				"cards", "swap_slots"]:
-			if bad in ["answer", "seen", "targets", "cards", "swap_slots"] and viewer >= 0:
+		for bad in ["seed", "rng_state", "rng_seed", "actions", "deck", "answer", "cards", "seen",
+				"targets", "swap_slots", "scrapped", "scrapped_count", "unknown_removed"]:
+			if bad in ["answer", "cards"] and viewer >= 0:
 				continue  # may appear in the viewer's own choice / own history
 			check(not keys.has(bad), "view %d has no %s" % [viewer, bad])
 		check(not v["config"].has("seed"), "no seed in config")
@@ -404,7 +401,7 @@ func test_player_view_hides_other_players_secrets() -> bool:
 			check_eq(v["me"]["choice"], Match.to_json_safe(m.choice_for(viewer)), "own choice")
 			check(not v["me"].has("deck_cards") and not v["me"].has("discard"), "no deck or discard (rules v0.26)")
 			# Own choice detail only in "me".
-			for k in ["seen", "answer"]:
+			for k in ["cards", "answer"]:
 				var found := false
 				for c in v["choices"]:
 					if c.has(k):
@@ -412,18 +409,18 @@ func test_player_view_hides_other_players_secrets() -> bool:
 				check(not found, "no %s in the public choice list" % k)
 		else:
 			check(not v.has("me"), "spectator has no me")
-	# The scrap of turn 1 is visible to its owner only.
-	var scraps := func(v):
+	# Turn 1's re-plan: the card is visible to its owner only, the slot to all.
+	var count := func(v, type: String):
 		var n := 0
 		for e in v["history"]:
-			if e["type"] == "scrap":
+			if e["type"] == type and int(e["player"]) == 0:
 				n += 1
 		return n
-	check_eq(scraps.call(m.player_view(2)), 1, "owner sees the scrap")
-	check_eq(scraps.call(m.player_view(0)), 0, "others don't")
-	check_eq(m.player_view(1)["scrapped_count"], 1, "the scrap count is public")
-	# Player 0's look at player 2 is in its own choice only.
-	check_eq(m.player_view(0)["me"]["choice"]["seen"]["target"], 2, "own spy look")
+	check_eq(count.call(m.player_view(0), "replan"), 1, "owner sees the re-planned card")
+	check_eq(count.call(m.player_view(1), "replan"), 0, "others don't")
+	check_eq(count.call(m.player_view(1), "replan_slot"), 1, "the re-planned slot is public")
+	# Player 0's answer this pause is in its own choice only.
+	check_eq(m.player_view(0)["me"]["choice"]["answer"], {"slot": 2, "card": S2}, "own answer")
 	check(m.player_view(2)["me"]["choice"].is_empty(), "player 2 has no choice")
 	return true
 
@@ -453,9 +450,9 @@ func test_player_view_public_info_and_json_round_trip() -> bool:
 func test_events_for_filters_private_events() -> bool:
 	var events := [
 		{"type": "reveal", "tick": 0, "player": 0, "card": "", "drift": true},
-		{"type": "spy_look", "tick": 0, "player": 0, "target": 1, "card": GP, "drift": false, "private_to": 0},
-		{"type": "scrap", "tick": 0, "player": 1, "card": S2, "private_to": 1.0},
-		{"type": "swap", "tick": 0, "player": 0, "slots": [1, 2]},
+		{"type": "replan", "tick": 0, "player": 0, "slot": 1, "card": GP, "private_to": 0},
+		{"type": "choice", "turn": 1, "tick": 0, "player": 1, "kind": "replan", "answer": {}, "private_to": 1.0},
+		{"type": "market_refill", "turn": 1, "slots": [1, 2], "cards": [GP, S2]},
 	]
 	var m = Match.create(2, "blank", 1)
 	var types := func(arr):
@@ -463,9 +460,9 @@ func test_events_for_filters_private_events() -> bool:
 		for e in arr:
 			out.append(e["type"])
 		return out
-	check_eq(types.call(m.events_for(0, events)), ["reveal", "spy_look", "swap"], "player 0")
-	check_eq(types.call(m.events_for(1, events)), ["reveal", "scrap", "swap"], "player 1 (float private_to)")
-	check_eq(types.call(m.events_for(-1, events)), ["reveal", "swap"], "spectator")
+	check_eq(types.call(m.events_for(0, events)), ["reveal", "replan", "market_refill"], "player 0")
+	check_eq(types.call(m.events_for(1, events)), ["reveal", "choice", "market_refill"], "player 1 (float private_to)")
+	check_eq(types.call(m.events_for(-1, events)), ["reveal", "market_refill"], "spectator")
 	var copy: Array = m.events_for(0, events)
 	copy[2]["slots"].append(9)
 	check_eq(events[3]["slots"], [1, 2], "returns copies")
@@ -500,9 +497,9 @@ func test_player_view_slots_filled_is_public_and_follows_the_plan() -> bool:
 	m.place(1, Vector2i(4, -2), 0)
 	m.place(2, Vector2i(0, 5), 0)
 	m.start_turn()
-	m.players[0].hand = [SPY, GP, S2]
+	m.players[0].hand = [GP, S2, HOLD]
 	m.players[1].hand = [REPLAN, GP, RAKE, HOLD]
-	m.players[2].hand = [SCRAP, S2, HOLD]
+	m.players[2].hand = [REPLAN_2, S2, HOLD]
 	for viewer in [0, 1, 2, -1]:
 		for who in range(3):
 			check_eq(_filled(m, viewer, who), [false, false, false], "all empty before any plan")
@@ -513,41 +510,39 @@ func test_player_view_slots_filled_is_public_and_follows_the_plan() -> bool:
 		check_eq(_filled(m, viewer, 2), [false, false, false], "view %d: player 2 not submitted yet" % viewer)
 		check(not _view_text(m, viewer).contains(REPLAN), "view %d: face-down Change Orders hidden" % viewer)
 	check_eq(_filled(m, 1, 1), [true, true, false], "own entry too")
-	check_eq(m.submit_plan(0, [SPY, GP, ""]), "", "plan 0")
-	check_eq(m.submit_plan(2, ["", SCRAP, ""]), "", "plan 2")
+	check_eq(m.submit_plan(0, [GP, "", S2]), "", "plan 0")
+	check_eq(m.submit_plan(2, ["", REPLAN_2, ""]), "", "plan 2")
 	check_eq(_filled(m, 1, 2), [false, true, false], "player 2's single card")
-	# Tick 1 reveals; pause for Spy (player 0) and Change Orders (player 1).
+	check_eq(_filled(m, 1, 0), [true, false, true], "player 0's two cards")
+	# Tick 1 reveals; pause for Change Orders (player 1).
 	m.resolve_turn()
 	check(m.is_choosing(), "paused after tick 1")
 	check_eq(_filled(m, 2, 1), [true, true, false], "revealed slot still counts as filled")
 	check_eq(m.player_view(2)["players"][1]["played"], [REPLAN], "and the revealed card is in played")
-	check_eq(m.answer_choice(0, {"look": 1, "swap": [1, 2]}), "", "player 0 looks and swaps")
 	check_eq(m.answer_choice(1, {"slot": 2, "card": RAKE}), "", "player 1 fills empty slot 3")
-	check_eq(_filled(m, 2, 0), [true, true, false], "answers are held: no change yet")
 	check_eq(_filled(m, 2, 1), [true, true, false], "answers are held: no change yet")
-	# Applying the answers, tick 2 resolves and Refit pauses again.
+	# Applying the answer, tick 2 resolves and player 2's Change Orders pauses again.
 	m.resolve_turn()
-	check(m.is_choosing(), "paused after tick 2 for Refit")
+	check(m.is_choosing(), "paused after tick 2")
 	for viewer in [0, 2, -1]:
 		check_eq(_filled(m, viewer, 1), [true, true, true], "view %d: Change Orders filled slot 3" % viewer)
-		if viewer != 0:
-			check(not _view_text(m, viewer).contains(RAKE), "view %d: the replanned card stays hidden" % viewer)
-	for viewer in [1, 2, -1]:
-		check_eq(_filled(m, viewer, 0), [true, false, true], "view %d: Spy swap moved GP to slot 3" % viewer)
-	# The public swap event agrees with the change in occupancy.
-	var swaps := 0
+		check(not _view_text(m, viewer).contains(RAKE), "view %d: the replanned card stays hidden" % viewer)
+	# The public replan_slot event agrees with the change in occupancy.
+	var slots := 0
 	for e in m.player_view(2)["history"]:
-		if e["type"] == "swap" and int(e["player"]) == 0:
-			swaps += 1
-			check_eq(e["slots"], [1, 2], "public swap slots")
+		if e["type"] == "replan_slot" and int(e["player"]) == 1:
+			slots += 1
+			check_eq(int(e["slot"]), 2, "public replan slot")
 		if e["type"] == "replan":
 			check(false, "player 1's replan event is private")
-	check_eq(swaps, 1, "swap is public")
-	check_eq(m.player_view(0)["me"]["plan"], [SPY, "", GP], "own plan matches")
-	check_eq(m.answer_choice(2, {}), "", "player 2 declines Refit")
+	check_eq(slots, 1, "replan_slot is public")
+	check_eq(m.player_view(1)["me"]["plan"], [REPLAN, GP, RAKE], "own plan matches")
+	check_eq(m.answer_choice(2, {"slot": 2, "card": HOLD}), "", "player 2 fills slot 3")
+	check_eq(_filled(m, 0, 2), [false, true, false], "held until the next reveal")
 	m.resolve_turn()
 	check_eq(m.phase, Match.Phase.MARKET, "turn resolved")
 	check_eq(_filled(m, 0, 1), [true, true, true], "all revealed, still filled until clean-up")
+	check_eq(_filled(m, 0, 2), [false, true, true], "player 2's filled slot 3")
 	m.end_turn()
 	for who in range(3):
 		check_eq(_filled(m, -1, who), [false, false, false], "clean-up empties every mat")
@@ -574,7 +569,8 @@ func test_player_view_slots_filled_matches_every_plan() -> bool:
 
 
 ## Rules v0.26: hands are hidden. Each player entry has exactly these keys;
-## other players' hands never appear, but their size and public holdings do.
+## other players' hands never appear, but their size and public holdings do
+## (v0.27: known_cards is exact, there is no unknown_removed).
 func test_player_view_hides_hands_shows_hand_size() -> bool:
 	var m = Match.create(2, "blank", 4)
 	m.place(0, Vector2i(-4, 2), 0)
@@ -587,15 +583,18 @@ func test_player_view_hides_hands_shows_hand_size() -> bool:
 		var keys: Array = v["players"][1].keys()
 		keys.sort()
 		check_eq(keys, ["alive", "coin", "coin_earned", "color", "facing", "hand_size", "hull", "index",
-			"known_cards", "played", "pos", "slots_filled", "status", "unknown_removed"],
+			"known_cards", "played", "pos", "slots_filled", "status"],
 			"viewer %d: player entry keys" % viewer)
 		check_eq(v["players"][1]["hand_size"], 7, "viewer %d: hand size" % viewer)
 		check_eq(int(v["players"][1]["known_cards"].get(extra, 0)), 1, "public holdings")
+		check(not v.has("scrapped_count"), "no scrapped_count (rules v0.27)")
 		var text := JSON.stringify(v)
 		if viewer != 1:
 			check(not v.has("me") or v["me"]["hand"] == m.players[0].hand, "only own hand")
 		else:
 			check_eq(v["me"]["hand"], m.players[1].hand, "own hand")
-			check_eq(v["me"].keys().size(), 5, "me: index, hand, plan, scrapped, choice")
+			var mk: Array = v["me"].keys()
+			mk.sort()
+			check_eq(mk, ["choice", "hand", "index", "plan"], "me: index, hand, plan, choice")
 		check(text.find("\"discard\"") < 0 and text.find("deck_cards") < 0, "no discard or deck")
 	return true

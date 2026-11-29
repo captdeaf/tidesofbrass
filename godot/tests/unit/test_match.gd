@@ -4,10 +4,10 @@ const RandomBot = preload("res://scripts/ai/random_bot.gd")
 
 
 ## Every card still in the game (rules v0.26: a player's cards are their
-## hand and their command mat; a sunk player's hand has left the game).
+## hand and their command mat; a sunk player's hand has left the game; v0.27:
+## nothing else ever removes a card).
 func total_cards(m) -> int:
 	var n: int = m.market_deck.size() + m.market_row.size() + m.market_discard.size()
-	n += m.scrapped.size()  # removed from the game by Refit
 	for p in m.players:
 		n += p.hand.size() + p.played.size()
 	return n
@@ -234,7 +234,7 @@ func test_random_games_keep_invariants() -> bool:
 			var bot_rng := RandomNumberGenerator.new()
 			bot_rng.seed = match_seed * 101
 			var expected: int = total_cards(m)
-			check_eq(expected, 6 * count + 53, "all cards accounted for at start")
+			check_eq(expected, 6 * count + 48, "all cards accounted for at start")
 			for _turn in range(40):
 				if m.is_over():
 					break
@@ -261,7 +261,7 @@ func test_random_games_keep_invariants() -> bool:
 					for id in p.hand + p.played:
 						seen[id] = int(seen.get(id, 0)) + 1
 						check(p.alive or p.played.has(id), "a sunk player holds no hand")
-				for id in m.market_deck + m.market_row + m.market_discard + m.scrapped:
+				for id in m.market_deck + m.market_row + m.market_discard:
 					seen[id] = int(seen.get(id, 0)) + 1
 				for id in seen:
 					if m.db.is_market_card(id):
@@ -677,7 +677,7 @@ func test_replay_is_deterministic_v026() -> bool:
 			games.append(m)
 		check_eq(games[0].to_dict(), games[1].to_dict(), "seed %d: same inputs, same game" % sd)
 		var log = JSON.parse_string(JSON.stringify(games[0].actions))
-		check_eq(int(log[0]["log_version"]), 3, "log version 3")
+		check_eq(int(log[0]["log_version"]), 4, "log version 4")
 		var r = Match.from_actions(log)
 		check(r != null, "replays")
 		if r != null:

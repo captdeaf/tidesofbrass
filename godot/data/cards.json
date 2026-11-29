@@ -1,5 +1,5 @@
 {
-  "version": "0.26",
+  "version": "0.27",
   "maneuvers": {
     "S1": {
       "label": "Straight 1",
@@ -684,23 +684,6 @@
       "cost": 2
     },
     {
-      "id": "full_steam__s3",
-      "name": "Full Steam",
-      "doctrine": "Speed",
-      "kind": "market",
-      "maneuver": "S3",
-      "action": {
-        "type": "none"
-      },
-      "action_text": "",
-      "rules_text": "",
-      "coin": 0,
-      "count": 1,
-      "image": "res://assets/cards/market/full_steam__s3.png",
-      "sheet_index": 24,
-      "cost": 1
-    },
-    {
       "id": "ramming_speed__s3",
       "name": "Ramming Speed",
       "doctrine": "Speed",
@@ -716,7 +699,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/ramming_speed__s3.png",
-      "sheet_index": 25,
+      "sheet_index": 24,
       "cost": 3
     },
     {
@@ -735,7 +718,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/ramming_speed__s3_2.png",
-      "sheet_index": 26,
+      "sheet_index": 25,
       "cost": 3
     },
     {
@@ -752,7 +735,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2.png",
-      "sheet_index": 27,
+      "sheet_index": 26,
       "cost": 1
     },
     {
@@ -769,7 +752,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2_2.png",
-      "sheet_index": 28,
+      "sheet_index": 27,
       "cost": 1
     },
     {
@@ -786,7 +769,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2.png",
-      "sheet_index": 29,
+      "sheet_index": 28,
       "cost": 1
     },
     {
@@ -803,7 +786,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2_2.png",
-      "sheet_index": 30,
+      "sheet_index": 29,
       "cost": 1
     },
     {
@@ -821,7 +804,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/slingshot__cur.png",
-      "sheet_index": 31,
+      "sheet_index": 30,
       "cost": 2
     },
     {
@@ -839,7 +822,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/slingshot__cur_2.png",
-      "sheet_index": 32,
+      "sheet_index": 31,
       "cost": 2
     },
     {
@@ -857,7 +840,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/head_of_steam__gp.png",
-      "sheet_index": 33,
+      "sheet_index": 32,
       "cost": 2
     },
     {
@@ -875,7 +858,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/head_of_steam__gs.png",
-      "sheet_index": 34,
+      "sheet_index": 33,
       "cost": 2
     },
     {
@@ -894,7 +877,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/evasive_zigzag__zz.png",
-      "sheet_index": 35,
+      "sheet_index": 34,
       "cost": 2
     },
     {
@@ -913,7 +896,7 @@
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/evasive_zigzag__zz_2.png",
-      "sheet_index": 36,
+      "sheet_index": 35,
       "cost": 2
     },
     {
@@ -930,7 +913,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/wheel_over__sp.png",
-      "sheet_index": 37,
+      "sheet_index": 36,
       "cost": 1
     },
     {
@@ -947,7 +930,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/wheel_over__ss.png",
-      "sheet_index": 38,
+      "sheet_index": 37,
       "cost": 1
     },
     {
@@ -964,7 +947,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/sweeping_turn__wp.png",
-      "sheet_index": 39,
+      "sheet_index": 38,
       "cost": 1
     },
     {
@@ -981,7 +964,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/sweeping_turn__ws.png",
-      "sheet_index": 40,
+      "sheet_index": 39,
       "cost": 1
     },
     {
@@ -999,7 +982,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/lay_mines__gp.png",
-      "sheet_index": 41,
+      "sheet_index": 40,
       "cost": 2
     },
     {
@@ -1017,41 +1000,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/lay_mines__gs.png",
-      "sheet_index": 42,
-      "cost": 2
-    },
-    {
-      "id": "refit__hp",
-      "name": "Refit",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "HP",
-      "action": {
-        "type": "scrap"
-      },
-      "action_text": "Scrap",
-      "rules_text": "Remove one card in your hand from the game.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/refit__hp.png",
-      "sheet_index": 43,
-      "cost": 2
-    },
-    {
-      "id": "refit__hs",
-      "name": "Refit",
-      "doctrine": "Engineering",
-      "kind": "market",
-      "maneuver": "HS",
-      "action": {
-        "type": "scrap"
-      },
-      "action_text": "Scrap",
-      "rules_text": "Remove one card in your hand from the game.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/refit__hs.png",
-      "sheet_index": 44,
+      "sheet_index": 41,
       "cost": 2
     },
     {
@@ -1070,7 +1019,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/smoke_screen__gp.png",
-      "sheet_index": 45,
+      "sheet_index": 42,
       "cost": 2
     },
     {
@@ -1089,41 +1038,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/smoke_screen__gs.png",
-      "sheet_index": 46,
-      "cost": 2
-    },
-    {
-      "id": "intercepted_signals__hp",
-      "name": "Intercepted Signals",
-      "doctrine": "Deception",
-      "kind": "market",
-      "maneuver": "HP",
-      "action": {
-        "type": "spy"
-      },
-      "action_text": "Spy",
-      "rules_text": "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/intercepted_signals__hp.png",
-      "sheet_index": 47,
-      "cost": 2
-    },
-    {
-      "id": "intercepted_signals__hs",
-      "name": "Intercepted Signals",
-      "doctrine": "Deception",
-      "kind": "market",
-      "maneuver": "HS",
-      "action": {
-        "type": "spy"
-      },
-      "action_text": "Spy",
-      "rules_text": "Look at one enemy's card for the next tick. Then you may swap two of your own face-down cards for later ticks.",
-      "coin": 1,
-      "count": 1,
-      "image": "res://assets/cards/market/intercepted_signals__hs.png",
-      "sheet_index": 48,
+      "sheet_index": 43,
       "cost": 2
     },
     {
@@ -1140,7 +1055,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/change_orders__gp.png",
-      "sheet_index": 49,
+      "sheet_index": 44,
       "cost": 3
     },
     {
@@ -1157,7 +1072,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/change_orders__gs.png",
-      "sheet_index": 50,
+      "sheet_index": 45,
       "cost": 3
     },
     {
@@ -1174,7 +1089,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/feint__rev.png",
-      "sheet_index": 51,
+      "sheet_index": 46,
       "cost": 1
     },
     {
@@ -1191,7 +1106,7 @@
       "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/feint__rev_2.png",
-      "sheet_index": 52,
+      "sheet_index": 47,
       "cost": 1
     }
   ]

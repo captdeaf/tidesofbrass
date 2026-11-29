@@ -1,6 +1,6 @@
 extends Node
 ## Plan preview (M2 task U3): while a human builds a plan (planning tray) or a
-## Change Orders / Spy swap answer (choice box), draw on the board where their
+## Change Orders answer (choice box), draw on the board where their
 ## Flagship would go: one colour-coded ghost path per tick (numbered 1 / 2 / 3),
 ## a ghost ship at each tick's end hex and facing, red fire-arc hexes for ticks
 ## whose card fires, boarding reach, the hex where a mine would drop, stops

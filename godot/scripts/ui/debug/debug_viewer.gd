@@ -24,7 +24,7 @@ var bot_rng := RandomNumberGenerator.new()
 var busy := false
 var hud: Label
 var board_sprite: Sprite2D
-## Recent playback log lines (choices, swaps, scraps...). Debug viewer: all info is shown.
+## Recent playback log lines (choices, re-plans, market...). Debug viewer: all info is shown.
 var log_lines: Array[String] = []
 const LOG_MAX := 8
 
@@ -145,15 +145,8 @@ func _log_event(e: Dictionary) -> void:
 			line = "%s must choose (%s, %s)" % [_pname(e["player"]), e["kind"], e["card"]]
 		"choice":
 			line = "%s chose %s: %s" % [_pname(e["player"]), e["kind"], JSON.stringify(e["answer"])]
-		"spy_look":
-			var seen: String = e["card"] if e["card"] != "" else "empty (drift %s)" % str(e.get("drift", ""))
-			line = "%s spied on %s: %s" % [_pname(e["player"]), _pname(e["target"]), seen]
-		"swap":
-			line = "%s swapped slots %s" % [_pname(e["player"]), str(e["slots"])]
 		"replan":
 			line = "%s re-planned slot %d: %s" % [_pname(e["player"]), int(e["slot"]), e["card"]]
-		"scrap":
-			line = "%s scrapped %s" % [_pname(e["player"]), e["card"]]
 		"market_reshuffle":
 			line = "Market discard (%d) reshuffled into market deck" % int(e["cards"])
 		"market_refill":

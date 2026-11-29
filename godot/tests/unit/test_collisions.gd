@@ -101,7 +101,7 @@ func test_two_separate_collisions_same_step() -> bool:
 ## Ruling A2 (kept): ships that meet mid-path collide even if neither would end there.
 func test_ships_meeting_mid_path_collide() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 5)
-	run_tick(m, ["full_steam__s3", "full_ahead__s2"])  # both reach (0,-1) at step 1
+	run_tick(m, [add_test_s3(m), "full_ahead__s2"])  # both reach (0,-1) at step 1
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 stopped at start")
 	check_eq(m.players[1].pos, Vector2i(1, -1), "p1 stopped at start")
 	check_eq(m.players[0].hull, 7, "p0 1 damage")
@@ -167,8 +167,8 @@ func test_ram_self_damage_once_per_tick() -> bool:
 	var m = Match.create(3, "blank", 7)
 	m.place(0, Vector2i.ZERO, 0)       # Ramming Speed N: (0,-1), (0,-2), (0,-3)
 	m.place(1, Vector2i(0, -2), 0)     # holds in the ram's path
-	m.place(2, Vector2i(3, -1), 5)     # Full Steam NW: (2,-1), (1,-1), (0,-1)
-	run_tick(m, ["ramming_speed__s3", "heave_to__hold", "full_steam__s3"])
+	m.place(2, Vector2i(3, -1), 5)     # plain Straight 3 NW: (2,-1), (1,-1), (0,-1)
+	run_tick(m, ["ramming_speed__s3", "heave_to__hold", add_test_s3(m)])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "rammer stopped before p1")
 	check_eq(m.players[2].pos, Vector2i(1, -1), "p2 stopped before the stopped rammer")
 	check_eq(m.players[1].hull, 4, "p1 rammed: 4")
@@ -206,7 +206,7 @@ func test_collision_before_island_no_island_damage() -> bool:
 ## Same for the board edge.
 func test_collision_before_board_edge_no_edge_damage() -> bool:
 	var m = duel(Vector2i(0, -6), 0, Vector2i(1, -7), 5)
-	run_tick(m, ["full_steam__s3", ""])  # both enter (0,-7) at step 1
+	run_tick(m, [add_test_s3(m), ""])  # both enter (0,-7) at step 1
 	check_eq(m.players[0].pos, Vector2i(0, -6), "p0 back on its start hex")
 	check_eq(m.players[1].pos, Vector2i(1, -7), "p1 back on its start hex")
 	check_eq(m.players[0].hull, 7, "p0 only the collision")
@@ -233,7 +233,7 @@ func test_collision_before_mine_and_reef_no_terrain_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 5)
 	m.mines[Vector2i(0, -2)] = {"armed": true, "damage": 3}
 	m.board.terrain[Vector2i(0, -3)] = {"kind": "reef", "dir": 0}
-	var events := run_tick(m, ["full_steam__s3", ""])
+	var events := run_tick(m, [add_test_s3(m), ""])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 back on its start hex")
 	check_eq(m.players[0].hull, 7, "p0 only the collision")
 	check(m.mines.has(Vector2i(0, -2)), "mine still there")
