@@ -58,7 +58,9 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## plans kept after the solo prefilter; enemy_tries: random enemy plans tried
 ## per sample (best by a solo score; 1 = uniformly random enemy plans);
 ## noise: Gaussian noise (hull points) on each plan's final score;
-## choice_samples: rollouts per option when answering Change Orders;
+## choice_samples: rollouts per option when answering Change Orders (scaled
+## by 2 / ships afloat); choice_cards: distinct free cards rolled out there
+## (the rest pruned by a one-card preview, see _replan_cards);
 ## shop_noise: noise on card values in the market; max_sims / min_samples:
 ## cap on simulated turns per plan() (scaled by 2 / ships afloat); aim: enemy
 ## shots in the enemy model are scored against where this bot may be (its own
@@ -80,7 +82,9 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## one-card preview), which bounds the candidate count as hands grow.
 ## refine / refine_samples: after the first pass, the top `refine` plans get
 ## `refine_samples` more samples (scaled by (2 / ships afloat) squared) and
-## the pick is made among them; 0 = off.
+## the pick is made among them; 0 = off. refine_max_alive: the refine stage
+## only runs while at most this many ships are afloat (M3 review: at 5-6 ships
+## it added about 14% to plan() for 3-4 extra samples per leader).
 ## buy: "" (value-based shop) or "random" (balance runs: uniform random
 ## affordable cards, stopping with chance buy_stop after each buy; see
 ## _shop_random).
@@ -89,28 +93,30 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 static func params_for(k: String) -> Dictionary:
 	var p := {
 		"kind": k, "samples": 6, "width": 40, "enemy_tries": 3, "noise": 0.0,
-		"choice_samples": 4, "shop_noise": 0.0, "max_sims": 360,
+		"choice_samples": 4, "choice_cards": 6, "shop_noise": 0.0, "max_sims": 360,
 		"min_samples": 3, "spend_weight": 0.25, "spend_other": 0.0, "position": 1.0,
 		"self_weight": 1.0, "dmg_weight": 1.2, "threat": 1.0, "close": 0.3,
 		"static_arcs": 1.0, "fire_pot": 0.0, "aim": 0.0, "low_ramp": 1.5,
 		"pressure": 1.0, "lead_push": 1.0, "lead_keep": 0.5, "chase": 1.0,
 		"buy_base": 3.0, "buy_per_card": 0.3, "cycle": 1, "cycle_share": 0.3,
 		"multi_dmg": 1.0, "steal_weight": 0.35, "max_hand_market": 7,
-		"refine": 0, "refine_samples": 0, "buy": "", "buy_stop": 0.25,
+		"refine": 0, "refine_samples": 0, "refine_max_alive": 4, "buy": "", "buy_stop": 0.25,
 	}
 	match k:
 		"easy":
 			p.merge({"samples": 2, "width": 10, "enemy_tries": 1, "noise": 2.0,
-				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40, "max_hand_market": 5}, true)
+				"choice_samples": 1, "choice_cards": 4, "shop_noise": 2.5, "max_sims": 40, "max_hand_market": 5}, true)
 		"hard":
 			# M3 v0.28: was samples 12, width 90, max_sims 900 (10 x 90 in 2p,
 			# 3 x 90 in 6p), which spread few samples over many plans, so the
 			# pick was mostly the luckiest noisy score and Hard showed no clear
 			# edge over Normal. Now a first pass (6 x 80 in 2p; 3 x 53 in 6p)
-			# and 30 more samples (3 in 6p) on the 10 leaders: 780 sims in 2p,
-			# 189 in 6p (was 900 and 270); faster than before in 6p.
+			# and 30 more samples on the 10 leaders (13 in 3p, 7 in 4p): 780
+			# sims in 2p. M3 review: no refine with 5-6 ships afloat (it gave
+			# only 3-4 extra samples there), so 6p is 3 x 53 = 159 sims (was
+			# 189), for margin on the 3 s turn budget.
 			p.merge({"samples": 6, "width": 80, "enemy_tries": 10, "noise": 0.0, "aim": 1.0,
-				"choice_samples": 8, "max_sims": 480, "max_hand_market": 8,
+				"choice_samples": 8, "choice_cards": 8, "max_sims": 480, "max_hand_market": 8,
 				"refine": 10, "refine_samples": 30}, true)
 	return p
 
@@ -186,7 +192,9 @@ func plan(m, i: int) -> Array:
 	# comparison sharper instead.
 	var refine: int = mini(int(params.get("refine", 0)), kept.size())
 	var extra: int = int(params.get("refine_samples", 0))
-	if alive > 2:
+	if alive > int(params.get("refine_max_alive", 6)):
+		extra = 0
+	elif alive > 2:
 		# Every refine sample also re-samples each enemy's plan (enemy_tries
 		# solo previews per enemy), so its cost grows with the table on top of
 		# the simulations: scale by (2 / ships afloat) squared (6p: 1/9).
@@ -232,7 +240,7 @@ func _simulate(m, base, i: int, ctx: Dictionary, kept: Array, idx: Array, n: int
 			if r["error"] != "":
 				totals[k] += -WIN
 				continue
-			totals[k] += _eval(d, i, r["hull_before"], ctx)
+			totals[k] += _eval(d, i, r["hull_before"], ctx, int(r["catch_up"][i]))
 
 
 ## Final score per kept plan: mean simulated value, less the market cards
@@ -256,33 +264,40 @@ const TIE_EPS := 1e-6
 ## plans on mirror-symmetric positions, 50% now. (The v0.27 report's Come
 ## About Port 36% vs Starboard 19% on map1 is mostly the fixed auto-placed
 ## start, not this; see test_mirror_positions_no_port_bias.)
+##
+## One tie rule for _rank and _pick_best (M3 review): sort by the raw value
+## (list index only to make the sort total), then shuffle every run of
+## neighbours whose values are within TIE_EPS of the previous one, with this
+## bot's rng (Fisher-Yates). Infinite values of the same sign are equal.
 func _rank(scores: Array) -> Array:
-	var keyed := []
-	for k in range(scores.size()):
-		var v: float = float(scores[k])
-		if not is_inf(v):
-			v = snappedf(v, TIE_EPS)
-		keyed.append([v, rng.randi(), k])
-	keyed.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0]
-		and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
-	var out := []
-	for e in keyed:
-		out.append(e[2])
-	return out
+	var idx: Array = range(scores.size())
+	idx.sort_custom(func(a, b):
+		var va: float = float(scores[a])
+		var vb: float = float(scores[b])
+		return va > vb or (va == vb and a < b))
+	var start := 0
+	while start < idx.size():
+		var end := start + 1
+		while end < idx.size() and _tied(float(scores[idx[end - 1]]), float(scores[idx[end]])):
+			end += 1
+		for k in range(end - 1, start, -1):   # shuffle idx[start..end-1]
+			var r := rng.randi_range(start, k)
+			var t = idx[k]
+			idx[k] = idx[r]
+			idx[r] = t
+		start = end
+	return idx
 
 
-## Index of the best score; a tie (within TIE_EPS) is broken by this bot's rng.
+static func _tied(a: float, b: float) -> bool:
+	return a == b or absf(a - b) <= TIE_EPS
+
+
+## Index of the best score: the head of _rank (same tie rule).
 func _pick_best(scores: Array) -> int:
-	var best := -INF
-	for v in scores:
-		best = maxf(best, float(v))
-	var ties := []
-	for k in range(scores.size()):
-		if float(scores[k]) >= best - TIE_EPS:
-			ties.append(k)
-	if ties.size() <= 1:
-		return ties[0] if ties.size() == 1 else 0
-	return ties[rng.randi_range(0, ties.size() - 1)]
+	if scores.is_empty():
+		return 0
+	return _rank(scores)[0]
 
 
 func _first_three(hand: Array) -> Array:
@@ -447,7 +462,10 @@ func _spend_cost(p: Array, ctx: Dictionary) -> float:
 
 
 ## Score of the state after a simulated turn, from player i's point of view.
-func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
+## catch_up: the catch-up coin in me.coin (simulate_turn()'s "catch_up"[i]);
+## -1 when there is no simulate_turn() result (Change Orders rollouts, which
+## finish a turn already under way): then it is read from the hull.
+func _eval(d, i: int, hull_before: Array, ctx: Dictionary, catch_up: int = -1) -> float:
 	var me = d.players[i]
 	if d.is_over():
 		var ws: Array = d.winners()
@@ -483,7 +501,9 @@ func _eval(d, i: int, hull_before: Array, ctx: Dictionary) -> float:
 		var dl: int = int(hull_before[p.index]) - int(hulls[p.index])
 		s += float(dl) * dmg_w * (1.0 + max(0.0, LOW_HULL - int(hulls[p.index])) * 0.9 / LOW_HULL)
 	# Coin: what was earned (cards + trade buoys), not the catch-up bonus.
-	var coin: int = me.coin - (1 if me.hull <= CATCH_UP_HULL else 0)
+	if catch_up < 0:
+		catch_up = 1 if me.hull <= CATCH_UP_HULL else 0
+	var coin: int = me.coin - catch_up
 	s += 0.35 * coin
 	# Boarding Party steals: market cards that changed hands this turn (my
 	# gain counts fully, an enemy's gain is shared among the enemies).
@@ -900,11 +920,15 @@ func answer(m, choice: Dictionary) -> Dictionary:
 	return {}   # rules v0.27: Change Orders (replan) is the only choice
 
 
+## Options: decline, or any (later slot, free card). With many free cards only
+## the best choice_cards distinct cards by a one-card preview take part (see
+## _replan_cards), like _plan_hand does for plan().
 func _answer_replan(m, i: int, ch: Dictionary) -> Dictionary:
 	var opts := [{}]
 	var seen := {}
+	var cards: Array = _replan_cards(m, i, ch)
 	for s in ch.get("slots", []):
-		for id in ch.get("cards", []):
+		for id in cards:
 			var key := "%d|%s" % [int(s), id]
 			if seen.has(key):
 				continue
@@ -915,6 +939,36 @@ func _answer_replan(m, i: int, ch: Dictionary) -> Dictionary:
 	return opts[_best_option(m, i, opts)]
 
 
+## The free cards worth rolling out for a Change Orders answer: all of them
+## when there are at most choice_cards distinct ones, else the best
+## choice_cards by a solo preview of the own plan with that card in its best
+## later slot (ties in rng order). Bounds answer() as hands grow: each option
+## costs choice_samples turn rollouts.
+func _replan_cards(m, i: int, ch: Dictionary) -> Array:
+	var distinct := []
+	for id in ch.get("cards", []):
+		if not id in distinct:
+			distinct.append(id)
+	var cap: int = int(params.get("choice_cards", 6))
+	if cap <= 0 or distinct.size() <= cap:
+		return distinct
+	var ctx := _context(m, i)
+	var own: Array = m.players[i].plan.duplicate()   # own plan: not hidden from me
+	var scored := []
+	for id in distinct:
+		var best := -INF
+		for s in ch.get("slots", []):
+			var p: Array = own.duplicate()
+			p[int(s)] = id
+			best = maxf(best, _solo_score(m, i, p, ctx, true))
+		scored.append(best)
+	var order := _rank(scored)
+	var out := []
+	for k in range(cap):
+		out.append(distinct[order[k]])
+	return out
+
+
 ## Roll every option out on determinized clones (same clone per option within
 ## a sample), the rest of the turn with all later choices declined; returns
 ## the index of the best option. Option 0 is the decline / no-change answer.
@@ -923,7 +977,12 @@ func _best_option(m, i: int, opts: Array) -> int:
 	var hull_before := []
 	for p in m.players:
 		hull_before.append(p.hull)
+	# A rollout costs about in proportion to the ships afloat (like max_sims
+	# in plan()): scale by 2 / ships afloat.
 	var samples: int = maxi(1, int(params["choice_samples"]))
+	var alive: int = m.alive_players().size()
+	if alive > 2:
+		samples = maxi(1, int(samples * 2.0 / alive))
 	var totals := []
 	totals.resize(opts.size())
 	totals.fill(0.0)

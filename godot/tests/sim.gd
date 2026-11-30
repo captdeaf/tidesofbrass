@@ -10,7 +10,10 @@ extends SceneTree
 ##                      Unbiased buying for balance runs: normal@buy=random
 ##                      (random affordable cards, 25% stop after each buy).
 ##   seat_rotate=1      shift the kinds one seat per game (fair seat mix).
-##   manual=1           manual placement through each bot's place().
+##   manual=0/1         (bots= only) 1, the default with bots=: each bot places
+##                      its ship through place() (ties split by the bot rng);
+##                      0 forces the fixed auto placement. The legacy path
+##                      (no bots=) always auto-places.
 ##   turn_limit=1       optional turn-15 rule.
 ##   stats=1            (bots= only) per-card and game-level balance metrics
 ##                      gathered from match events: adds "stats" (raw, additive
@@ -19,9 +22,16 @@ extends SceneTree
 ##   out=path           also write the summary JSON to this file.
 ##   merge=a.json,b.json  no games: add up the "stats" of several out= files
 ##                      (from stats=1 runs) and print {"stats", "report"}.
+## Bot seeds come from Bots.seat_seed(match seed, seat), the same formula the
+## UI uses (M3 review: was s * 7919 + seat * 104729 + 17, so bots= numbers
+## from before that change are not seed-for-seed comparable).
+## Timing: turn_plan_ms_* sums every bot's plan() in a turn (the sim runs them
+## one after another); turn_slowest_bot_ms_* is the slowest single bot, which
+## is the real wait in the UI (it runs the bots in parallel); worst_turn names
+## the turn with the largest sum; turn_ms_by_alive splits it by ships afloat.
 ## With bots= the summary adds win rate per kind (95% Wilson interval),
-## per-kind plan() timing and buys per kind, and hand sizes per kind (rules
-## v0.26: every owned card is in hand): hand_avg (at the start of each turn,
+## per-kind plan(), answer() and shop() timing (avg / max / calls), buys per
+## kind, and hand sizes per kind (rules v0.26: every owned card is in hand): hand_avg (at the start of each turn,
 ## ships afloat), hand_max, hand_end_avg (survivors at game end).
 
 const Match = preload("res://scripts/core/match.gd")
@@ -32,7 +42,7 @@ const HeuristicBot = preload("res://scripts/ai/heuristic_bot.gd")
 
 func _init() -> void:
 	var opts := {"games": 10, "players": 2, "map": "map1", "seed": 1, "turns": 40,
-		"bots": "", "seat_rotate": 0, "manual": 0, "turn_limit": 0,
+		"bots": "", "seat_rotate": 0, "manual": -1, "turn_limit": 0,
 		"stats": 0, "out": "", "merge": ""}
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.split("=", true, 1)
@@ -148,7 +158,13 @@ func _run_bots(opts: Dictionary) -> void:
 	var kind_shared := {}     # kind -> games shared (draw) by a seat of that kind
 	var kind_buys := {}       # kind -> cards bought
 	var plan_ms := {}         # kind -> [total_ms, calls, max_ms]
+	var answer_ms := {}       # kind -> [total_ms, calls, max_ms] for answer()
+	var shop_ms := {}         # kind -> [total_ms, calls, max_ms] for shop()
 	var turn_ms := []         # per turn: all bots' plan() time together
+	var turn_max_ms := []     # per turn: the slowest single bot's plan() (the UI
+	                          # runs bots in parallel, so this is the real wait)
+	var worst_turn := {}      # the turn with the largest turn_ms: game, turn, alive, ms
+	var by_alive := {}        # ships afloat -> [turns, sum ms, max ms, max slowest bot ms]
 	var hand_acc := {}        # kind -> [sum of hand sizes at turn start, samples, max, sum at end, survivors at end]
 	var buys := {}
 	var buy_won := {}         # card name -> buys whose buyer won the game outright
@@ -165,6 +181,7 @@ func _run_bots(opts: Dictionary) -> void:
 	var st := _stats_new() if do_stats else {}
 	for g in range(int(opts["games"])):
 		var s := int(opts["seed"]) + g
+		# manual -1 (not given) counts as 1: bots place their own ships.
 		var m = Match.create(n_players, str(opts["map"]), s, null, int(opts["manual"]) != 0)
 		m.use_turn_limit = int(opts["turn_limit"]) != 0
 		var seat_kind := []
@@ -173,7 +190,7 @@ func _run_bots(opts: Dictionary) -> void:
 			var off: int = g if int(opts["seat_rotate"]) != 0 else 0
 			var k: String = kinds[(seat + off) % kinds.size()]
 			seat_kind.append(k)
-			bots.append(_make_bot(k, s * 7919 + seat * 104729 + 17))
+			bots.append(_make_bot(k, Bots.seat_seed(s, seat)))
 			kind_seats[k] = int(kind_seats.get(k, 0)) + 1
 		for k in _unique(seat_kind):
 			kind_games[k] = int(kind_games.get(k, 0)) + 1
@@ -193,6 +210,7 @@ func _run_bots(opts: Dictionary) -> void:
 					evade0[p.index] = p.status.get("evade", []).duplicate()
 				_stats_plan_time(st, gs, m)
 			var this_turn := 0.0
+			var this_max := 0.0
 			for p in m.alive_players():
 				var k: String = seat_kind[p.index]
 				var ha: Array = hand_acc.get(k, [0, 0, 0, 0, 0])
@@ -201,11 +219,19 @@ func _run_bots(opts: Dictionary) -> void:
 				var pl: Array = bots[p.index].plan(m, p.index)
 				var ms := (Time.get_ticks_usec() - t0) / 1000.0
 				this_turn += ms
-				var acc: Array = plan_ms.get(k, [0.0, 0, 0.0])
-				plan_ms[k] = [acc[0] + ms, acc[1] + 1, max(acc[2], ms)]
+				this_max = max(this_max, ms)
+				_time_add(plan_ms, k, ms)
 				if m.submit_plan(p.index, pl) != "":
 					plan_errors += 1
+			if turn_ms.is_empty() or this_turn > float(worst_turn.get("ms", -1.0)):
+				worst_turn = {"game": g, "seed": s, "turn": int(m.turn),
+					"alive": m.alive_players().size(), "ms": snappedf(this_turn, 0.01),
+					"slowest_bot_ms": snappedf(this_max, 0.01)}
 			turn_ms.append(this_turn)
+			turn_max_ms.append(this_max)
+			var na: int = m.alive_players().size()
+			var ba: Array = by_alive.get(na, [0, 0.0, 0.0, 0.0])
+			by_alive[na] = [ba[0] + 1, ba[1] + this_turn, max(ba[2], this_turn), max(ba[3], this_max)]
 			var tev: Array = m.resolve_turn()
 			var guard := 0
 			while m.is_choosing():
@@ -218,7 +244,10 @@ func _run_bots(opts: Dictionary) -> void:
 					var ch: Dictionary = m.choice_for(i)
 					if ch.is_empty() or ch["answered"]:
 						continue
-					if m.answer_choice(i, bots[i].answer(m, ch)) != "":
+					var ta := Time.get_ticks_usec()
+					var ans: Dictionary = bots[i].answer(m, ch)
+					_time_add(answer_ms, seat_kind[i], (Time.get_ticks_usec() - ta) / 1000.0)
+					if m.answer_choice(i, ans) != "":
 						answer_errors += 1
 						m.answer_choice(i, {})
 				tev.append_array(m.resolve_turn())
@@ -233,7 +262,9 @@ func _run_bots(opts: Dictionary) -> void:
 					offers[on] = int(offers.get(on, 0)) + 1
 					if do_stats:
 						_stats_card(st, m, id)["offers"] += 1
+				var tsh := Time.get_ticks_usec()
 				bots[cs].shop(m, cs)
+				_time_add(shop_ms, seat_kind[cs], (Time.get_ticks_usec() - tsh) / 1000.0)
 				m.finish_shopping(cs)
 			m.end_turn()
 		lengths.append(m.turn)
@@ -325,7 +356,9 @@ func _run_bots(opts: Dictionary) -> void:
 			"games": gk, "seats": kind_seats[k], "wins": wk, "shared_wins": int(kind_shared.get(k, 0)),
 			"win_rate": snappedf(float(wk) / max(1, gk), 0.001), "win_rate_ci95": wilson(wk, gk),
 			"plan_ms_avg": snappedf(acc[0] / max(1, acc[1]), 0.01), "plan_ms_max": snappedf(acc[2], 0.01),
-			"plan_calls": acc[1], "buys": kind_buys.get(k, {}),
+			"plan_calls": acc[1],
+			"answer_ms": _time_out(answer_ms, k), "shop_ms": _time_out(shop_ms, k),
+			"buys": kind_buys.get(k, {}),
 			"hand_avg": snappedf(float(hand_acc.get(k, [0, 0])[0]) / max(1, hand_acc.get(k, [0, 0])[1]), 0.01),
 			"hand_max": int(hand_acc.get(k, [0, 0, 0])[2]),
 			"hand_end_avg": snappedf(float(hand_acc.get(k, [0, 0, 0, 0, 0])[3]) / max(1, hand_acc.get(k, [0, 0, 0, 0, 0])[4]), 0.01),
@@ -335,6 +368,11 @@ func _run_bots(opts: Dictionary) -> void:
 	for t in turn_ms:
 		tmax = max(tmax, t)
 		tsum += t
+	var smax := 0.0
+	var ssum := 0.0
+	for t in turn_max_ms:
+		smax = max(smax, t)
+		ssum += t
 	var summary := {
 		"games": opts["games"], "players": opts["players"], "map": opts["map"],
 		"bots": kinds, "seat_rotate": opts["seat_rotate"],
@@ -351,12 +389,40 @@ func _run_bots(opts: Dictionary) -> void:
 		"per_game": _per_game(flow, lengths.size()),
 		"turn_plan_ms_avg": snappedf(tsum / max(1, turn_ms.size()), 0.01),
 		"turn_plan_ms_max": snappedf(tmax, 0.01),
+		"turn_slowest_bot_ms_avg": snappedf(ssum / max(1, turn_max_ms.size()), 0.01),
+		"turn_slowest_bot_ms_max": snappedf(smax, 0.01),
+		"worst_turn": worst_turn,
+		"turn_ms_by_alive": _by_alive_out(by_alive),
+		"manual_placement": int(opts["manual"]) != 0,
 		"buys_by_card": buys,
 	}
 	if do_stats:
 		summary["stats"] = st
 		summary["report"] = _stats_report(st)
 	_emit(summary, opts)
+
+
+## {"6": {"turns", "avg_ms", "max_ms", "slowest_bot_max_ms"}, ...}: all bots'
+## plan() time per turn, by ships afloat at the start of the turn.
+static func _by_alive_out(by_alive: Dictionary) -> Dictionary:
+	var out := {}
+	var keys := by_alive.keys()
+	keys.sort()
+	for na in keys:
+		var a: Array = by_alive[na]
+		out[str(na)] = {"turns": a[0], "avg_ms": snappedf(a[1] / max(1, a[0]), 0.01),
+			"max_ms": snappedf(a[2], 0.01), "slowest_bot_max_ms": snappedf(a[3], 0.01)}
+	return out
+
+
+static func _time_add(acc: Dictionary, k: String, ms: float) -> void:
+	var a: Array = acc.get(k, [0.0, 0, 0.0])
+	acc[k] = [a[0] + ms, a[1] + 1, max(a[2], ms)]
+
+
+static func _time_out(acc: Dictionary, k: String) -> Dictionary:
+	var a: Array = acc.get(k, [0.0, 0, 0.0])
+	return {"avg": snappedf(a[0] / max(1, a[1]), 0.01), "max": snappedf(a[2], 0.01), "calls": a[1]}
 
 
 ## "normal" or a tuning variant "normal@spend_weight=0.3@samples=4"

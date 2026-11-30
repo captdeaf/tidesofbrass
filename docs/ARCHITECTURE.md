@@ -181,16 +181,17 @@ For bots that search (M3). None of these read or advance the original's `m.rng`;
 |---|---|
 | `error` | `""`, or why the call was refused (not planning, wrong number of plans, a slot that is not 3 Strings, a card not in hand); then nothing changed and no other key is present |
 | `hull`, `hull_before`, `alive`, `pos`, `facing`, `coin_earned`, `coin` | per player index, after the turn (before shopping and `end_turn()`; v0.24: clean-up never changes hull) |
+| `catch_up` | per player: `1` if its `coin` includes the catch-up coin (hull <= `Match.CATCH_UP_HULL` after the turn), else `0`; always `0` for a sunk player or when the game ended (no income is counted then). Computed by the same helper (`_catch_up_coin`) that `_compute_income()` pays it with, so `coin - catch_up` is the income before catch-up; bots should read this instead of re-deriving it (M3 review) |
 | `damage_taken` | per player: sum of its `damage` events (after Brace / Evade; terrain, collisions and mines included) |
 | `damage_dealt` | per player: sum of the `hit` amounts it caused (before Brace / Evade) |
 | `sunk` | players that sank this turn; `game_over`, `winners` (`[]` unless over) |
 | `events` | the turn's events (only with `with_events = true`) |
 
-Measured headless (Godot 4.7.2, this machine, mid-game turn 6 on map1, average of 500 calls): 2 players: `clone()` 0.03 ms, `clone_for()` 0.11 ms, `simulate_turn()` 0.33 ms; 6 players (5 afloat): 0.06 ms, 0.31 ms, 0.78 ms. Tested in `tests/unit/test_clone.gd` (clone continues identically, independence, holdings, redeal consistency, `simulate_turn()` against the normal path on many seeds).
+Measured headless (Godot 4.7.2, this machine, mid-game turn 6 on map1, average of 500 calls): 2 players: `clone()` 0.03 ms, `clone_for()` 0.11 ms, `simulate_turn()` 0.33 ms; 6 players (5 afloat): 0.06 ms, 0.31 ms, 0.78 ms. Tested in `tests/unit/test_clone.gd` (clone continues identically, independence, holdings, redeal consistency, `simulate_turn()` against the normal path on many seeds, `catch_up`, and no leak through `clone_for()`: matches that differ only in an enemy's face-down plan slots or hidden choice answer give identical clones for the same caller seed, while planning and while choosing).
 
 ## Bots (`godot/scripts/ai/`)
 
-`bots.gd` is the only entry point the UI and `sim.gd` use: `Bots.make(kind, seed)` with `kind` in `KINDS = ["random", "easy", "normal", "hard"]` (default seat `"normal"`; unknown kinds give `"random"`). Every bot has its own seeded `rng` and:
+`bots.gd` is the only entry point the UI and `sim.gd` use: `Bots.make(kind, seed)` with `kind` in `KINDS = ["random", "easy", "normal", "hard"]` (default seat `"normal"`; unknown kinds give `"random"`). `Bots.seat_seed(match_seed, seat)` returns the seed for the bot in a seat, `match_seed * 31 + seat`; the UI and `sim.gd` both use it, so a sim game and the same game in the UI give every bot the same rng stream (M3 review: `sim.gd` used `s * 7919 + seat * 104729 + 17` before, so `bots=` sim numbers from before the change are not seed-for-seed comparable). Every bot has its own seeded `rng` and:
 
 | Method | Does |
 |---|---|
@@ -199,7 +200,36 @@ Measured headless (Godot 4.7.2, this machine, mid-game turn 6 on map1, average o
 | `answer(m, choice) -> Dictionary` | answer for `m.choice_for(i)` (v0.27: always a Change Orders choice; one call) |
 | `place(m, i) -> Array` | `[cell, facing]` from `m.placement_cells(i)`, or `[]` |
 
-Bots never change `m` (all search runs on `clone()` / `clone_for(i, bot.rng)`) and use public information only. `plan()` is safe on a WorkerThreadPool thread; the UI (`ui/game/bot_job.gd`) runs it on a copy of the match and submits plans in seat order, so results do not depend on timing. `heuristic_bot.gd` ranks candidate plans by a solo preview prefilter, then simulates them against sampled enemy plans; levels differ only in search size and enemy model (Easy 2 samples x 10 plans, Normal 6 x 40, Hard 12 x 90). `random_bot_adapter.gd` wraps `random_bot.gd` in the same API. Measured: Hard about 0.3-0.4 s per `plan()`, about 1.8 s for a 6-bot turn.
+Bots never change `m` (all search runs on `clone()` / `clone_for(i, bot.rng)`) and use public information only (tested in `tests/unit/test_bot_api.gd`: `plan()` is unchanged by the opponent's face-down plan, the market deck order and `m.rng`'s state, Hard included; `answer()` is unchanged by the opponent's face-down cards and held answer; `shop()` by the order of the undrawn market deck). `plan()` is safe on a WorkerThreadPool thread; the UI (`ui/game/bot_job.gd`) runs it on a copy of the match and submits plans in seat order, so results do not depend on timing. `random_bot_adapter.gd` wraps `random_bot.gd` in the same API.
+
+`heuristic_bot.gd` (Easy / Normal / Hard) builds candidate plans from the hand (starters plus the best `max_hand_market` market cards by a one-card preview), ranks them by a solo preview prefilter, keeps the top `width`, simulates them (`simulate_turn()` on `clone_for()` copies) against `samples` sampled enemy plans, and scores the result (`_eval`; the catch-up coin is taken from `simulate_turn()`'s `catch_up`). Levels differ only in search size and enemy model, never in information:
+
+| Level | First pass (2p) | Refine | Enemy model | Change Orders |
+|---|---|---|---|---|
+| Easy | 2 samples x 10 plans, noise 2 | none | 1 random plan | 1 rollout, top 4 cards |
+| Normal | 6 x 40 (`max_sims` 360) | none | best of 3 by solo score | 4 rollouts, top 6 cards |
+| Hard | 6 x 80 (`max_sims` 480) | top 10 get 30 more samples | best of 10, `aim` on own paths | 8 rollouts, top 8 cards |
+
+- Bigger tables: `max_sims` scales by 2 / ships afloat (samples cut first, to `min_samples` 3, then width: Hard is 3 x 53 at 6 ships), refine samples by (2 / ships afloat)^2 (13 at 3 ships, 7 at 4). Since the M3 review the refine stage is off at 5-6 ships afloat (`refine_max_alive` 4): it gave only 3-4 extra samples there and cost about 14% of `plan()`.
+- Change Orders (`answer()`): options are decline or (later slot, free card); only the best `choice_cards` distinct free cards by a one-card solo preview are rolled out, and `choice_samples` scales by 2 / ships afloat.
+- Ties: `_rank` and `_pick_best` share one rule: sort by the raw score, then shuffle each run of neighbours within `TIE_EPS` (1e-6) with the bot's rng, so list order (port cards before starboard) never decides.
+
+Measured (Godot 4.7.2 headless, this machine, one process, bots run one after another; `sim.gd` reports these per kind and per turn). The UI runs the bots of a turn in parallel, so the wait a player sees is about the slowest single bot, not the 6-bot sum.
+
+| What | Avg | Worst | Source |
+|---|---|---|---|
+| Hard `plan()`, 2p (vs Normal) | 542 ms | 807 ms | 10 games, 109 calls |
+| Normal `plan()`, 2p | 235-280 ms | 418 ms | 10 + 10 games |
+| Hard `plan()`, 6p table | 404 ms | 775 ms (2 afloat) | 3 games, 154 calls |
+| 6-Hard-bot turn, sum of `plan()` | 1.64 s | 2.17 s (4 afloat, turn 6) | 3 games, 38 turns |
+| same, 6 ships afloat | 1.69 s | 2.08 s | 10 turns |
+| 6-Hard-bot turn, slowest single bot | 0.51 s | 0.78 s | same run |
+| `answer()` Hard, 2p, ~20 free cards | 59 ms | 61 ms | bench, 4 positions (145 / 160 ms unpruned) |
+| `answer()` Hard, 6p | 37 ms | 42 ms | bench, 3 positions |
+| `answer()` Normal, 2p | 26 ms | 28 ms | bench |
+| `shop()` any level | 1.3-1.5 ms | 3.6 ms | all runs |
+
+Before the refine cut the worst 6-Hard-bot turn was 2.64 s (6 afloat, turn 5; 3 games), so the 3 s budget had little margin. The remaining cost that grows with the game is the solo prefilter (about 0.1 s at a 9-card hand, 0.37 s at 16).
 
 ## Placement
 

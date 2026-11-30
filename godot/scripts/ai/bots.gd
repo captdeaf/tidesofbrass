@@ -34,3 +34,10 @@ static func make(kind: String, seed: int):
 			return HeuristicBot.new(HeuristicBot.params_for(kind), seed)
 		_:
 			return RandomBotAdapter.new(seed)
+
+
+## Seed for the bot in `seat` of a match created with `match_seed`. UI and
+## sim both use this, so a sim game and the same game in the UI give every
+## bot the same rng stream.
+static func seat_seed(match_seed: int, seat: int) -> int:
+	return match_seed * 31 + seat

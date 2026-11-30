@@ -95,12 +95,17 @@ panel), `seats` (one of `SEAT_KINDS` per player), `seat_kind(i)`, `seat_label(ki
 `"bot"` and unknown values read as `"normal"`, missing seats are Normal bots,
 and the normalized list is written back to `config.seats` so Rematch keeps the
 kinds. Each bot seat gets one bot object, `Bots.make(kind, bot_seed(seed, i))`
-with `bot_seed = match_seed * 31 + i` (`scripts/ai/bots.gd`, owned by
+with `bot_seed = Bots.seat_seed(match_seed, i)` (`match_seed * 31 + i`; `scripts/ai/bots.gd`, owned by
 ai-opponent); it places, plans, answers choices and shops for that seat.
 
 **Thinking without freezing.** Every bot decision is a `game/bot_job.gd`
 (`BotJob`): the controller clones the match on the main thread
-(`m.clone()`, without history: bots read public state, not the log), the bot works on the clone, and the controller applies the
+(for plan, answer and placement `m.clone_for(i, rng)`: only what seat i may
+know, with the market deck reshuffled, other players' face-down slots and
+answers hidden and a throwaway rng seeded from match seed, turn, seat and
+job number; for shopping a full `m.clone()`, since the bought rows are
+replayed on the real match and must refill from the real deck order; no
+history either way), the bot works on the copy, and the controller applies the
 result to the real match on the main thread (`submit_plan`, `answer_choice`,
 `place_ship`; for shopping the rows the bot bought on the clone are bought
 again on the real match, which gives the same cards). Only the controller

@@ -645,11 +645,15 @@ func _compute_income() -> void:
 		for b in board.buoys("trade"):
 			if _holds(p, b):
 				c += 1
-		# Catch-up coin (rules v0.28): a fixed threshold of 6 hull, not half
-		# of MAX_HULL.
-		if p.hull <= CATCH_UP_HULL:
-			c += 1
+		c += _catch_up_coin(p)
 		p.coin = c
+
+
+## The catch-up coin in p's income (rules "Income", v0.28): 1 while hull <=
+## CATCH_UP_HULL (a fixed threshold of 6 hull, not half of MAX_HULL), else 0.
+## _compute_income() pays it and simulate_turn() reports it (`catch_up`).
+func _catch_up_coin(p) -> int:
+	return 1 if p.hull <= CATCH_UP_HULL else 0
 
 
 func _holds(p, cell: Vector2i) -> bool:
@@ -1400,7 +1404,9 @@ func _redeal(p, orig, revealed: int, rng: RandomNumberGenerator) -> void:
 ## MARKET phase with coin counted, or GAME_OVER; history gets the events; but
 ## nothing is added to `actions` (replayable becomes false).
 ## Returns {"error": ""} plus, per player index: hull, hull_before, alive,
-## pos, facing, coin_earned, coin, damage_taken (sum of `damage` events, after
+## pos, facing, coin_earned, coin, catch_up (1 if `coin` includes the
+## catch-up coin, else 0; always 0 when the game ended or the player is
+## sunk, since no income is counted then), damage_taken (sum of `damage` events, after
 ## Brace / Evade, terrain and collisions included), damage_dealt (sum of `hit`
 ## amounts it caused, before Brace / Evade); and sunk (indices that sank this
 ## turn), game_over, winners ([] unless over), events (only with
@@ -1463,7 +1469,7 @@ func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Di
 		_compute_income()
 		_shopping_done.clear()
 	var out := {"error": "", "hull": [], "hull_before": hull_before, "alive": [], "pos": [], "facing": [],
-		"coin_earned": [], "coin": [], "damage_taken": [], "damage_dealt": [], "sunk": [],
+		"coin_earned": [], "coin": [], "catch_up": [], "damage_taken": [], "damage_dealt": [], "sunk": [],
 		"game_over": phase == Phase.GAME_OVER, "winners": winners() if phase == Phase.GAME_OVER else []}
 	for p in players:
 		out["hull"].append(p.hull)
@@ -1472,6 +1478,9 @@ func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Di
 		out["facing"].append(p.facing)
 		out["coin_earned"].append(p.coin_earned)
 		out["coin"].append(p.coin)
+		# Same helper _compute_income() paid it with; income is only counted
+		# for living players when the game goes on to the market.
+		out["catch_up"].append(_catch_up_coin(p) if phase == Phase.MARKET and p.alive else 0)
 	var taken := []
 	var dealt := []
 	taken.resize(n)
@@ -1495,6 +1504,11 @@ func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Di
 
 # ---------------------------------------------------------------- helpers
 
+## Auto placement's facing: the neighbour closest to the centre. Ties go to
+## the lower facing (first found, strict <), so auto placement is one-sided:
+## a ship with two equally central neighbours always turns the same way. The
+## designer kept this as is (M3 review
+## finding #4); balance sims should use manual bot placement, not auto.
 func _facing_towards_centre(c: Vector2i) -> int:
 	var best := 0
 	var best_d := 999

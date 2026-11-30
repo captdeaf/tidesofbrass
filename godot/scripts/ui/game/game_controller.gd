@@ -10,9 +10,11 @@ extends Node
 ## method below. Bot seats are answered here by one bot object per seat
 ## (Bots.make(kind, bot_seed(seed, i))), no signal.
 ##
-## Bots think on a CLONE of the match (m.clone(), no history) taken on the main
-## thread; in the scene tree that runs on a WorkerThreadPool task, so the UI
-## keeps drawing. The result is applied to the real match on the main thread,
+## Bots think on a copy of the match taken on the main thread: for plan,
+## answer and placement m.clone_for(i, rng) (only what seat i may know: the
+## market deck reshuffled, other plans hidden, a fresh rng), for shopping a
+## full m.clone() (see _job_match()). In the scene tree that runs on a
+## WorkerThreadPool task, so the UI keeps drawing. The result is applied to the real match on the main thread,
 ## in seat order. Nothing but this controller mutates the match.
 ##
 ##   signal                          answered by
@@ -102,6 +104,11 @@ var _answered := false
 var _history_seen := 0
 var _jobs: Array = []            # BotJobs on the thread pool, not yet collected
 var _quitting := false
+var _match_seed := 0
+var _job_serial := 0             # bot jobs started so far (seeds the clone_for rng)
+## Tests: give every bot job a full m.clone() (the pre-clone_for behaviour),
+## to check clone_for() changes no bot decision.
+var full_clone_jobs := false
 signal _responded
 signal _job_finished
 
@@ -126,6 +133,8 @@ func setup(cfg: Dictionary) -> void:
 	if not config.has("seed"):
 		config["seed"] = randi()  # UI choice of a seed; the game itself stays deterministic
 	var match_seed := int(config["seed"])
+	_match_seed = match_seed
+	_job_serial = 0
 	m = Match.create(n, str(config.get("map", "map1")), match_seed, null,
 		bool(config.get("manual_placement", true)))
 	m.use_turn_limit = bool(config.get("turn_limit", false))
@@ -151,7 +160,7 @@ static func normalize_seats(raw: Array, n: int) -> Array:
 
 ## The bot seed for seat i: derived only from the match seed and the seat.
 static func bot_seed(match_seed: int, i: int) -> int:
-	return match_seed * 31 + i
+	return Bots.seat_seed(match_seed, i)
 
 
 ## "Human", "Easy bot", "Normal bot", "Hard bot", "Random bot".
@@ -413,7 +422,7 @@ func _use_threads() -> bool:
 ## of the match made now, on this (the main) thread. With threads the job
 ## runs on the WorkerThreadPool; otherwise it runs here at once.
 func _start_job(i: int, op: String) -> BotJob:
-	var job := BotJob.new(bots[i], m.clone(), i, op)
+	var job := BotJob.new(bots[i], _job_match(i, op), i, op)
 	if _use_threads():
 		job.start()
 		_jobs.append(job)
@@ -422,6 +431,31 @@ func _start_job(i: int, op: String) -> BotJob:
 	else:
 		job.run()
 	return job
+
+
+## The match copy a bot job gets (made on the main thread).
+## PLAN / ANSWER / PLACE: m.clone_for(i, rng): only what seat i may know (the
+## market deck sorted then reshuffled, other players' unrevealed plan slots
+## and Change Orders answers hidden, a fresh rng), so secrecy never depends
+## on bot code. `rng` is a throwaway generator seeded from the match seed,
+## turn, seat and job number (never the clock, never m.rng), so games stay
+## reproducible. The bots call clone_for(i, bot.rng) on what they get and
+## read only public info, so their decisions are the same as on a full clone.
+## SHOP: a full m.clone(), because the controller replays the bought rows on
+## the real match: the clone must refill the row from the REAL market deck
+## order with the real rng state, or the rows would name different cards.
+func _job_match(i: int, op: String):
+	_job_serial += 1
+	if op == BotJob.SHOP or full_clone_jobs:
+		return m.clone()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = job_rng_seed(_match_seed, m.turn, i, _job_serial)
+	return m.clone_for(i, rng)
+
+
+## Seed of the throwaway rng for a bot job's clone_for() copy.
+static func job_rng_seed(match_seed: int, turn: int, i: int, serial: int) -> int:
+	return hash([match_seed, turn, i, serial])
 
 
 ## The job's result, once it is done (awaits _job_finished while it runs).

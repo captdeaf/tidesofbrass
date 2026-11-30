@@ -447,6 +447,9 @@ func test_simulate_turn_matches_slow_path() -> bool:
 				check_eq([r["hull"][p.index], r["alive"][p.index], r["pos"][p.index], r["facing"][p.index],
 					r["coin"][p.index]], [p.hull, p.alive, p.pos, p.facing, p.coin], "summary")
 			check_eq(r["game_over"], slow.is_over(), "game over flag")
+			for p in slow.players:
+				var cu: int = 1 if not slow.is_over() and p.alive and p.hull <= Match.CATCH_UP_HULL else 0
+				check_eq(r["catch_up"][p.index], cu, "catch_up p%d" % p.index)
 			# With an answer callback: same answers on both paths.
 			var slow2 = m.clone()
 			var fast2 = m.clone()
@@ -479,6 +482,36 @@ func test_simulate_turn_summary_and_errors() -> bool:
 	check_eq(c.phase, Match.Phase.MARKET, "market next")
 	check(c.simulate_turn([[], []]).get("error", "") != "", "only while planning")
 	check(m.phase == Match.Phase.PLANNING and m.players[1].hull == 12, "original untouched")
+	return true
+
+
+## M3 review finding #10: simulate_turn() reports the catch-up coin
+## (`catch_up`), from the same helper that pays it, so bots need not re-derive
+## it. It follows the hull after the turn.
+func test_simulate_turn_reports_catch_up() -> bool:
+	var coins := {}
+	for start_hull in [12, Match.CATCH_UP_HULL + 2, Match.CATCH_UP_HULL + 1, Match.CATCH_UP_HULL]:
+		var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
+		m.start_turn()
+		m.market_row.erase(BOARD)
+		m.market_deck.erase(BOARD)
+		m.players[0].hand = [BOARD, A, B, C, D]
+		m.players[1].hand = [A, B, C, D, E]
+		m.players[1].hull = start_hull
+		var plans := [[BOARD, "", ""], [A, "", ""]]
+		var slow = m.clone()
+		_slow_turn(slow, plans, _decline)
+		var r: Dictionary = m.clone().simulate_turn(plans)
+		check_eq(r["error"], "", "ok")
+		check_eq(r["hull"][1], start_hull - 1, "boarded for 1")
+		var expect: int = 1 if start_hull - 1 <= Match.CATCH_UP_HULL else 0
+		check_eq(r["catch_up"], [0, expect], "catch_up from hull %d" % start_hull)
+		check_eq(r["coin"], [slow.players[0].coin, slow.players[1].coin], "coin as the slow path")
+		coins[start_hull] = r["coin"][1]
+	# The only difference the hull makes to income is the catch-up coin.
+	check_eq(coins[Match.CATCH_UP_HULL + 1] - coins[12], 1, "catch-up at 7 -> 6")
+	check_eq(coins[Match.CATCH_UP_HULL + 2], coins[12], "no catch-up at 8 -> 7")
+	check_eq(coins[Match.CATCH_UP_HULL], coins[Match.CATCH_UP_HULL + 1], "still catch-up below")
 	return true
 
 
@@ -552,6 +585,94 @@ func test_clone_for_while_choosing_hides_answers() -> bool:
 		check_eq(_ms(ch1["cards"]), _ms(c._free_hand_cards(q, 0)), "choice cards from the clone's plan")
 		check_eq(c.choice_for(0), m.choice_for(0), "own choice kept")
 		check_eq(c.players[0].plan, m.players[0].plan, "own plan kept")
+	return true
+
+
+## M3 review finding #6: what the viewer can't see must not leak through
+## clone_for(). Two choosing-phase matches that differ only in the enemy's
+## face-down later-slot cards (same filled slots, same hand contents), and a
+## third that also differs in the enemy's (hidden) choice answer, give
+## identical clones for the same caller seed: enemy plan, hand, choices, the
+## whole state and the caller's rng state.
+func test_clone_for_choosing_does_not_leak_hidden_slots() -> bool:
+	var ms := []
+	for variant in range(3):
+		var m = Match.create(2, "blank", 4)
+		m.place(0, Vector2i(-4, 2), 0)
+		m.place(1, Vector2i(4, -2), 0)
+		m.start_turn()
+		for id in [REPLAN, REPLAN_2]:
+			m.market_row.erase(id)
+			m.market_deck.erase(id)
+		m.players[0].hand = [REPLAN, A, B, C, D]
+		m.players[1].hand = [REPLAN_2, A, B, C, E]
+		check_eq(m.submit_plan(0, [REPLAN, A, B]), "", "plan 0")
+		var later: Array = [E, C] if variant != 1 else [A, B]
+		check_eq(m.submit_plan(1, [REPLAN_2, later[0], later[1]]), "", "plan 1")
+		m.resolve_turn()
+		check(m.is_choosing(), "choices open")
+		check_eq(m.answer_choice(0, {"slot": 2, "card": C}), "", "p0 answers")
+		if variant == 2:
+			check_eq(m.answer_choice(1, {"slot": 1, "card": A}), "", "p1 answers (hidden)")
+		ms.append(m)
+	check(ms[0].players[1].plan != ms[1].players[1].plan, "the real plans differ")
+	check_eq(_ms(ms[0].players[1].hand), _ms(ms[1].players[1].hand), "same hand contents")
+	for s in range(20):
+		var clones := []
+		var states := []
+		for m in ms:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = s
+			clones.append(m.clone_for(0, rng))
+			states.append(rng.state)
+		for k in [1, 2]:
+			var what := "seed %d variant %d" % [s, k]
+			check_eq(clones[k].players[1].plan, clones[0].players[1].plan, what + ": enemy plan")
+			check_eq(clones[k].players[1].hand, clones[0].players[1].hand, what + ": enemy hand")
+			check_eq(Match.to_json_safe(clones[k]._choices), Match.to_json_safe(clones[0]._choices),
+				what + ": choices")
+			check_eq(clones[k].choice_for(1), clones[0].choice_for(1), what + ": enemy choice")
+			check_eq(states[k], states[0], what + ": caller rng state")
+			check_eq(str(clones[k].rng.state), str(clones[0].rng.state), what + ": clone rng")
+			check_eq(_state(clones[k]), _state(clones[0]), what + ": whole state")
+	return true
+
+
+## Same while planning: matches identical except player 1's submitted plan
+## (or no plan at all) give identical clone_for(0, rng).
+func test_clone_for_planning_does_not_leak_enemy_plan() -> bool:
+	var compared := 0
+	for n in [2, 3]:
+		for s in range(1, 6):
+			var base = _game(n, s, 3)
+			if base.is_over() or not base.players[1].alive:
+				continue
+			var hand: Array = base.players[1].hand
+			var plans := [[hand[0], hand[1], hand[2]], ["", hand[3], hand[1]], null]
+			var ms := []
+			for plan in plans:
+				var m = base.clone()
+				check_eq(m.submit_plan(0, ["", "", ""]), "", "same own plan")
+				if plan != null:
+					check_eq(m.submit_plan(1, plan), "", "enemy plan")
+				ms.append(m)
+			check(ms[0].players[1].plan != ms[1].players[1].plan, "real plans differ")
+			for cs in range(5):
+				var clones := []
+				var states := []
+				for m in ms:
+					var rng := RandomNumberGenerator.new()
+					rng.seed = cs
+					clones.append(m.clone_for(0, rng))
+					states.append(rng.state)
+				for k in [1, 2]:
+					var what := "n%d s%d seed %d variant %d" % [n, s, cs, k]
+					check_eq(clones[k].players[1].plan, clones[0].players[1].plan, what + ": enemy plan")
+					check_eq(clones[k].players[1].hand, clones[0].players[1].hand, what + ": enemy hand")
+					check_eq(states[k], states[0], what + ": caller rng state")
+					check_eq(_state(clones[k]), _state(clones[0]), what + ": whole state")
+				compared += 1
+	check(compared >= 20, "compared %d" % compared)
 	return true
 
 

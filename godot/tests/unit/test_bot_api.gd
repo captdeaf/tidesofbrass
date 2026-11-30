@@ -8,6 +8,19 @@ const Bots = preload("res://scripts/ai/bots.gd")
 const HeuristicBot = preload("res://scripts/ai/heuristic_bot.gd")
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
 
+## Hard at a small search: the Hard enemy model (enemy_tries, aim) and the
+## refine stage, cheap enough for a unit test.
+static func _hard_small() -> Dictionary:
+	var p: Dictionary = HeuristicBot.params_for("hard")
+	p.merge({"samples": 2, "width": 8, "enemy_tries": 3, "aim": 1.0, "refine": 3,
+		"refine_samples": 2}, true)
+	return p
+
+
+func _make_kind(k: String, seed: int):
+	return HeuristicBot.new(_hard_small(), seed) if k == "hard_small" else Bots.make(k, seed)
+
+
 ## A small, fast search for tests that play many turns.
 const QUICK := {"kind": "quick", "samples": 2, "width": 8, "enemy_tries": 2,
 	"choice_samples": 1, "max_sims": 16}
@@ -129,7 +142,8 @@ func test_whole_game_is_deterministic() -> bool:
 ## Rules v0.27: every card a player owns is public (known_cards is exact), so
 ## the only hidden information is face-down plans and the market deck order.
 ## A bot's plan must not change when (a) the opponent's already-submitted
-## face-down plan changes, or (b) the market deck is reordered.
+## face-down plan changes, (b) the market deck is reordered, or (c) the
+## match rng (hidden: it decides future shuffles) is in another state.
 func test_plan_ignores_opponents_hidden_cards() -> bool:
 	var tested := 0
 	for seed in range(30, 40):
@@ -147,16 +161,22 @@ func test_plan_ignores_opponents_hidden_cards() -> bool:
 		check_eq(m.submit_plan(1, [h[0], h[1], h[2]]), "", "plan 1")
 		check_eq(m2.submit_plan(1, ["", h[2], h[0]]), "", "plan 2")
 		m3.market_deck.reverse()
+		var m4 = m.clone()
+		m4.rng.seed = m.rng.seed + 7
+		m4.rng.state = m.rng.state ^ 0x5DEECE66D
 		check(m.players[1].plan != m2.players[1].plan, "different hidden plans")
 		check(m.market_deck != m3.market_deck, "different deck order")
-		for c in [m2, m3]:
+		check(m.rng.state != m4.rng.state, "different match rng state")
+		for c in [m2, m3, m4]:
 			check_eq(m.public_holdings(0), c.public_holdings(0), "same public holdings")
-		for k in ["easy", "normal"]:
-			var p1: Array = Bots.make(k, seed).plan(m, 0)
-			var p2: Array = Bots.make(k, seed).plan(m2, 0)
-			var p3: Array = Bots.make(k, seed).plan(m3, 0)
+		for k in ["easy", "normal", "hard_small"]:
+			var p1: Array = _make_kind(k, seed).plan(m, 0)
+			var p2: Array = _make_kind(k, seed).plan(m2, 0)
+			var p3: Array = _make_kind(k, seed).plan(m3, 0)
+			var p4: Array = _make_kind(k, seed).plan(m4, 0)
 			check_eq(p1, p2, "%s plan independent of the opponent's face-down plan" % k)
 			check_eq(p1, p3, "%s plan independent of the market deck order" % k)
+			check_eq(p1, p4, "%s plan independent of the match rng state" % k)
 		tested += 1
 	check(tested >= 5, "enough positions tested (%d)" % tested)
 	return true
@@ -492,4 +512,114 @@ func test_ties_broken_by_rng() -> bool:
 	for seed in range(1, 21):
 		picks[HeuristicBot.new(QUICK, seed)._pick_best([x, y])] = true
 	check_eq(picks.size(), 2, "near-equal sums are split by rng")
+	return true
+
+
+## Give player i a market card from the market (row or deck), so it is owned
+## exactly once.
+static func _give(m, i: int, id: String) -> void:
+	if id in m.market_row:
+		m.market_row.erase(id)
+	m.market_deck.erase(id)
+	m.players[i].hand.append(id)
+
+
+## answer() uses no hidden information: both players play Change Orders in
+## tick 1 on the blank map; two matches differ only in player 1's answer
+## (already given, face down) and in which cards player 1 has face down in
+## ticks 2 and 3. Player 0's bot (same seed) must give the same answer.
+func test_answer_ignores_opponents_hidden_cards() -> bool:
+	var tested := 0
+	for seed in range(1, 9):
+		var m = Match.create(2, "blank", seed)
+		m.place(0, Vector2i(0, 3), 0)
+		m.place(1, Vector2i(1, -2), 3)
+		_give(m, 0, "change_orders__gp")
+		_give(m, 1, "change_orders__gs")
+		for id in ["heavy_gun_port__gp", "running_fire__s2"]:
+			if id in m.market_deck or id in m.market_row:
+				_give(m, 0, id)
+		m.start_turn()
+		var m2 = m.clone()
+		var h1 := []
+		for id in m.players[1].hand:
+			if id != "change_orders__gs":
+				h1.append(id)
+		var h0 := []
+		for id in m.players[0].hand:
+			if id != "change_orders__gp":
+				h0.append(id)
+		check(h1.size() >= 4 and h0.size() >= 2, "hands big enough")
+		for c in [m, m2]:
+			check_eq(c.submit_plan(0, ["change_orders__gp", h0[0], h0[1]]), "", "plan p0")
+		check_eq(m.submit_plan(1, ["change_orders__gs", h1[0], h1[1]]), "", "plan p1 a")
+		check_eq(m2.submit_plan(1, ["change_orders__gs", h1[2], h1[3]]), "", "plan p1 b")
+		m.resolve_turn()
+		m2.resolve_turn()
+		if not (m.is_choosing() and m2.is_choosing()):
+			continue
+		var c1: Dictionary = m.choice_for(1)
+		var c1b: Dictionary = m2.choice_for(1)
+		check(not c1.is_empty() and not c1b.is_empty(), "player 1 has a choice")
+		check_eq(m.answer_choice(1, {}), "", "p1 declines in m")
+		check_eq(m2.answer_choice(1, {"slot": int(c1b["slots"][0]), "card": c1b["cards"][0]}), "",
+			"p1 replans in m2")
+		var ch: Dictionary = m.choice_for(0)
+		var ch2: Dictionary = m2.choice_for(0)
+		check_eq(ch, ch2, "same choice for player 0")
+		for k in ["easy", "normal", "hard_small"]:
+			var a: Dictionary = _make_kind(k, seed).answer(m, ch)
+			var b: Dictionary = _make_kind(k, seed).answer(m2, ch2)
+			check_eq(a, b, "%s answer independent of player 1's hidden cards and answer" % k)
+		tested += 1
+	check(tested >= 4, "enough positions tested (%d)" % tested)
+	return true
+
+
+## shop() uses no hidden information: with the market deck reordered (same
+## row) the bot buys the same cards from the same rows. A bought slot refills
+## from the deck at once, so the cards that can be drawn during this shop (8
+## at either end, whichever is the top) stay put and the rest is reversed.
+func test_shop_ignores_market_deck_order() -> bool:
+	var bought_any := false
+	for seed in range(20, 26):
+		var m = Match.create(2, "map1", seed)
+		if not _advance(m, 3, seed):
+			continue
+		m.submit_plan(0, ["", "", ""])
+		m.submit_plan(1, ["", "", ""])
+		m.resolve_turn()
+		while m.is_choosing():
+			for c in m.pending_choices():
+				m.answer_choice(c["player"], {})
+			m.resolve_turn()
+		if m.is_over() or m.market_deck.size() < 20:
+			continue
+		var i: int = m.current_shopper()
+		for spec in ["normal", "hard", "cheap"]:
+			var runs := []
+			for rev in [false, true]:
+				var c = m.clone()
+				c.players[i].coin = 8
+				if rev:
+					var d: Array = c.market_deck
+					var mid: Array = d.slice(8, d.size() - 8)
+					mid.reverse()
+					c.market_deck = d.slice(0, 8) + mid + d.slice(d.size() - 8)
+					check(c.market_deck != m.market_deck, "deck reordered")
+				var p: Dictionary = HeuristicBot.params_for("hard" if spec == "hard" else "normal")
+				if spec == "cheap":
+					p["buy_base"] = 0.0
+				var row0: Array = c.market_row.duplicate()
+				var h0: int = c.history.size()
+				HeuristicBot.new(p, seed).shop(c, i)
+				var got := []
+				for e in c.history.slice(h0):
+					if e["type"] == "buy":
+						got.append([row0.find(e["card"]), e["card"]])
+				runs.append(got)
+			check_eq(runs[1], runs[0], "%s: same buys with the market deck reordered" % spec)
+			if not runs[0].is_empty():
+				bought_any = true
+	check(bought_any, "some test position bought a card")
 	return true

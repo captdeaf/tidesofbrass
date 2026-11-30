@@ -52,7 +52,7 @@ Designer decisions: bots never cheat at any level (only public info; hidden card
 | A2: Difficulty levels Easy / Normal / Hard by search width and sampling | ai-opponent | 3 levels with measured win rates | Done (v0.24, 2p, 200 games, no limit: Normal beats Easy 72% / loses 12.5%; Hard beats Normal 60.5% / loses 28%) |
 | A3: Balance report: seat win rates, game length, card buy and win-contribution rates, suggested changes | ai-opponent | `docs/balance/` report | Done (v0.27, docs/balance/v0.27.md) |
 | U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | Done |
-| Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings | |
+| Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings || Done (no blockers; 6 minor + 4 nits fixed) |
 
 ## M4 — Online
 

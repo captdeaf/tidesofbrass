@@ -1,7 +1,8 @@
 extends RefCounted
 ## One bot decision (plan, choice answer, shopping or placement) for
-## GameController. The bot works on `m`, a CLONE of the match made on the
-## main thread, so running it on a WorkerThreadPool task never races with the
+## GameController. The bot works on `m`, a copy of the match made on the
+## main thread (clone_for(player, rng) except for SHOP, which needs a full
+## clone(): see GameController._job_match()), so running it on a WorkerThreadPool task never races with the
 ## UI reading (or the controller changing) the real match. The controller
 ## applies `result` to the real match on the main thread.
 ##
