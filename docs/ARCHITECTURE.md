@@ -251,7 +251,7 @@ Entry 0 is always the config (the seed lives inside the log, so the roadmap's `f
 
 | type | fields | recorded by |
 |---|---|---|
-| `config` | `log_version` (4; v0.27), `player_count`, `map`, `seed`, `manual_placement`, `use_turn_limit`, `cards_version` | `create()` / `setup()`; `use_turn_limit` follows `m.use_turn_limit` until the first input |
+| `config` | `log_version` (5; v0.28), `player_count`, `map`, `seed`, `manual_placement`, `use_turn_limit`, `cards_version` | `create()` / `setup()`; `use_turn_limit` follows `m.use_turn_limit` until the first input |
 | `place` | `player`, `pos` [q, r], `facing` | `place_ship()` |
 | `start_turn` | `turn` (the turn it starts) | `start_turn()` |
 | `plan` | `turn`, `player`, `plan` [id, id, id], `private_to` | `submit_plan()` (a re-submitted plan is logged again; the last one counts) |
@@ -265,7 +265,7 @@ Rules of the log:
 - **Only successful calls are recorded.** A call that returns an error, a `push_error` refusal, and `resolve_turn()` while answers are missing (a no-op) record nothing. Entries are only ever appended, never edited, so the log can be streamed.
 - **Turn flow is explicit.** `start_turn`, `resolve_turn` and `end_turn` are entries, not implied: plans can be re-submitted, a player may never submit (three drifts), and `end_turn()` does not require everyone to finish shopping, so inferring them would be ambiguous.
 - **Choice entries.** Each successful `answer_choice()` logs its normalised answer (ints), exactly the `answer` of the history `choice` record (since v0.27 every choice is answered in one call; the two-step Spy entries are gone).
-- **Log version.** `log_version` 4 (rules v0.27) changed no field, only the rules: Spy and Refit choices no longer exist and several boarders on one ship pick clockwise from the victim with no "one contested card stays" exception (different `m.rng` use). `log_version` 3 (rules v0.26) changed no field, only the rules a log replays under: no player decks (setup no longer shuffles starter decks, so `m.rng` is consumed differently), no draw, bought cards to the hand, and Boarding Party steals a random market card from the hand (consumes `m.rng`). `log_version` 2 (rules v0.25) changed the market: clean-up can reshuffle the market discard and refill the row. Logs with an older `log_version` (1, 2 or 3) are refused (`"unsupported log_version 3"`) rather than replayed into a different game. There are no stored saves yet, so nothing is migrated.
+- **Log version.** `log_version` 5 (rules v0.28) changed no field, only the rules: max hull 12, catch-up coin at 6 hull or less, Heavy Broadside 3 damage, Hard to Port / Starboard earn 1 coin (with the card data at version 0.28). `log_version` 4 (rules v0.27) changed no field, only the rules: Spy and Refit choices no longer exist and several boarders on one ship pick clockwise from the victim with no "one contested card stays" exception (different `m.rng` use). `log_version` 3 (rules v0.26) changed no field, only the rules a log replays under: no player decks (setup no longer shuffles starter decks, so `m.rng` is consumed differently), no draw, bought cards to the hand, and Boarding Party steals a random market card from the hand (consumes `m.rng`). `log_version` 2 (rules v0.25) changed the market: clean-up can reshuffle the market discard and refill the row. Logs with an older `log_version` (1 to 4) are refused (`"unsupported log_version 4"`) rather than replayed into a different game. There are no stored saves yet, so nothing is migrated.
 - **Config is fixed.** `m.use_turn_limit` can only change before the first logged input (later changes are refused with `push_error`). Seeds with absolute value 2^53 or more are stored as a decimal String so they survive JSON exactly; `from_actions` accepts an int, a whole float or a String of digits. `cards_version` must match the card database used for the replay.
 - **Checks on replay.** Numbers may be whole floats (JSON). `turn` (and for `choice`: `tick` and `kind`; for `buy`: `card`) are compared with the match, so a log from another game, with a missing or reordered entry, or with a different seed fails at the first entry that doesn't fit. Extra fields (`private_to`) are ignored.
 
@@ -273,7 +273,7 @@ Example (2 players, map1, manual placement; card ids and hexes are illustrative)
 
 ```json
 [
-  {"type": "config", "log_version": 4, "player_count": 2, "map": "map1", "seed": 42,
+  {"type": "config", "log_version": 5, "player_count": 2, "map": "map1", "seed": 42,
    "manual_placement": true, "use_turn_limit": false, "cards_version": "0.18"},
   {"type": "place", "player": 0, "pos": [-2, 7], "facing": 0},
   {"type": "place", "player": 1, "pos": [2, -7], "facing": 3},
@@ -321,7 +321,7 @@ Every event is a Dictionary with a `type`. The UI animates them in order; tests 
 
 **Market settling (v0.25).** `Match._settle_market()` runs after setup, after every `buy()` and in `end_turn()` right after the played cards leave the mats (sunk players' included), before the First Buyer token passes. In order: if `market_deck` is empty and `market_discard` is not, reshuffle once (`market_reshuffle`); fill `market_row` to 5 from the top of the deck, appending (the row stays packed, so this is left to right), reshuffling again if the deck runs out part-way; finally reshuffle if the deck is empty and the discard is not. Cards already in the row are never moved or swept. Invariants outside clean-up: an empty market deck means an empty market discard, and a row of fewer than 5 cards means both are empty. So `clone_for()` (market deck reshuffled with the bot's rng) and `simulate_turn()` (stops in MARKET, never cleans up) need no change; a clone's `end_turn()` settles with the clone's own rng.
 
-v0.24: the `repair` event (added in v0.22) is gone. No card repairs and there is no port buoy, so the engine never emits it, in `resolve_turn()` events or in `history`; hull only ever goes down. `PlayerState.MAX_HULL` is 8 and the catch-up coin threshold is `Match.CATCH_UP_HULL` (4, a fixed number, not `MAX_HULL / 2`).
+v0.24: the `repair` event (added in v0.22) is gone. No card repairs and there is no port buoy, so the engine never emits it, in `resolve_turn()` events or in `history`; hull only ever goes down. `PlayerState.MAX_HULL` is 12 (v0.28; 8 in v0.24-v0.27) and the catch-up coin threshold is `Match.CATCH_UP_HULL` (6 since v0.28, 4 before; a fixed number, not `MAX_HULL / 2`).
 
 v0.27: the `spy_look`, `swap`, `scrap` and `scrapped` events are gone (Intercepted Signals and Refit were cut); the engine never emits them.
 

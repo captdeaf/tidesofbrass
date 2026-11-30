@@ -66,7 +66,7 @@ func test_head_of_steam_still_adds_a_hex_when_slowed_by_chain_shot() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(1, -1), 0)
 	run_tick(m, ["chain_shot__hp", "head_of_steam__gp"], 0)
 	check_eq(m.players[1].pos, Vector2i(1, -2), "target in the arc")
-	check_eq(m.players[1].hull, 7, "chain shot hit")
+	check_eq(m.players[1].hull, 11, "chain shot hit")
 	check(m.players[1].status.get("slowed", false), "target slowed")
 	run_tick(m, ["heave_to__hold", "full_ahead__s2"], 1)
 	check_eq(m.players[1].pos, Vector2i(-1, -2), "Straight 1 plus the bonus hex = 2 hexes NW")
@@ -160,22 +160,24 @@ func test_slingshot_outside_current_is_straight_two() -> bool:
 
 # ---------------------------------------------------------------- Smoke Screen
 
-## Shooter at origin facing N with Heavy Broadside (4). Target starts (2,0)
+## Shooter at origin facing N with Heavy Broadside (3). Target starts (2,0)
 ## facing N; Smoke Screen (Gentle Port) takes it to (2,-1), inside the arc.
+## The target starts at 7 hull so the unreduced third hit sinks it.
 func test_smoke_screen_reduces_this_tick_and_next_only() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, 0), 0)
+	m.players[1].hull = 7
 	run_tick(m, ["heavy_broadside__hold", "smoke_screen__gp"], 0)
 	check_eq(m.players[1].pos, Vector2i(2, -1), "target in the arc")
-	check_eq(m.players[1].hull, 5, "tick 1: 4 minus 1")
+	check_eq(m.players[1].hull, 5, "tick 1: 3 minus 1")
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 1)
-	check_eq(m.players[1].hull, 2, "tick 2: still 4 minus 1")
+	check_eq(m.players[1].hull, 3, "tick 2: still 3 minus 1")
 	check(not m.players[1].status.has("evade"), "smoke used up")
 	var ev := run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
 	var dmg: Array = ev.filter(func(e): return e["type"] == "damage" and e["player"] == 1)
 	check_eq(dmg.size(), 1, "one damage event")
 	if dmg.size() == 1:
-		check_eq(dmg[0]["amount"], 4, "tick 3: full 4")
-	check(not m.players[1].alive, "2 - 4 sinks it")
+		check_eq(dmg[0]["amount"], 3, "tick 3: full 3")
+	check(not m.players[1].alive, "3 - 3 sinks it")
 	return true
 
 
@@ -184,15 +186,15 @@ func test_smoke_screen_reduces_this_tick_and_next_only() -> bool:
 func test_smoke_screen_in_tick_three_protects_first_tick_of_next_turn() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(2, 0), 0)
 	run_tick(m, ["heavy_broadside__hold", "smoke_screen__gp"], 2)
-	check_eq(m.players[1].hull, 5, "tick 3: 4 minus 1")
+	check_eq(m.players[1].hull, 10, "tick 3: 3 minus 1")
 	m.start_turn()
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 0)
-	check_eq(m.players[1].hull, 2, "next turn tick 1: 4 minus 1")
+	check_eq(m.players[1].hull, 8, "next turn tick 1: 3 minus 1")
 	var ev := run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 1)
 	var dmg: Array = ev.filter(func(e): return e["type"] == "damage" and e["player"] == 1)
 	check_eq(dmg.size(), 1, "one damage event")
 	if dmg.size() == 1:
-		check_eq(dmg[0]["amount"], 4, "next turn tick 2: full 4")
+		check_eq(dmg[0]["amount"], 3, "next turn tick 2: full 3")
 	return true
 
 
@@ -200,7 +202,7 @@ func test_smoke_screen_does_not_reduce_terrain_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, FAR, 0)
 	m.board.terrain[Vector2i(0, -1)] = {"kind": "reef", "dir": 0}
 	run_tick(m, ["smoke_screen__gp", "heave_to__hold"])
-	check_eq(m.players[0].hull, 7, "reef still deals 1")
+	check_eq(m.players[0].hull, 11, "reef still deals 1")
 	return true
 
 
@@ -208,7 +210,7 @@ func test_smoke_screen_does_not_reduce_mine_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, FAR, 0)
 	m.mines[Vector2i(0, -1)] = {"armed": true, "damage": 3}
 	run_tick(m, ["smoke_screen__gp", "heave_to__hold"])
-	check_eq(m.players[0].hull, 5, "mine still deals 3")
+	check_eq(m.players[0].hull, 9, "mine still deals 3")
 	return true
 
 
@@ -216,8 +218,8 @@ func test_smoke_screen_does_not_reduce_mine_damage() -> bool:
 func test_evade_does_not_reduce_collision_damage() -> bool:
 	var m = duel(Vector2i.ZERO, 0, Vector2i(0, -2), 3)
 	run_tick(m, ["smoke_screen__gp", "full_ahead__s2"])
-	check_eq(m.players[0].hull, 7, "smoked ship takes collision damage")
-	check_eq(m.players[1].hull, 7, "other ship takes collision damage")
+	check_eq(m.players[0].hull, 11, "smoked ship takes collision damage")
+	check_eq(m.players[1].hull, 11, "other ship takes collision damage")
 	return true
 
 
@@ -238,17 +240,20 @@ func test_evasive_zigzag_path_end_and_facing() -> bool:
 
 ## Target zigzags from (0,0) to (-1,-1). Shooter A at (-3,0) facing N has it in
 ## its starboard arc; shooter B at (1,-2) facing N has it in its port arc.
+## The target starts at 10 hull so the two full hits of the next tick sink it.
 func test_evasive_zigzag_reduces_each_hit_this_tick_only() -> bool:
 	var m = Match.create(3, "blank", 7)
 	m.place(0, Vector2i.ZERO, 0)
 	m.place(1, Vector2i(-3, 0), 0)
 	m.place(2, Vector2i(1, -2), 0)
+	m.players[0].hull = 10
 	run_tick(m, ["evasive_zigzag__zz", "heavy_broadside__hold", "heavy_broadside__hold_2"], 0)
 	check_eq(m.players[0].pos, Vector2i(-1, -1), "target in both arcs")
-	check_eq(m.players[0].hull, 2, "two hits of 4, each minus 1")
+	check_eq(m.players[0].hull, 6, "two hits of 3, each minus 1")
 	check(not m.players[0].status.has("evade"), "evade gone after the tick")
 	run_tick(m, ["heave_to__hold", "heavy_broadside__hold", "heavy_broadside__hold_2"], 1)
-	check_eq(m.players[0].hull, 0, "next tick: two full hits of 4")
+	check_eq(m.players[0].hull, 0, "next tick: two full hits of 3")
+	check(not m.players[0].alive, "6 - 6 sinks it")
 	return true
 
 
@@ -261,9 +266,9 @@ func test_smoke_and_zigzag_stack() -> bool:
 	check_eq(m.players[1].pos, Vector2i(4, -2), "after smoke")
 	run_tick(m, ["heavy_broadside__hold", "evasive_zigzag__zz"], 1)
 	check_eq(m.players[1].pos, Vector2i(2, -1), "after zigzag, in the arc")
-	check_eq(m.players[1].hull, 6, "4 minus 1 (smoke) minus 1 (zigzag)")
+	check_eq(m.players[1].hull, 11, "3 minus 1 (smoke) minus 1 (zigzag)")
 	run_tick(m, ["heavy_broadside__hold", "heave_to__hold"], 2)
-	check_eq(m.players[1].hull, 2, "both expired: full 4")
+	check_eq(m.players[1].hull, 8, "both expired: full 3")
 	return true
 
 

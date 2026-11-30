@@ -3,7 +3,7 @@ extends RefCounted
 ## tick_resolver.gd and match.gd.
 ## Use via: const PlayerState = preload("res://scripts/core/player_state.gd")
 
-const MAX_HULL := 8
+const MAX_HULL := 12  # rules v0.28 (was 8)
 const TICKS := 3
 
 var index: int = 0

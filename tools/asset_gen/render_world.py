@@ -2,7 +2,7 @@ import math, os, random, re
 from PIL import Image, ImageDraw, ImageFont
 from cards import SHIPS
 
-MAX_HULL = SHIPS[0][1]  # Flagship hull (v0.24: 8)
+MAX_HULL = SHIPS[0][1]  # Flagship hull (v0.28: 12)
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BASE = os.path.join(ROOT, "godot", "assets")

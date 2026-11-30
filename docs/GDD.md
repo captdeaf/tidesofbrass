@@ -1,6 +1,6 @@
 # Tides of Brass — Game Design Doc
 
-v0.27 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices (v0.20; since v0.27 only Change Orders); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25); no player deck or discard: a 6-card starter hand, every card you own is always in hand, Boarding Party steals a random market card from the hand (v0.26); Refit, Intercepted Signals and Full Steam cut, so every holding is public, and several boarders pick clockwise from the boarded ship (v0.27). RULES.md is the authority on exact rules; this doc explains intent.
+v0.28 · Nov 2026 · Based on the shared design doc, with a Board section and a coin column added; played market cards cycle through a market discard (v0.19); player choices (v0.20; since v0.27 only Change Orders); simultaneous collisions and current pushes, end-of-turn clean-up (v0.21); ships stopped by an island or the board edge still make their turns (v0.22); turns always take effect, collisions included (v0.23); hull 8, no repair and no port buoy, twelve new Gunnery fire cards (v0.24); the market settles at once, so an empty row slot refills at clean-up (v0.25); no player deck or discard: a 6-card starter hand, every card you own is always in hand, Boarding Party steals a random market card from the hand (v0.26); Refit, Intercepted Signals and Full Steam cut, so every holding is public, and several boarders pick clockwise from the boarded ship (v0.27); hull 12, catch-up at 6 hull, Heavy Broadside 3 damage at cost 4 and Hard to Port / Starboard earn 1 coin, from the v0.27 balance report (v0.28). RULES.md is the authority on exact rules; this doc explains intent.
 
 ## Overview
 
@@ -46,7 +46,7 @@ Each player commands one Flagship, and the last one afloat wins. Every other pla
 
 | Stat | Value |
 | --- | --- |
-| Hull | 8, tracked on the hull track of your command mat. Nothing repairs it |
+| Hull | 12 (v0.28; 8 in v0.24-v0.27), tracked on the hull track of your command mat. Nothing repairs it |
 | Broadside | Card damage to every enemy in the arc: 5 hexes per side, the 2 beside the ship plus the 3 just beyond them; nothing blocks a shot |
 
 Every attack card shades its arc in red on the maneuver diagram, measured from where the ship ends its move. Hexes directly ahead and astern are never in an arc.
@@ -91,15 +91,15 @@ Market cards are single-shot power plays: after a market card is revealed and re
 
 - Coin value of the cards you played.
 - Trade buoys: +1 coin each if your Flagship is on or next to it and no other Flagship is.
-- Catch-up: +1 coin while your Flagship has 4 hull or less.
+- Catch-up: +1 coin while your Flagship has 6 hull or less (v0.28; was 4 at 8 hull).
 
-**Pricing.** Because each card fires once, costs are low: 1 for simple maneuvers, 2 for most attacks and tricks, 3–4 for the strongest. A typical 3-coin turn buys one or two cards. Attack cards earn 1 coin when played, hit or miss. Cards that fire both sides (Crossing the T, Chain Shot, Heavy Broadside, Running Fire, Grapeshot) earn 0, since they are already the strongest shots.
+**Pricing.** Because each card fires once, costs are low: 1 for simple maneuvers, 2 for most attacks and tricks, 3–4 for the strongest (Crossing the T and, since v0.28, Heavy Broadside cost 4). A typical 3-coin turn buys one or two cards. Attack cards earn 1 coin when played, hit or miss. Cards that fire both sides (Crossing the T, Chain Shot, Heavy Broadside, Running Fire, Grapeshot) earn 0, since they are already the strongest shots. Cost-1 maneuvers all earn 1 coin (v0.28: Hard to Port / Starboard went from 0 to 1, after the v0.27 balance report found them almost never played), so playing one is never worse for income than a plain starter turn.
 
 **Turns first.** 42 of the 48 market cards turn, hold or reverse; only Ramming Speed, Slingshot and Running Fire move straight. Most cards come as a port/starboard pair with the same effect.
 
 **Doctrines.** Market cards are color-coded as Gunnery, Speed, Engineering or Deception to signal their style of play. Doctrines have no rules effect.
 
-**Market cards (v0.27)**
+**Market cards (v0.28)**
 
 | Card | Doctrine | Count | Maneuver | Action | Cost | Coin |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Raking Pass Port | Gunnery | 2 | Gentle port / starboard | Fire port: 2 dmg | 2 | 1 |
 | Raking Pass Starboard | Gunnery | 2 | Gentle port / starboard | Fire starboard: 2 dmg | 2 | 1 |
 | Chain Shot | Gunnery | 2 | Hard port / starboard | Fire both sides: 1 dmg; target's later maneuvers this turn become Straight 1 | 2 | 0 |
-| Heavy Broadside | Gunnery | 2 | Hold | Fire both sides: 4 dmg | 3 | 0 |
+| Heavy Broadside | Gunnery | 2 | Hold | Fire both sides: 3 dmg | 4 | 0 |
 | Boarding Party | Gunnery | 2 | Gentle port / starboard | If adjacent: 1 dmg and take a random market card from the enemy's hand (v0.26) | 2 | 1 |
 | Opening Salvo Port | Gunnery | 2 | Hard port / starboard | Fire port: 2 dmg | 2 | 1 |
 | Opening Salvo Starboard | Gunnery | 2 | Hard port / starboard | Fire starboard: 2 dmg | 2 | 1 |
@@ -118,8 +118,8 @@ Market cards are single-shot power plays: after a market card is revealed and re
 | Heavy Gun Starboard | Gunnery | 1 | Gentle starboard | Fire starboard: 3 dmg | 3 | 1 |
 | Grapeshot | Gunnery | 2 | Spin 120° port / starboard in place | Fire both sides: 1 dmg | 2 | 0 |
 | Ramming Speed | Speed | 2 | Straight 3 | Ram: 4 dmg if you collide; you take 1 | 3 | 1 |
-| Hard to Port | Speed | 2 | Turn port, then Straight 2 | — | 1 | 0 |
-| Hard to Starboard | Speed | 2 | Turn starboard, then Straight 2 | — | 1 | 0 |
+| Hard to Port | Speed | 2 | Turn port, then Straight 2 | — | 1 | 1 |
+| Hard to Starboard | Speed | 2 | Turn starboard, then Straight 2 | — | 1 | 1 |
 | Slingshot | Speed | 2 | Straight 2 | Starting in a current: ride it 4 hexes instead | 2 | 1 |
 | Head of Steam | Speed | 2 | Gentle port / starboard | Your next card this turn moves 1 extra hex forward | 2 | 1 |
 | Evasive Zigzag | Speed | 2 | Zigzag | Attacks on you deal 1 less this tick | 2 | 0 |
@@ -168,14 +168,15 @@ Simultaneous turns let the game run both live and async, which protects against 
 | Ships never meet | The 169-hex board is sized for 6; with 2–3 players, ships may take several turns to meet. Test a smaller hexagon for small games |
 | Too shallow with one ship | Watch whether 3 cards a turn gives enough decisions; escorts can return as a fleet mode |
 | Confusing playback | Card pop-up over each ship as its tick resolves; slow-motion near misses |
-| Runaway leader | Income from buoys, not damage; catch-up coin for a Flagship at 4 hull or less. There is no repair (cut in v0.24), so a wounded Flagship cannot heal; catch-up coin is the only help it gets |
+| Runaway leader | Income from buoys, not damage; catch-up coin for a Flagship at 6 hull or less (v0.28). There is no repair (cut in v0.24), so a wounded Flagship cannot heal; catch-up coin is the only help it gets |
 | Market runs dry | Addressed in v0.19: played market cards recycle through the market discard (random-bot 6-player sims had sold out the market every game). v0.25: the row also refills at clean-up, so a row bought down to 0 cards no longer stays empty for good |
 
 **Tuning levers to test**
 
 - Hand vs. slots: a hand of all your cards, play 3 (v0.26). Watch whether a growing hand makes late turns too flexible, or whether 6 starters are too few early.
 - Coin balance: watch whether 0-coin double broadsides still get bought, and whether 1-coin attacks crowd out movement cards.
-- Hull: 8 (down from 12 in v0.24, with all repair removed) may make games too long or too short.
+- Hull: 12 (v0.28; it was 12 before v0.24, then 8 with all repair removed). The v0.27 balance report (`docs/balance/v0.27.md`) measured a 9.2-turn mean game at 8 hull against a 12-15 turn target, with 60% of winners at 3 hull or less; v0.28 raised hull to 12 and catch-up to 6. Re-measure game length and shared wins; hull is the main lever on game length.
+- Not adopted for now (v0.28; report suggestions): Crossing the T cost 4 -> 3, Running Fire cost 2 -> 1, Heave To coin 2 -> 1. Declined: a Lay Mines cost or damage change.
 
 ## Open questions
 

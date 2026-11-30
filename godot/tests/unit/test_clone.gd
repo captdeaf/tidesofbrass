@@ -474,11 +474,11 @@ func test_simulate_turn_summary_and_errors() -> bool:
 	check_eq(r["error"], "", "ok")
 	check_eq(r["damage_dealt"][0], 1, "boarding hit counted")
 	check_eq(r["damage_taken"][1], 1, "damage taken counted")
-	check_eq(r["hull_before"], [8, 8], "hull before")
+	check_eq(r["hull_before"], [12, 12], "hull before")
 	check(r.has("events") and not r["events"].is_empty(), "events on request")
 	check_eq(c.phase, Match.Phase.MARKET, "market next")
 	check(c.simulate_turn([[], []]).get("error", "") != "", "only while planning")
-	check(m.phase == Match.Phase.PLANNING and m.players[1].hull == 8, "original untouched")
+	check(m.phase == Match.Phase.PLANNING and m.players[1].hull == 12, "original untouched")
 	return true
 
 
@@ -580,8 +580,10 @@ func test_clone_for_enemy_hand_is_exact_but_reshuffled() -> bool:
 func test_known_cards_exact_through_full_games() -> bool:
 	var checks := 0
 	var steals := 0
+	# Seeds 2-4 (rules v0.28): with 12 hull, seeds 1-3 no longer include a
+	# Boarding Party steal; 6 players seed 4 does.
 	for n in [2, 4, 6]:
-		for s in range(1, 4):
+		for s in range(2, 5):
 			var m = Match.create(n, MAPS[s % MAPS.size()], s)
 			var rng := RandomNumberGenerator.new()
 			rng.seed = s * 7919 + n

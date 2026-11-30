@@ -195,7 +195,7 @@ func test_hand_grows_with_no_limit() -> bool:
 			m.finish_shopping(i)
 		m.end_turn()
 		for p in m.players:  # keep both ships afloat and in place
-			p.hull = 8
+			p.hull = 12
 		m.place(0, Vector2i(-4, 2), 0)
 		m.place(1, Vector2i(4, -2), 0)
 		check_eq(m.players[shopper].hand.size(), 6 + 2 * (t + 1), "turn %d: hand size" % (t + 1))
@@ -267,7 +267,7 @@ func test_random_games_keep_invariants() -> bool:
 					if m.db.is_market_card(id):
 						check(int(seen[id]) <= int(m.db.get_card(id)["count"]), "%s never duplicated" % id)
 				for p in m.players:
-					check(p.hull >= 0 and p.hull <= 8, "hull in range")
+					check(p.hull >= 0 and p.hull <= 12, "hull in range")
 	return true
 
 
@@ -576,22 +576,24 @@ func test_trade_buoy_income_held_vs_contested_and_low_hull() -> bool:
 	m.place(1, Vector2i(5, 1), 0)
 	m.place(2, Vector2i(6, 0), 0)
 	m.start_turn()
-	m.players[0].hull = 5
-	m.players[1].hull = 4
+	m.players[0].hull = 7
+	m.players[1].hull = 6
 	for i in range(3):
 		m.submit_plan(i, ["", "", ""])
 	m.resolve_turn()
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 on its buoy")
-	check_eq(m.players[0].coin, 1, "held buoy +1; hull 5 gets no catch-up")
-	check_eq(m.players[1].coin, 1, "contested buoy 0; hull 4 gets catch-up +1")
+	check_eq(m.players[0].coin, 1, "held buoy +1; hull 7 gets no catch-up")
+	check_eq(m.players[1].coin, 1, "contested buoy 0; hull 6 gets catch-up +1")
 	check_eq(m.players[2].coin, 0, "contested buoy earns nothing")
 	return true
 
 
-## Rules v0.24: catch-up coin is +1 while the Flagship has 4 hull or less
-## (a fixed number, not half of the 8 max hull). Drifting earns nothing else.
-func test_catch_up_coin_at_four_hull_or_less() -> bool:
-	for c in [[8, 0], [5, 0], [4, 1], [1, 1]]:
+## Rules v0.28: catch-up coin is +1 while the Flagship has 6 hull or less
+## (was 4 in v0.24-v0.27). Exactly 6 earns it, 7 does not. Drifting earns
+## nothing else.
+func test_catch_up_coin_at_six_hull_or_less() -> bool:
+	check_eq(Match.CATCH_UP_HULL, 6, "threshold")
+	for c in [[12, 0], [8, 0], [7, 0], [6, 1], [4, 1], [1, 1]]:
 		var m = duel(Vector2i.ZERO, 0, Vector2i(5, 0), 0)
 		m.start_turn()
 		m.players[0].hull = c[0]
@@ -600,6 +602,27 @@ func test_catch_up_coin_at_four_hull_or_less() -> bool:
 		m.resolve_turn()
 		check_eq(m.players[0].coin, c[1], "hull %d earns %d" % c)
 		check_eq(m.players[1].coin, 0, "full hull earns no catch-up")
+	return true
+
+
+## Rules v0.28: Hard to Port and Hard to Starboard earn 1 coin when played
+## (were 0). Each ship is at full hull on open sea, so no catch-up or buoy coin.
+func test_hard_to_port_and_starboard_earn_one_coin() -> bool:
+	for id in ["hard_to_port__hp2", "hard_to_port__hp2_2", "hard_to_starboard__hs2", "hard_to_starboard__hs2_2"]:
+		var m = Match.create(2, "blank", 7)
+		m.place(0, Vector2i.ZERO, 0)
+		m.place(1, Vector2i(5, 0), 0)
+		m.start_turn()
+		check_eq(m.db.get_card(id)["coin"], 1, "%s prints 1 coin" % id)
+		m.market_row.erase(id)
+		m.market_deck.erase(id)
+		m.players[0].hand.append(id)
+		check_eq(m.submit_plan(0, [id, "", ""]), "", "%s plan" % id)
+		check_eq(m.submit_plan(1, ["", "", ""]), "", "p1 drifts")
+		m.resolve_turn()
+		check_eq(m.players[0].hull, 12, "%s: no damage, so no catch-up" % id)
+		check_eq(m.players[0].coin, 1, "%s earns 1 coin" % id)
+		check_eq(m.players[1].coin, 0, "drifting earns nothing")
 	return true
 
 
@@ -677,7 +700,7 @@ func test_replay_is_deterministic_v026() -> bool:
 			games.append(m)
 		check_eq(games[0].to_dict(), games[1].to_dict(), "seed %d: same inputs, same game" % sd)
 		var log = JSON.parse_string(JSON.stringify(games[0].actions))
-		check_eq(int(log[0]["log_version"]), 4, "log version 4")
+		check_eq(int(log[0]["log_version"]), Match.LOG_VERSION, "current log version")
 		var r = Match.from_actions(log)
 		check(r != null, "replays")
 		if r != null:
@@ -687,13 +710,14 @@ func test_replay_is_deterministic_v026() -> bool:
 
 # ---------------------------------------------------------------- v0.24
 
-func test_flagships_start_with_8_hull() -> bool:
+## Rules v0.28: max hull 12 (was 8 in v0.24-v0.27).
+func test_flagships_start_with_12_hull() -> bool:
 	var PlayerState = load("res://scripts/core/player_state.gd")
-	check_eq(PlayerState.MAX_HULL, 8, "max hull")
+	check_eq(PlayerState.MAX_HULL, 12, "max hull")
 	for count in [2, 3, 4, 5, 6]:
 		var m = Match.create(count, "map1", 4)
 		for p in m.players:
-			check_eq(p.hull, 8, "%d players: p%d starts with 8 hull" % [count, p.index])
+			check_eq(p.hull, 12, "%d players: p%d starts with 12 hull" % [count, p.index])
 	return true
 
 
@@ -727,7 +751,7 @@ func test_no_clean_up_repair_beside_the_map_centre() -> bool:
 		m.end_turn()
 		check_eq(m.players[0].pos, Vector2i(0, 1), "%s: held beside the centre" % map_name)
 		check_eq(m.players[0].hull, 5, "%s: no repair" % map_name)
-		check_eq(m.players[1].hull, 8, "%s: no change" % map_name)
+		check_eq(m.players[1].hull, 12, "%s: no change" % map_name)
 		check(not m.history.slice(before).any(func(e): return e["type"] == "repair"),
 			"%s: no repair event" % map_name)
 	return true

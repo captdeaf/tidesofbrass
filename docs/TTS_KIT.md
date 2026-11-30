@@ -37,7 +37,7 @@ Scale one Flagship token until it fills a board hex, then copy that scale to the
 
 ## 4. Mats (Objects > Components > Custom > Board, or Custom Tile)
 
-- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, a reminder that all your cards live in your hand (no deck or discard pile), and your Flagship's hull track (0 to 8). At clean-up, take your played starter cards back into your hand and put played market cards on the shared market discard.
+- `mats/command_mat_<color>.png`, one per color, has 3 face-down tick slots, a reminder that all your cards live in your hand (no deck or discard pile), and your Flagship's hull track (0 to 12). At clean-up, take your played starter cards back into your hand and put played market cards on the shared market discard.
 
 For the hull marker, use a small cube (Objects > Components > Blocks) on your command mat's hull track.
 ## 5. Reference

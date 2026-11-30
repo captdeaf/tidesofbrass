@@ -1,5 +1,5 @@
 {
-  "version": "0.27",
+  "version": "0.28",
   "maneuvers": {
     "S1": {
       "label": "Straight 1",
@@ -357,15 +357,15 @@
           "port",
           "starboard"
         ],
-        "damage": 4
+        "damage": 3
       },
-      "action_text": "Fire both sides: 4 dmg",
+      "action_text": "Fire both sides: 3 dmg",
       "rules_text": "A heavy salvo. The ship holds still to fire it.",
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/heavy_broadside__hold.png",
       "sheet_index": 8,
-      "cost": 3
+      "cost": 4
     },
     {
       "id": "heavy_broadside__hold_2",
@@ -379,15 +379,15 @@
           "port",
           "starboard"
         ],
-        "damage": 4
+        "damage": 3
       },
-      "action_text": "Fire both sides: 4 dmg",
+      "action_text": "Fire both sides: 3 dmg",
       "rules_text": "A heavy salvo. The ship holds still to fire it.",
       "coin": 0,
       "count": 1,
       "image": "res://assets/cards/market/heavy_broadside__hold_2.png",
       "sheet_index": 9,
-      "cost": 3
+      "cost": 4
     },
     {
       "id": "boarding_party__gp",
@@ -732,7 +732,7 @@
       },
       "action_text": "",
       "rules_text": "",
-      "coin": 0,
+      "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2.png",
       "sheet_index": 26,
@@ -749,7 +749,7 @@
       },
       "action_text": "",
       "rules_text": "",
-      "coin": 0,
+      "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_port__hp2_2.png",
       "sheet_index": 27,
@@ -766,7 +766,7 @@
       },
       "action_text": "",
       "rules_text": "",
-      "coin": 0,
+      "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2.png",
       "sheet_index": 28,
@@ -783,7 +783,7 @@
       },
       "action_text": "",
       "rules_text": "",
-      "coin": 0,
+      "coin": 1,
       "count": 1,
       "image": "res://assets/cards/market/hard_to_starboard__hs2_2.png",
       "sheet_index": 29,

@@ -340,12 +340,26 @@ func test_v025_logs_are_refused() -> bool:
 ## its spy / scrap choices and multi-boarder steals would replay differently.
 func test_v026_logs_are_refused() -> bool:
 	var m = Match.create(2, "blank", 3)
-	check_eq(Match.LOG_VERSION, 4, "LOG_VERSION is 4")
-	check_eq(int(m.actions[0]["log_version"]), 4, "new logs are version 4")
 	var log: Array = m.actions.duplicate(true)
 	log[0]["log_version"] = 3
 	var r: Dictionary = Match.replay(log)
 	check(r["match"] == null, "log_version 3 (rules v0.26) is not replayed")
 	check(str(r["error"]).contains("log_version"), "error names the log version")
-	check(Match.from_actions(JSON.parse_string(JSON.stringify(m.actions))) != null, "a version 4 log replays")
+	return true
+
+
+## Rules v0.28 (hull 12, catch-up at 6 hull, Heavy Broadside 3 damage, Hard to
+## Port / Starboard earn 1 coin) bumped the log to version 5: a v0.27 log
+## (log_version 4) is refused, since the same inputs would replay into a
+## different game.
+func test_v027_logs_are_refused() -> bool:
+	var m = Match.create(2, "blank", 3)
+	check_eq(Match.LOG_VERSION, 5, "LOG_VERSION is 5")
+	check_eq(int(m.actions[0]["log_version"]), 5, "new logs are version 5")
+	var log: Array = m.actions.duplicate(true)
+	log[0]["log_version"] = 4
+	var r: Dictionary = Match.replay(log)
+	check(r["match"] == null, "log_version 4 (rules v0.27) is not replayed")
+	check(str(r["error"]).contains("log_version"), "error names the log version")
+	check(Match.from_actions(JSON.parse_string(JSON.stringify(m.actions))) != null, "a version 5 log replays")
 	return true

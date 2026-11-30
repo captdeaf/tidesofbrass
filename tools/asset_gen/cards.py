@@ -55,8 +55,8 @@ MARKET = [
     C('Raking Pass Starboard', 'Gunnery', 'GS', 'Fire starboard: 2 dmg', '', 0, 1, 2, 1),
     C('Chain Shot', 'Gunnery', 'HP', 'Fire both sides: 1 dmg', "Each ship hit has its later maneuvers this turn become Straight 1, with no turns. Hold cards still hold.", 0, 0, 2, 1),
     C('Chain Shot', 'Gunnery', 'HS', 'Fire both sides: 1 dmg', "Each ship hit has its later maneuvers this turn become Straight 1, with no turns. Hold cards still hold.", 0, 0, 2, 1),
-    C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 4 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 3, 1),
-    C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 4 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 3, 1),
+    C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 3 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 4, 1),
+    C('Heavy Broadside', 'Gunnery', 'HOLD', 'Fire both sides: 3 dmg', 'A heavy salvo. The ship holds still to fire it.', 0, 0, 4, 1),
     C('Boarding Party', 'Gunnery', 'GP', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.", 0, 1, 2, 1),
     C('Boarding Party', 'Gunnery', 'GS', 'Board: 1 dmg', "If adjacent to an enemy after moving: deal it 1 damage and take a random market card from its hand into yours.", 0, 1, 2, 1),
     C('Opening Salvo Port', 'Gunnery', 'HP', 'Fire port: 2 dmg', '', 0, 1, 2, 1),
@@ -74,10 +74,10 @@ MARKET = [
     # Speed (16)
     C('Ramming Speed', 'Speed', 'S3', 'Ram: 4 dmg', 'If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.', 0, 1, 3, 1),
     C('Ramming Speed', 'Speed', 'S3', 'Ram: 4 dmg', 'If this ship collides this tick, each ship it hits takes 4 damage and this ship takes 1.', 0, 1, 3, 1),
-    C('Hard to Port', 'Speed', 'HP2', '', '', 0, 0, 1, 1),
-    C('Hard to Port', 'Speed', 'HP2', '', '', 0, 0, 1, 1),
-    C('Hard to Starboard', 'Speed', 'HS2', '', '', 0, 0, 1, 1),
-    C('Hard to Starboard', 'Speed', 'HS2', '', '', 0, 0, 1, 1),
+    C('Hard to Port', 'Speed', 'HP2', '', '', 0, 1, 1, 1),
+    C('Hard to Port', 'Speed', 'HP2', '', '', 0, 1, 1, 1),
+    C('Hard to Starboard', 'Speed', 'HS2', '', '', 0, 1, 1, 1),
+    C('Hard to Starboard', 'Speed', 'HS2', '', '', 0, 1, 1, 1),
     C('Slingshot', 'Speed', 'CUR', 'Ride the current', "If this ship starts the tick in a current hex, it moves 4 hexes along the current instead and ends facing the current's way.", 0, 1, 2, 1),
     C('Slingshot', 'Speed', 'CUR', 'Ride the current', "If this ship starts the tick in a current hex, it moves 4 hexes along the current instead and ends facing the current's way.", 0, 1, 2, 1),
     C('Head of Steam', 'Speed', 'GP', 'Build speed', 'Your next card this turn moves 1 extra hex forward at the end of its maneuver.', 0, 1, 2, 1),
@@ -121,7 +121,7 @@ CAPTAINS_DLC = [
 ]
 
 SHIPS = [
-    ("Flagship", 8, "FL", "Your only ship. Sink the enemy Flagship to win."),
+    ("Flagship", 12, "FL", "Your only ship. Sink the enemy Flagship to win."),
 ]
 
 

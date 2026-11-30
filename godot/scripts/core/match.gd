@@ -24,10 +24,10 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
 const MARKET_ROW_SIZE := 5
-const LOG_VERSION := 4           # format and rules of the `actions` log (see "Action log"); 4 = rules v0.27 (no Spy / Refit, boarders clockwise from the victim)
+const LOG_VERSION := 5           # format and rules of the `actions` log (see "Action log"); 5 = rules v0.28 (hull 12, catch-up at 6, Heavy Broadside 3, Hard to Port/Starboard 1 coin)
 const MAX_JSON_INT := 9007199254740992  # 2^53: larger ints don't survive a JSON round trip
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
-const CATCH_UP_HULL := 4  # +1 coin at income while hull <= this (rules "Income")
+const CATCH_UP_HULL := 6  # +1 coin at income while hull <= this (rules "Income"; v0.28, was 4)
 
 enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT }
 
@@ -645,7 +645,7 @@ func _compute_income() -> void:
 		for b in board.buoys("trade"):
 			if _holds(p, b):
 				c += 1
-		# Catch-up coin (rules v0.24): a fixed threshold of 4 hull, not half
+		# Catch-up coin (rules v0.28): a fixed threshold of 6 hull, not half
 		# of MAX_HULL.
 		if p.hull <= CATCH_UP_HULL:
 			c += 1

@@ -65,7 +65,7 @@ def parse_action(card):
 
 
 def export_cards():
-    out = {"version": "0.27", "maneuvers": {}, "starter": [], "market": []}
+    out = {"version": "0.28", "maneuvers": {}, "starter": [], "market": []}
     for code, (label, steps) in C.MANEUVERS.items():
         out["maneuvers"][code] = {"label": label, "steps": steps}
     # Individual images are sliced from the sheets in the same order as expand().

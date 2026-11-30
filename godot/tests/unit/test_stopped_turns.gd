@@ -30,8 +30,8 @@ func test_gentle_turns_into_each_other_collide_then_turn() -> bool:
 	check_eq(m.players[1].facing, 2, "p1 turned port (S -> SE)")
 	check_eq(_move(ev, 0)["facing"], 1, "p0 move event facing")
 	check_eq(_move(ev, 1)["facing"], 2, "p1 move event facing")
-	check_eq(m.players[0].hull, 7, "p0 collision 1")
-	check_eq(m.players[1].hull, 7, "p1 collision 1")
+	check_eq(m.players[0].hull, 11, "p0 collision 1")
+	check_eq(m.players[1].hull, 11, "p1 collision 1")
 	return true
 
 
@@ -42,7 +42,7 @@ func test_zigzag_collision_on_first_step() -> bool:
 	run_tick(m, ["evasive_zigzag__zz", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "stays")
 	check_eq(m.players[0].facing, 0, "port then starboard: original facing")
-	check_eq(m.players[0].hull, 7, "collision 1, once")
+	check_eq(m.players[0].hull, 11, "collision 1, once")
 	return true
 
 
@@ -54,7 +54,7 @@ func test_zigzag_collision_on_second_step_makes_last_turn() -> bool:
 	run_tick(m, ["evasive_zigzag__zz", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(0, -1), "made its first hex")
 	check_eq(m.players[0].facing, 0, "final starboard turn made")
-	check_eq(m.players[0].hull, 7, "collision 1")
+	check_eq(m.players[0].hull, 11, "collision 1")
 	return true
 
 
@@ -71,7 +71,7 @@ func test_collided_ship_fires_from_its_turned_facing() -> bool:
 	var ev := run_tick(m, ["raking_pass_starboard__gs", "heave_to__hold", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "shooter stopped")
 	check_eq(m.players[0].facing, 1, "shooter turned NE")
-	check_eq(m.players[2].hull, 6, "target hit for 2")
+	check_eq(m.players[2].hull, 10, "target hit for 2")
 	var hits := ev.filter(func(e): return e["type"] == "hit" and e["source"] == 0)
 	check_eq(hits.size(), 1, "one hit")
 	if hits.size() == 1:
@@ -94,7 +94,7 @@ func test_crossing_the_t_uses_collided_ships_turned_facing() -> bool:
 	check_eq(hits.size(), 1, "target hit once")
 	if hits.size() == 1:
 		check_eq(hits[0]["amount"], 4, "bow bonus damage")
-	check_eq(m.players[0].hull, 8 - 1 - 4, "collision 1 + Crossing the T 4")
+	check_eq(m.players[0].hull, 12 - 1 - 4, "collision 1 + Crossing the T 4")
 	return true
 
 
@@ -115,9 +115,9 @@ func test_ramming_ship_stopped_then_turned_rams_with_new_bow() -> bool:
 	var ev := run_tick(m, ["test_ram__gs", "heave_to__hold", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i.ZERO, "rammer stays (push blocked by p2)")
 	check_eq(m.players[0].facing, 1, "rammer turned NE after the collision")
-	check_eq(m.players[1].hull, 4, "p1 rammed for 4 during movement")
-	check_eq(m.players[2].hull, 4, "p2 rammed for 4: dead ahead of the new bow")
-	check_eq(m.players[0].hull, 7, "rammer self-damage 1, once per tick")
+	check_eq(m.players[1].hull, 8, "p1 rammed for 4 during movement")
+	check_eq(m.players[2].hull, 8, "p2 rammed for 4: dead ahead of the new bow")
+	check_eq(m.players[0].hull, 11, "rammer self-damage 1, once per tick")
 	check_eq(_collisions(ev).size(), 2, "movement collision + push collision")
 	return true
 
@@ -140,7 +140,7 @@ func test_three_ship_collision_with_turns() -> bool:
 	check_eq(m.players[1].facing, 1, "p1 turned port (SE -> NE)")
 	check_eq(m.players[2].facing, 4, "p2 keeps its facing")
 	for p in m.players:
-		check_eq(p.hull, 7, "p%d 1 damage" % p.index)
+		check_eq(p.hull, 11, "p%d 1 damage" % p.index)
 	return true
 
 
@@ -155,7 +155,7 @@ func test_collided_and_turned_ship_hit_again_keeps_facing() -> bool:
 	check_eq(_collisions(ev).size(), 2, "two collisions")
 	check_eq(m.players[0].pos, Vector2i.ZERO, "p0 stays")
 	check_eq(m.players[0].facing, 1, "p0 keeps its starboard turn")
-	check_eq(m.players[0].hull, 6, "p0 two collisions")
+	check_eq(m.players[0].hull, 10, "p0 two collisions")
 	check_eq(m.players[2].pos, Vector2i(0, 1), "p2 stopped behind p0")
 	return true
 
@@ -169,7 +169,7 @@ func test_head_of_steam_lost_after_collision_but_turns_made() -> bool:
 	check_eq(m.players[0].pos, Vector2i.ZERO, "did not move")
 	check_eq(m.players[0].facing, 1, "turned starboard")
 	check_eq(_move(ev, 0)["path"], [Vector2i.ZERO], "no hex entered")
-	check_eq(m.players[0].hull, 7, "only the collision")
+	check_eq(m.players[0].hull, 11, "only the collision")
 	check(not m.players[0].status.has("head_of_steam"), "bonus used up")
 	return true
 
@@ -182,7 +182,7 @@ func test_slingshot_stopped_by_ship_faces_the_current() -> bool:
 	run_tick(m, ["slingshot__cur", "heave_to__hold"])
 	check_eq(m.players[0].pos, Vector2i(1, 0), "rode 1 hex")
 	check_eq(m.players[0].facing, 2, "faces the current's way")
-	check_eq(m.players[0].hull, 7, "collision 1")
+	check_eq(m.players[0].hull, 11, "collision 1")
 	return true
 
 
