@@ -73,6 +73,9 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## of a market card won (or lost) by a Boarding Party steal. max_hand_market:
 ## distinct market cards considered when planning (the rest pruned by a
 ## one-card preview), which bounds the candidate count as hands grow.
+## buy: "" (value-based shop) or "random" (balance runs: uniform random
+## affordable cards, stopping with chance buy_stop after each buy; see
+## _shop_random).
 ## Levels differ only in search size, the enemy model (enemy_tries, aim) and
 ## Easy's noise; every level shares the evaluation and shopping weights.
 static func params_for(k: String) -> Dictionary:
@@ -85,6 +88,7 @@ static func params_for(k: String) -> Dictionary:
 		"pressure": 1.0, "lead_push": 1.0, "lead_keep": 0.5, "chase": 1.0,
 		"buy_base": 3.0, "buy_per_card": 0.3, "cycle": 1, "cycle_share": 0.3,
 		"multi_dmg": 1.0, "steal_weight": 0.35, "max_hand_market": 7,
+		"buy": "", "buy_stop": 0.25,
 	}
 	match k:
 		"easy":
@@ -668,6 +672,9 @@ func shop(m, i: int) -> void:
 	if m.current_shopper() != i:
 		return
 	_cache_cards(m)
+	if str(params.get("buy", "")) == "random":
+		_shop_random(m, i)
+		return
 	var me = m.players[i]
 	if bool(m.use_turn_limit) and int(m.turn) >= TURN_LIMIT:
 		return   # the game ends after this turn: a bought card is never played
@@ -708,6 +715,28 @@ func shop(m, i: int) -> void:
 		if m.buy(i, best_pick) != "":
 			return
 		held[id] = int(held.get(id, 0)) + 1
+
+
+## Unbiased buying for balance runs (params "buy" = "random", sim option
+## bots=normal@buy=random): buy a uniformly random affordable row card, then
+## stop with chance buy_stop (default 0.25) after each buy; keep going while
+## anything is affordable. Uses only this bot's rng, so it stays deterministic.
+## The turn-limit rule above (never buy in the last turn) does not apply: this
+## mode is a measuring tool, not a player.
+func _shop_random(m, i: int) -> void:
+	var stop: float = float(params.get("buy_stop", 0.25))
+	for _guard in range(32):
+		var coin: int = m.players[i].coin
+		var affordable := []
+		for r in range(m.market_row.size()):
+			if int(_ci(m.market_row[r])["cost"]) <= coin and m.buy_error(i, r) == "":
+				affordable.append(r)
+		if affordable.is_empty():
+			return
+		if m.buy(i, affordable[rng.randi_range(0, affordable.size() - 1)]) != "":
+			return
+		if rng.randf() < stop:
+			return
 
 
 ## Value a card must beat to be bought: buy_base, plus buy_per_card for every

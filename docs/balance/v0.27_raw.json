@@ -1,0 +1,3295 @@
+{
+  "merged": [
+    "chunk_0.json",
+    "chunk_1.json",
+    "chunk_2.json",
+    "chunk_3.json",
+    "chunk_4.json",
+    "chunk_5.json",
+    "chunk_6.json",
+    "chunk_7.json"
+  ],
+  "report": {
+    "attribution_checks": {
+      "braced_ticks": 35,
+      "push_collisions_with_ram": 2,
+      "unexplained_negative": 0
+    },
+    "buys_per_player_game": 15.02,
+    "capped_at_turn_limit": 0,
+    "cards": {
+      "Bear to Port": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.173,
+          0.043
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.23,
+            0.257
+          ],
+          "k": 896,
+          "n": 3682,
+          "rate": 0.243
+        },
+        "plays": 896,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Bear to Starboard": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.145,
+          0.033
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.259,
+            0.288
+          ],
+          "k": 1007,
+          "n": 3682,
+          "rate": 0.273
+        },
+        "plays": 1007,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Boarding Party": {
+        "bought": 259,
+        "bought_per_game": 1.3,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.543,
+          0.083
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.848,
+          0.211
+        ],
+        "held_win": {
+          "ci95": [
+            0.353,
+            0.487
+          ],
+          "k": 85,
+          "n": 203,
+          "rate": 0.419
+        },
+        "hit_rate": {
+          "ci95": [
+            0.511,
+            0.673
+          ],
+          "k": 82,
+          "n": 138,
+          "rate": 0.594
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.409,
+            0.547
+          ],
+          "k": 94,
+          "n": 197,
+          "rate": 0.477
+        },
+        "play_rate": {
+          "ci95": [
+            0.132,
+            0.18
+          ],
+          "k": 138,
+          "n": 894,
+          "rate": 0.154
+        },
+        "plays": 138,
+        "steals_per_play": 0.59,
+        "targets_per_play": 0.59,
+        "turns_held": 894,
+        "type": "board"
+      },
+      "Chain Shot": {
+        "bought": 262,
+        "bought_per_game": 1.31,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.463,
+          0.11
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.9,
+          0.307
+        ],
+        "held_win": {
+          "ci95": [
+            0.387,
+            0.52
+          ],
+          "k": 96,
+          "n": 212,
+          "rate": 0.453
+        },
+        "hit_rate": {
+          "ci95": [
+            0.417,
+            0.631
+          ],
+          "k": 42,
+          "n": 80,
+          "rate": 0.525
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.372,
+            0.513
+          ],
+          "k": 83,
+          "n": 188,
+          "rate": 0.441
+        },
+        "play_rate": {
+          "ci95": [
+            0.065,
+            0.099
+          ],
+          "k": 80,
+          "n": 997,
+          "rate": 0.08
+        },
+        "plays": 80,
+        "targets_per_play": 0.53,
+        "turns_held": 997,
+        "type": "fire"
+      },
+      "Change Orders": {
+        "bought": 211,
+        "bought_per_game": 1.05,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 3,
+        "doctrine": "Deception",
+        "exposure": [
+          0.327,
+          0.231
+        ],
+        "held_win": {
+          "ci95": [
+            0.357,
+            0.505
+          ],
+          "k": 73,
+          "n": 170,
+          "rate": 0.429
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.398,
+            0.525
+          ],
+          "k": 106,
+          "n": 230,
+          "rate": 0.461
+        },
+        "play_rate": {
+          "ci95": [
+            0.052,
+            0.089
+          ],
+          "k": 49,
+          "n": 719,
+          "rate": 0.068
+        },
+        "plays": 49,
+        "replans_per_play": {
+          "ci95": [
+            0.247,
+            0.507
+          ],
+          "k": 18,
+          "n": 49,
+          "rate": 0.367
+        },
+        "tick3_plays": 6,
+        "turns_held": 719,
+        "type": "replan"
+      },
+      "Come About Port": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.177,
+          0.032
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.349,
+            0.38
+          ],
+          "k": 1340,
+          "n": 3682,
+          "rate": 0.364
+        },
+        "plays": 1340,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Come About Starboard": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.322,
+          0.064
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.177,
+            0.202
+          ],
+          "k": 696,
+          "n": 3682,
+          "rate": 0.189
+        },
+        "plays": 696,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Crossing the T": {
+        "bought": 217,
+        "bought_per_game": 1.09,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 4,
+        "dmg_per_play": [
+          1.521,
+          0.261
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.521,
+          0.191
+        ],
+        "held_win": {
+          "ci95": [
+            0.388,
+            0.531
+          ],
+          "k": 83,
+          "n": 181,
+          "rate": 0.459
+        },
+        "hit_rate": {
+          "ci95": [
+            0.516,
+            0.691
+          ],
+          "k": 71,
+          "n": 117,
+          "rate": 0.607
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.374,
+            0.505
+          ],
+          "k": 96,
+          "n": 219,
+          "rate": 0.438
+        },
+        "play_rate": {
+          "ci95": [
+            0.129,
+            0.18
+          ],
+          "k": 117,
+          "n": 767,
+          "rate": 0.153
+        },
+        "plays": 117,
+        "targets_per_play": 0.61,
+        "turns_held": 767,
+        "type": "fire"
+      },
+      "Evasive Zigzag": {
+        "bought": 235,
+        "bought_per_game": 1.18,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 2,
+        "doctrine": "Speed",
+        "exposure": [
+          0.063,
+          0.123
+        ],
+        "held_win": {
+          "ci95": [
+            0.322,
+            0.458
+          ],
+          "k": 76,
+          "n": 196,
+          "rate": 0.388
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.437,
+            0.573
+          ],
+          "k": 103,
+          "n": 204,
+          "rate": 0.505
+        },
+        "play_rate": {
+          "ci95": [
+            0.009,
+            0.025
+          ],
+          "k": 16,
+          "n": 1041,
+          "rate": 0.015
+        },
+        "plays": 16,
+        "turns_held": 1041,
+        "type": "evade"
+      },
+      "Feint": {
+        "bought": 266,
+        "bought_per_game": 1.33,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 1,
+        "doctrine": "Deception",
+        "exposure": [
+          0.117,
+          0.054
+        ],
+        "held_win": {
+          "ci95": [
+            0.39,
+            0.522
+          ],
+          "k": 97,
+          "n": 213,
+          "rate": 0.455
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.369,
+            0.51
+          ],
+          "k": 82,
+          "n": 187,
+          "rate": 0.439
+        },
+        "play_rate": {
+          "ci95": [
+            0.345,
+            0.427
+          ],
+          "k": 205,
+          "n": 532,
+          "rate": 0.385
+        },
+        "plays": 205,
+        "turns_held": 532,
+        "type": "brace"
+      },
+      "Full Ahead": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.109,
+          0.029
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.284,
+            0.313
+          ],
+          "k": 1098,
+          "n": 3682,
+          "rate": 0.298
+        },
+        "plays": 1098,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Grapeshot": {
+        "bought": 262,
+        "bought_per_game": 1.31,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.44,
+          0.084
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.582,
+          0.186
+        ],
+        "held_win": {
+          "ci95": [
+            0.372,
+            0.502
+          ],
+          "k": 96,
+          "n": 220,
+          "rate": 0.436
+        },
+        "hit_rate": {
+          "ci95": [
+            0.388,
+            0.554
+          ],
+          "k": 63,
+          "n": 134,
+          "rate": 0.47
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.39,
+            0.534
+          ],
+          "k": 83,
+          "n": 180,
+          "rate": 0.461
+        },
+        "play_rate": {
+          "ci95": [
+            0.125,
+            0.171
+          ],
+          "k": 134,
+          "n": 912,
+          "rate": 0.147
+        },
+        "plays": 134,
+        "targets_per_play": 0.47,
+        "turns_held": 912,
+        "type": "fire"
+      },
+      "Hard to Port": {
+        "bought": 265,
+        "bought_per_game": 1.33,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 1,
+        "doctrine": "Speed",
+        "exposure": [
+          0.255,
+          0.211
+        ],
+        "held_win": {
+          "ci95": [
+            0.399,
+            0.528
+          ],
+          "k": 105,
+          "n": 227,
+          "rate": 0.463
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.356,
+            0.502
+          ],
+          "k": 74,
+          "n": 173,
+          "rate": 0.428
+        },
+        "play_rate": {
+          "ci95": [
+            0.038,
+            0.063
+          ],
+          "k": 55,
+          "n": 1118,
+          "rate": 0.049
+        },
+        "plays": 55,
+        "turns_held": 1118,
+        "type": "none"
+      },
+      "Hard to Starboard": {
+        "bought": 273,
+        "bought_per_game": 1.37,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 1,
+        "doctrine": "Speed",
+        "exposure": [
+          0.417,
+          0.352
+        ],
+        "held_win": {
+          "ci95": [
+            0.394,
+            0.525
+          ],
+          "k": 100,
+          "n": 218,
+          "rate": 0.459
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.364,
+            0.507
+          ],
+          "k": 79,
+          "n": 182,
+          "rate": 0.434
+        },
+        "play_rate": {
+          "ci95": [
+            0.014,
+            0.031
+          ],
+          "k": 24,
+          "n": 1158,
+          "rate": 0.021
+        },
+        "plays": 24,
+        "turns_held": 1158,
+        "type": "none"
+      },
+      "Head of Steam": {
+        "bought": 254,
+        "bought_per_game": 1.27,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "doctrine": "Speed",
+        "exposure": [
+          0.183,
+          0.132
+        ],
+        "held_win": {
+          "ci95": [
+            0.321,
+            0.454
+          ],
+          "k": 79,
+          "n": 205,
+          "rate": 0.385
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.443,
+            0.582
+          ],
+          "k": 100,
+          "n": 195,
+          "rate": 0.513
+        },
+        "play_rate": {
+          "ci95": [
+            0.123,
+            0.173
+          ],
+          "k": 115,
+          "n": 787,
+          "rate": 0.146
+        },
+        "plays": 115,
+        "turns_held": 787,
+        "type": "head_of_steam"
+      },
+      "Heave To": {
+        "bought": 0,
+        "bought_per_game": 0.0,
+        "coin": 2,
+        "coin_per_play": 2.0,
+        "copies": 1,
+        "cost": 0,
+        "doctrine": "Starter",
+        "exposure": [
+          0.189,
+          0.024
+        ],
+        "held_win": {
+          "ci95": [
+            0.4,
+            0.496
+          ],
+          "k": 179,
+          "n": 400,
+          "rate": 0.448
+        },
+        "market": false,
+        "not_held_win": {
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "k": 0,
+          "n": 0,
+          "rate": 0.0
+        },
+        "play_rate": {
+          "ci95": [
+            0.753,
+            0.781
+          ],
+          "k": 2825,
+          "n": 3682,
+          "rate": 0.767
+        },
+        "plays": 2825,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Heavy Broadside": {
+        "bought": 255,
+        "bought_per_game": 1.27,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 3,
+        "dmg_per_play": [
+          1.915,
+          0.257
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.555,
+          0.134
+        ],
+        "held_win": {
+          "ci95": [
+            0.449,
+            0.583
+          ],
+          "k": 109,
+          "n": 211,
+          "rate": 0.517
+        },
+        "hit_rate": {
+          "ci95": [
+            0.425,
+            0.554
+          ],
+          "k": 111,
+          "n": 227,
+          "rate": 0.489
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.305,
+            0.441
+          ],
+          "k": 70,
+          "n": 189,
+          "rate": 0.37
+        },
+        "play_rate": {
+          "ci95": [
+            0.421,
+            0.51
+          ],
+          "k": 227,
+          "n": 488,
+          "rate": 0.465
+        },
+        "plays": 227,
+        "targets_per_play": 0.49,
+        "turns_held": 488,
+        "type": "fire"
+      },
+      "Heavy Gun Port": {
+        "bought": 116,
+        "bought_per_game": 0.58,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 3,
+        "dmg_per_play": [
+          1.474,
+          0.329
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.5,
+          0.239
+        ],
+        "held_win": {
+          "ci95": [
+            0.369,
+            0.547
+          ],
+          "k": 53,
+          "n": 116,
+          "rate": 0.457
+        },
+        "hit_rate": {
+          "ci95": [
+            0.404,
+            0.621
+          ],
+          "k": 40,
+          "n": 78,
+          "rate": 0.513
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.387,
+            0.502
+          ],
+          "k": 126,
+          "n": 284,
+          "rate": 0.444
+        },
+        "play_rate": {
+          "ci95": [
+            0.183,
+            0.271
+          ],
+          "k": 78,
+          "n": 348,
+          "rate": 0.224
+        },
+        "plays": 78,
+        "targets_per_play": 0.51,
+        "turns_held": 348,
+        "type": "fire"
+      },
+      "Heavy Gun Starboard": {
+        "bought": 118,
+        "bought_per_game": 0.59,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 3,
+        "dmg_per_play": [
+          1.425,
+          0.321
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.513,
+          0.229
+        ],
+        "held_win": {
+          "ci95": [
+            0.403,
+            0.581
+          ],
+          "k": 58,
+          "n": 118,
+          "rate": 0.492
+        },
+        "hit_rate": {
+          "ci95": [
+            0.393,
+            0.607
+          ],
+          "k": 40,
+          "n": 80,
+          "rate": 0.5
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.373,
+            0.487
+          ],
+          "k": 121,
+          "n": 282,
+          "rate": 0.429
+        },
+        "play_rate": {
+          "ci95": [
+            0.19,
+            0.279
+          ],
+          "k": 80,
+          "n": 345,
+          "rate": 0.232
+        },
+        "plays": 80,
+        "targets_per_play": 0.5,
+        "turns_held": 345,
+        "type": "fire"
+      },
+      "Lay Mines": {
+        "bought": 240,
+        "bought_per_game": 1.2,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "doctrine": "Engineering",
+        "exposure": [
+          0.325,
+          0.139
+        ],
+        "held_win": {
+          "ci95": [
+            0.345,
+            0.481
+          ],
+          "k": 81,
+          "n": 197,
+          "rate": 0.411
+        },
+        "market": true,
+        "mine_hits_per_laid": {
+          "ci95": [
+            0.051,
+            0.162
+          ],
+          "k": 10,
+          "n": 108,
+          "rate": 0.093
+        },
+        "mines_laid": 108,
+        "not_held_win": {
+          "ci95": [
+            0.415,
+            0.551
+          ],
+          "k": 98,
+          "n": 203,
+          "rate": 0.483
+        },
+        "own_mine_hits": 1,
+        "play_rate": {
+          "ci95": [
+            0.142,
+            0.196
+          ],
+          "k": 123,
+          "n": 736,
+          "rate": 0.167
+        },
+        "plays": 123,
+        "turns_held": 736,
+        "type": "mine"
+      },
+      "Opening Salvo Port": {
+        "bought": 251,
+        "bought_per_game": 1.25,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.863,
+          0.17
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.511,
+          0.164
+        ],
+        "held_win": {
+          "ci95": [
+            0.385,
+            0.518
+          ],
+          "k": 96,
+          "n": 213,
+          "rate": 0.451
+        },
+        "hit_rate": {
+          "ci95": [
+            0.353,
+            0.521
+          ],
+          "k": 57,
+          "n": 131,
+          "rate": 0.435
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.374,
+            0.515
+          ],
+          "k": 83,
+          "n": 187,
+          "rate": 0.444
+        },
+        "play_rate": {
+          "ci95": [
+            0.144,
+            0.197
+          ],
+          "k": 131,
+          "n": 774,
+          "rate": 0.169
+        },
+        "plays": 131,
+        "targets_per_play": 0.44,
+        "turns_held": 774,
+        "type": "fire"
+      },
+      "Opening Salvo Starboard": {
+        "bought": 254,
+        "bought_per_game": 1.27,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.832,
+          0.148
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.497,
+          0.158
+        ],
+        "held_win": {
+          "ci95": [
+            0.414,
+            0.551
+          ],
+          "k": 97,
+          "n": 201,
+          "rate": 0.483
+        },
+        "hit_rate": {
+          "ci95": [
+            0.363,
+            0.513
+          ],
+          "k": 72,
+          "n": 165,
+          "rate": 0.436
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.346,
+            0.481
+          ],
+          "k": 82,
+          "n": 199,
+          "rate": 0.412
+        },
+        "play_rate": {
+          "ci95": [
+            0.183,
+            0.24
+          ],
+          "k": 165,
+          "n": 785,
+          "rate": 0.21
+        },
+        "plays": 165,
+        "targets_per_play": 0.44,
+        "turns_held": 785,
+        "type": "fire"
+      },
+      "Raking Pass Port": {
+        "bought": 258,
+        "bought_per_game": 1.29,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.982,
+          0.152
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.673,
+          0.17
+        ],
+        "held_win": {
+          "ci95": [
+            0.375,
+            0.506
+          ],
+          "k": 95,
+          "n": 216,
+          "rate": 0.44
+        },
+        "hit_rate": {
+          "ci95": [
+            0.422,
+            0.572
+          ],
+          "k": 82,
+          "n": 165,
+          "rate": 0.497
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.386,
+            0.529
+          ],
+          "k": 84,
+          "n": 184,
+          "rate": 0.457
+        },
+        "play_rate": {
+          "ci95": [
+            0.176,
+            0.231
+          ],
+          "k": 165,
+          "n": 818,
+          "rate": 0.202
+        },
+        "plays": 165,
+        "targets_per_play": 0.5,
+        "turns_held": 818,
+        "type": "fire"
+      },
+      "Raking Pass Starboard": {
+        "bought": 248,
+        "bought_per_game": 1.24,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          1.0,
+          0.155
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.641,
+          0.188
+        ],
+        "held_win": {
+          "ci95": [
+            0.377,
+            0.512
+          ],
+          "k": 90,
+          "n": 203,
+          "rate": 0.443
+        },
+        "hit_rate": {
+          "ci95": [
+            0.435,
+            0.59
+          ],
+          "k": 80,
+          "n": 156,
+          "rate": 0.513
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.384,
+            0.522
+          ],
+          "k": 89,
+          "n": 197,
+          "rate": 0.452
+        },
+        "play_rate": {
+          "ci95": [
+            0.179,
+            0.236
+          ],
+          "k": 156,
+          "n": 758,
+          "rate": 0.206
+        },
+        "plays": 156,
+        "targets_per_play": 0.51,
+        "turns_held": 758,
+        "type": "fire"
+      },
+      "Ramming Speed": {
+        "bought": 243,
+        "bought_per_game": 1.22,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 3,
+        "dmg_per_play": [
+          1.6,
+          0.881
+        ],
+        "doctrine": "Speed",
+        "exposure": [
+          1.2,
+          0.719
+        ],
+        "held_win": {
+          "ci95": [
+            0.349,
+            0.483
+          ],
+          "k": 85,
+          "n": 205,
+          "rate": 0.415
+        },
+        "hit_rate": {
+          "ci95": [
+            0.219,
+            0.613
+          ],
+          "k": 8,
+          "n": 20,
+          "rate": 0.4
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.413,
+            0.552
+          ],
+          "k": 94,
+          "n": 195,
+          "rate": 0.482
+        },
+        "play_rate": {
+          "ci95": [
+            0.012,
+            0.028
+          ],
+          "k": 20,
+          "n": 1097,
+          "rate": 0.018
+        },
+        "plays": 20,
+        "rams_per_play": {
+          "ci95": [
+            0.219,
+            0.613
+          ],
+          "k": 8,
+          "n": 20,
+          "rate": 0.4
+        },
+        "turns_held": 1097,
+        "type": "ram"
+      },
+      "Running Fire": {
+        "bought": 245,
+        "bought_per_game": 1.23,
+        "coin": 0,
+        "coin_per_play": 0.0,
+        "copies": 2,
+        "cost": 2,
+        "dmg_per_play": [
+          0.69,
+          0.171
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.414,
+          0.248
+        ],
+        "held_win": {
+          "ci95": [
+            0.369,
+            0.503
+          ],
+          "k": 90,
+          "n": 207,
+          "rate": 0.435
+        },
+        "hit_rate": {
+          "ci95": [
+            0.543,
+            0.853
+          ],
+          "k": 21,
+          "n": 29,
+          "rate": 0.724
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.392,
+            0.532
+          ],
+          "k": 89,
+          "n": 193,
+          "rate": 0.461
+        },
+        "play_rate": {
+          "ci95": [
+            0.018,
+            0.036
+          ],
+          "k": 29,
+          "n": 1143,
+          "rate": 0.025
+        },
+        "plays": 29,
+        "targets_per_play": 0.72,
+        "turns_held": 1143,
+        "type": "fire"
+      },
+      "Slingshot": {
+        "bought": 249,
+        "bought_per_game": 1.25,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "doctrine": "Speed",
+        "exposure": [
+          0.356,
+          0.265
+        ],
+        "held_win": {
+          "ci95": [
+            0.335,
+            0.467
+          ],
+          "k": 83,
+          "n": 208,
+          "rate": 0.399
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.43,
+            0.57
+          ],
+          "k": 96,
+          "n": 192,
+          "rate": 0.5
+        },
+        "play_rate": {
+          "ci95": [
+            0.034,
+            0.06
+          ],
+          "k": 45,
+          "n": 987,
+          "rate": 0.046
+        },
+        "plays": 45,
+        "turns_held": 987,
+        "type": "slingshot"
+      },
+      "Smoke Screen": {
+        "bought": 249,
+        "bought_per_game": 1.25,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 2,
+        "doctrine": "Deception",
+        "exposure": [
+          0.311,
+          0.143
+        ],
+        "held_win": {
+          "ci95": [
+            0.329,
+            0.463
+          ],
+          "k": 80,
+          "n": 203,
+          "rate": 0.394
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.433,
+            0.572
+          ],
+          "k": 99,
+          "n": 197,
+          "rate": 0.503
+        },
+        "play_rate": {
+          "ci95": [
+            0.104,
+            0.149
+          ],
+          "k": 103,
+          "n": 826,
+          "rate": 0.125
+        },
+        "plays": 103,
+        "turns_held": 826,
+        "type": "evade"
+      },
+      "Stand and Fire Port": {
+        "bought": 111,
+        "bought_per_game": 0.56,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 2,
+        "dmg_per_play": [
+          1.261,
+          0.308
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.67,
+          0.253
+        ],
+        "held_win": {
+          "ci95": [
+            0.34,
+            0.525
+          ],
+          "k": 46,
+          "n": 107,
+          "rate": 0.43
+        },
+        "hit_rate": {
+          "ci95": [
+            0.333,
+            0.536
+          ],
+          "k": 38,
+          "n": 88,
+          "rate": 0.432
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.398,
+            0.511
+          ],
+          "k": 133,
+          "n": 293,
+          "rate": 0.454
+        },
+        "play_rate": {
+          "ci95": [
+            0.308,
+            0.429
+          ],
+          "k": 88,
+          "n": 240,
+          "rate": 0.367
+        },
+        "plays": 88,
+        "targets_per_play": 0.43,
+        "turns_held": 240,
+        "type": "fire"
+      },
+      "Stand and Fire Starboard": {
+        "bought": 126,
+        "bought_per_game": 0.63,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 1,
+        "cost": 2,
+        "dmg_per_play": [
+          1.622,
+          0.306
+        ],
+        "doctrine": "Gunnery",
+        "exposure": [
+          0.567,
+          0.226
+        ],
+        "held_win": {
+          "ci95": [
+            0.441,
+            0.613
+          ],
+          "k": 66,
+          "n": 125,
+          "rate": 0.528
+        },
+        "hit_rate": {
+          "ci95": [
+            0.453,
+            0.654
+          ],
+          "k": 50,
+          "n": 90,
+          "rate": 0.556
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.354,
+            0.47
+          ],
+          "k": 113,
+          "n": 275,
+          "rate": 0.411
+        },
+        "play_rate": {
+          "ci95": [
+            0.221,
+            0.315
+          ],
+          "k": 90,
+          "n": 339,
+          "rate": 0.265
+        },
+        "plays": 90,
+        "targets_per_play": 0.56,
+        "turns_held": 339,
+        "type": "fire"
+      },
+      "Sweeping Turn": {
+        "bought": 261,
+        "bought_per_game": 1.31,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 1,
+        "doctrine": "Speed",
+        "exposure": [
+          0.275,
+          0.126
+        ],
+        "held_win": {
+          "ci95": [
+            0.394,
+            0.525
+          ],
+          "k": 100,
+          "n": 218,
+          "rate": 0.459
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.364,
+            0.507
+          ],
+          "k": 79,
+          "n": 182,
+          "rate": 0.434
+        },
+        "play_rate": {
+          "ci95": [
+            0.097,
+            0.14
+          ],
+          "k": 102,
+          "n": 873,
+          "rate": 0.117
+        },
+        "plays": 102,
+        "turns_held": 873,
+        "type": "none"
+      },
+      "Wheel Over": {
+        "bought": 278,
+        "bought_per_game": 1.39,
+        "coin": 1,
+        "coin_per_play": 1.0,
+        "copies": 2,
+        "cost": 1,
+        "doctrine": "Speed",
+        "exposure": [
+          0.342,
+          0.117
+        ],
+        "held_win": {
+          "ci95": [
+            0.351,
+            0.478
+          ],
+          "k": 95,
+          "n": 230,
+          "rate": 0.413
+        },
+        "market": true,
+        "not_held_win": {
+          "ci95": [
+            0.42,
+            0.569
+          ],
+          "k": 84,
+          "n": 170,
+          "rate": 0.494
+        },
+        "play_rate": {
+          "ci95": [
+            0.333,
+            0.41
+          ],
+          "k": 222,
+          "n": 599,
+          "rate": 0.371
+        },
+        "plays": 222,
+        "turns_held": 599,
+        "type": "none"
+      }
+    },
+    "damage_events_per_game": 13.72,
+    "damage_per_game_by_source": {
+      "attack": 9.29,
+      "collision": 3.91,
+      "island_edge": 0.13,
+      "mine": 0.14,
+      "ram": 0.16,
+      "ram_self": 0.04,
+      "reef": 0.05
+    },
+    "damage_per_game_total": 13.71,
+    "games": 200,
+    "hand_size_by_turn": {
+      "1": [
+        6.0,
+        400
+      ],
+      "10": [
+        16.04,
+        160
+      ],
+      "11": [
+        16.48,
+        120
+      ],
+      "12": [
+        17.19,
+        88
+      ],
+      "13": [
+        18.07,
+        56
+      ],
+      "14": [
+        18.41,
+        32
+      ],
+      "15": [
+        18.6,
+        20
+      ],
+      "16": [
+        19.13,
+        16
+      ],
+      "17": [
+        19.67,
+        12
+      ],
+      "18": [
+        20.63,
+        8
+      ],
+      "19": [
+        21.75,
+        4
+      ],
+      "2": [
+        8.06,
+        400
+      ],
+      "20": [
+        22.0,
+        2
+      ],
+      "21": [
+        23.0,
+        2
+      ],
+      "22": [
+        23.5,
+        2
+      ],
+      "3": [
+        9.86,
+        400
+      ],
+      "4": [
+        11.09,
+        400
+      ],
+      "5": [
+        12.09,
+        388
+      ],
+      "6": [
+        12.86,
+        364
+      ],
+      "7": [
+        13.74,
+        320
+      ],
+      "8": [
+        14.49,
+        274
+      ],
+      "9": [
+        15.23,
+        214
+      ]
+    },
+    "seat_win_rate": {
+      "Blue": {
+        "ci95": [
+          0.383,
+          0.519
+        ],
+        "k": 90,
+        "n": 200,
+        "rate": 0.45
+      },
+      "Red": {
+        "ci95": [
+          0.378,
+          0.514
+        ],
+        "k": 89,
+        "n": 200,
+        "rate": 0.445
+      }
+    },
+    "shared_wins": 21,
+    "turns_hist": {
+      "10": 20,
+      "11": 16,
+      "12": 16,
+      "13": 12,
+      "14": 6,
+      "15": 2,
+      "16": 2,
+      "17": 2,
+      "18": 2,
+      "19": 1,
+      "22": 1,
+      "4": 6,
+      "5": 12,
+      "6": 22,
+      "7": 23,
+      "8": 30,
+      "9": 27
+    },
+    "turns_max": 22.0,
+    "turns_mean_ci95": [
+      9.205,
+      0.434
+    ],
+    "turns_median": 9.0,
+    "turns_min": 4.0,
+    "turns_sd": 3.13,
+    "winner_hull_avg": 3.38,
+    "winner_hull_hist": {
+      "1": 36,
+      "2": 38,
+      "3": 33,
+      "4": 20,
+      "5": 17,
+      "6": 18,
+      "7": 15,
+      "8": 2
+    }
+  },
+  "stats": {
+    "braced_ticks": 35,
+    "buys": 6006,
+    "capped": 0,
+    "cards": {
+      "Bear to Port": {
+        "bought": 0,
+        "coin": 1,
+        "coin_earned": 896,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 155.0,
+        "exposure_sq": 409.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 896,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 94,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Bear to Starboard": {
+        "bought": 0,
+        "coin": 1,
+        "coin_earned": 1007,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 146.0,
+        "exposure_sq": 310.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 1007,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 81,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Boarding Party": {
+        "bought": 259,
+        "coin": 1,
+        "coin_earned": 138,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 75.0,
+        "dmg_sq": 75.0,
+        "doctrine": "Gunnery",
+        "exposure": 117.0,
+        "exposure_sq": 319.0,
+        "hit_plays": 82,
+        "inv_games": 203,
+        "inv_wins": 85,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 197,
+        "not_wins": 94,
+        "offers": 762,
+        "own_mine_hits": 0,
+        "plays": 138,
+        "rams": 0,
+        "replans": 0,
+        "steals": 82,
+        "targets": 82,
+        "tick3_plays": 39,
+        "turns_held": 894,
+        "type": "board"
+      },
+      "Chain Shot": {
+        "bought": 262,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 37.0,
+        "dmg_sq": 37.0,
+        "doctrine": "Gunnery",
+        "exposure": 72.0,
+        "exposure_sq": 220.0,
+        "hit_plays": 42,
+        "inv_games": 212,
+        "inv_wins": 96,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 188,
+        "not_wins": 83,
+        "offers": 727,
+        "own_mine_hits": 0,
+        "plays": 80,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 42,
+        "tick3_plays": 7,
+        "turns_held": 997,
+        "type": "fire"
+      },
+      "Change Orders": {
+        "bought": 211,
+        "coin": 1,
+        "coin_earned": 49,
+        "copies": 2,
+        "cost": 3,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Deception",
+        "exposure": 16.0,
+        "exposure_sq": 38.0,
+        "hit_plays": 0,
+        "inv_games": 170,
+        "inv_wins": 73,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 230,
+        "not_wins": 106,
+        "offers": 800,
+        "own_mine_hits": 0,
+        "plays": 49,
+        "rams": 0,
+        "replans": 18,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 6,
+        "turns_held": 719,
+        "type": "replan"
+      },
+      "Come About Port": {
+        "bought": 0,
+        "coin": 1,
+        "coin_earned": 1340,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 237.0,
+        "exposure_sq": 529.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 1340,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 186,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Come About Starboard": {
+        "bought": 0,
+        "coin": 1,
+        "coin_earned": 696,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 224.0,
+        "exposure_sq": 590.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 696,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 126,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Crossing the T": {
+        "bought": 217,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 4,
+        "dmg": 178.0,
+        "dmg_sq": 512.0,
+        "doctrine": "Gunnery",
+        "exposure": 61.0,
+        "exposure_sq": 161.0,
+        "hit_plays": 71,
+        "inv_games": 181,
+        "inv_wins": 83,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 219,
+        "not_wins": 96,
+        "offers": 1117,
+        "own_mine_hits": 0,
+        "plays": 117,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 71,
+        "tick3_plays": 32,
+        "turns_held": 767,
+        "type": "fire"
+      },
+      "Evasive Zigzag": {
+        "bought": 235,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 1.0,
+        "exposure_sq": 1.0,
+        "hit_plays": 0,
+        "inv_games": 196,
+        "inv_wins": 76,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 204,
+        "not_wins": 103,
+        "offers": 660,
+        "own_mine_hits": 0,
+        "plays": 16,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 3,
+        "turns_held": 1041,
+        "type": "evade"
+      },
+      "Feint": {
+        "bought": 266,
+        "coin": 1,
+        "coin_earned": 205,
+        "copies": 2,
+        "cost": 1,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Deception",
+        "exposure": 24.0,
+        "exposure_sq": 34.0,
+        "hit_plays": 0,
+        "inv_games": 213,
+        "inv_wins": 97,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 187,
+        "not_wins": 82,
+        "offers": 421,
+        "own_mine_hits": 0,
+        "plays": 205,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 53,
+        "turns_held": 532,
+        "type": "brace"
+      },
+      "Full Ahead": {
+        "bought": 0,
+        "coin": 1,
+        "coin_earned": 1098,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 120.0,
+        "exposure_sq": 276.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 1098,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 116,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Grapeshot": {
+        "bought": 262,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 59.0,
+        "dmg_sq": 59.0,
+        "doctrine": "Gunnery",
+        "exposure": 78.0,
+        "exposure_sq": 206.0,
+        "hit_plays": 63,
+        "inv_games": 220,
+        "inv_wins": 96,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 180,
+        "not_wins": 83,
+        "offers": 695,
+        "own_mine_hits": 0,
+        "plays": 134,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 63,
+        "tick3_plays": 19,
+        "turns_held": 912,
+        "type": "fire"
+      },
+      "Hard to Port": {
+        "bought": 265,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 1,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 14.0,
+        "exposure_sq": 38.0,
+        "hit_plays": 0,
+        "inv_games": 227,
+        "inv_wins": 105,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 173,
+        "not_wins": 74,
+        "offers": 401,
+        "own_mine_hits": 0,
+        "plays": 55,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 1,
+        "turns_held": 1118,
+        "type": "none"
+      },
+      "Hard to Starboard": {
+        "bought": 273,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 1,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 10.0,
+        "exposure_sq": 22.0,
+        "hit_plays": 0,
+        "inv_games": 218,
+        "inv_wins": 100,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 182,
+        "not_wins": 79,
+        "offers": 386,
+        "own_mine_hits": 0,
+        "plays": 24,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 4,
+        "turns_held": 1158,
+        "type": "none"
+      },
+      "Head of Steam": {
+        "bought": 254,
+        "coin": 1,
+        "coin_earned": 115,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 21.0,
+        "exposure_sq": 63.0,
+        "hit_plays": 0,
+        "inv_games": 205,
+        "inv_wins": 79,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 195,
+        "not_wins": 100,
+        "offers": 735,
+        "own_mine_hits": 0,
+        "plays": 115,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 9,
+        "turns_held": 787,
+        "type": "head_of_steam"
+      },
+      "Heave To": {
+        "bought": 0,
+        "coin": 2,
+        "coin_earned": 5650,
+        "copies": 1,
+        "cost": 0,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Starter",
+        "exposure": 533.0,
+        "exposure_sq": 1299.0,
+        "hit_plays": 0,
+        "inv_games": 400,
+        "inv_wins": 179,
+        "market": false,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 0,
+        "not_wins": 0,
+        "offers": 0,
+        "own_mine_hits": 0,
+        "plays": 2825,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 2061,
+        "turns_held": 3682,
+        "type": "none"
+      },
+      "Heavy Broadside": {
+        "bought": 255,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 3,
+        "dmg": 434.714285714286,
+        "dmg_sq": 1715.9387755102,
+        "doctrine": "Gunnery",
+        "exposure": 126.0,
+        "exposure_sq": 310.0,
+        "hit_plays": 111,
+        "inv_games": 211,
+        "inv_wins": 109,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 189,
+        "not_wins": 70,
+        "offers": 926,
+        "own_mine_hits": 0,
+        "plays": 227,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 111,
+        "tick3_plays": 102,
+        "turns_held": 488,
+        "type": "fire"
+      },
+      "Heavy Gun Port": {
+        "bought": 116,
+        "coin": 1,
+        "coin_earned": 78,
+        "copies": 1,
+        "cost": 3,
+        "dmg": 115.0,
+        "dmg_sq": 339.0,
+        "doctrine": "Gunnery",
+        "exposure": 39.0,
+        "exposure_sq": 109.0,
+        "hit_plays": 40,
+        "inv_games": 116,
+        "inv_wins": 53,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 284,
+        "not_wins": 126,
+        "offers": 452,
+        "own_mine_hits": 0,
+        "plays": 78,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 40,
+        "tick3_plays": 34,
+        "turns_held": 348,
+        "type": "fire"
+      },
+      "Heavy Gun Starboard": {
+        "bought": 118,
+        "coin": 1,
+        "coin_earned": 80,
+        "copies": 1,
+        "cost": 3,
+        "dmg": 114.0,
+        "dmg_sq": 332.0,
+        "doctrine": "Gunnery",
+        "exposure": 41.0,
+        "exposure_sq": 107.0,
+        "hit_plays": 40,
+        "inv_games": 118,
+        "inv_wins": 58,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 282,
+        "not_wins": 121,
+        "offers": 405,
+        "own_mine_hits": 0,
+        "plays": 80,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 40,
+        "tick3_plays": 34,
+        "turns_held": 345,
+        "type": "fire"
+      },
+      "Lay Mines": {
+        "bought": 240,
+        "coin": 1,
+        "coin_earned": 123,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Engineering",
+        "exposure": 40.0,
+        "exposure_sq": 88.0,
+        "hit_plays": 0,
+        "inv_games": 197,
+        "inv_wins": 81,
+        "market": true,
+        "mine_hits": 10,
+        "mines_laid": 108,
+        "not_games": 203,
+        "not_wins": 98,
+        "offers": 722,
+        "own_mine_hits": 1,
+        "plays": 123,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 10,
+        "turns_held": 736,
+        "type": "mine"
+      },
+      "Opening Salvo Port": {
+        "bought": 251,
+        "coin": 1,
+        "coin_earned": 131,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 113.0,
+        "dmg_sq": 225.0,
+        "doctrine": "Gunnery",
+        "exposure": 67.0,
+        "exposure_sq": 153.0,
+        "hit_plays": 57,
+        "inv_games": 213,
+        "inv_wins": 96,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 187,
+        "not_wins": 83,
+        "offers": 732,
+        "own_mine_hits": 0,
+        "plays": 131,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 57,
+        "tick3_plays": 41,
+        "turns_held": 774,
+        "type": "fire"
+      },
+      "Opening Salvo Starboard": {
+        "bought": 254,
+        "coin": 1,
+        "coin_earned": 165,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 137.333333333333,
+        "dmg_sq": 268.888888888889,
+        "doctrine": "Gunnery",
+        "exposure": 82.0,
+        "exposure_sq": 216.0,
+        "hit_plays": 72,
+        "inv_games": 201,
+        "inv_wins": 97,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 199,
+        "not_wins": 82,
+        "offers": 640,
+        "own_mine_hits": 0,
+        "plays": 165,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 72,
+        "tick3_plays": 52,
+        "turns_held": 785,
+        "type": "fire"
+      },
+      "Raking Pass Port": {
+        "bought": 258,
+        "coin": 1,
+        "coin_earned": 165,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 162.0,
+        "dmg_sq": 322.0,
+        "doctrine": "Gunnery",
+        "exposure": 111.0,
+        "exposure_sq": 279.0,
+        "hit_plays": 82,
+        "inv_games": 216,
+        "inv_wins": 95,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 184,
+        "not_wins": 84,
+        "offers": 751,
+        "own_mine_hits": 0,
+        "plays": 165,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 82,
+        "tick3_plays": 74,
+        "turns_held": 818,
+        "type": "fire"
+      },
+      "Raking Pass Starboard": {
+        "bought": 248,
+        "coin": 1,
+        "coin_earned": 156,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 156.0,
+        "dmg_sq": 308.0,
+        "doctrine": "Gunnery",
+        "exposure": 100.0,
+        "exposure_sq": 286.0,
+        "hit_plays": 80,
+        "inv_games": 203,
+        "inv_wins": 90,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 197,
+        "not_wins": 89,
+        "offers": 662,
+        "own_mine_hits": 0,
+        "plays": 156,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 80,
+        "tick3_plays": 60,
+        "turns_held": 758,
+        "type": "fire"
+      },
+      "Ramming Speed": {
+        "bought": 243,
+        "coin": 1,
+        "coin_earned": 20,
+        "copies": 2,
+        "cost": 3,
+        "dmg": 32.0,
+        "dmg_sq": 128.0,
+        "doctrine": "Speed",
+        "exposure": 24.0,
+        "exposure_sq": 80.0,
+        "hit_plays": 8,
+        "inv_games": 205,
+        "inv_wins": 85,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 195,
+        "not_wins": 94,
+        "offers": 911,
+        "own_mine_hits": 0,
+        "plays": 20,
+        "rams": 8,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 8,
+        "turns_held": 1097,
+        "type": "ram"
+      },
+      "Running Fire": {
+        "bought": 245,
+        "coin": 0,
+        "coin_earned": 0,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 20.0,
+        "dmg_sq": 20.0,
+        "doctrine": "Gunnery",
+        "exposure": 12.0,
+        "exposure_sq": 18.0,
+        "hit_plays": 21,
+        "inv_games": 207,
+        "inv_wins": 90,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 193,
+        "not_wins": 89,
+        "offers": 636,
+        "own_mine_hits": 0,
+        "plays": 29,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 21,
+        "tick3_plays": 4,
+        "turns_held": 1143,
+        "type": "fire"
+      },
+      "Slingshot": {
+        "bought": 249,
+        "coin": 1,
+        "coin_earned": 45,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 16.0,
+        "exposure_sq": 42.0,
+        "hit_plays": 0,
+        "inv_games": 208,
+        "inv_wins": 83,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 192,
+        "not_wins": 96,
+        "offers": 708,
+        "own_mine_hits": 0,
+        "plays": 45,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 11,
+        "turns_held": 987,
+        "type": "slingshot"
+      },
+      "Smoke Screen": {
+        "bought": 249,
+        "coin": 1,
+        "coin_earned": 103,
+        "copies": 2,
+        "cost": 2,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Deception",
+        "exposure": 32.0,
+        "exposure_sq": 66.0,
+        "hit_plays": 0,
+        "inv_games": 203,
+        "inv_wins": 80,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 197,
+        "not_wins": 99,
+        "offers": 651,
+        "own_mine_hits": 0,
+        "plays": 103,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 17,
+        "turns_held": 826,
+        "type": "evade"
+      },
+      "Stand and Fire Port": {
+        "bought": 111,
+        "coin": 1,
+        "coin_earned": 88,
+        "copies": 1,
+        "cost": 2,
+        "dmg": 111.0,
+        "dmg_sq": 329.0,
+        "doctrine": "Gunnery",
+        "exposure": 59.0,
+        "exposure_sq": 167.0,
+        "hit_plays": 38,
+        "inv_games": 107,
+        "inv_wins": 46,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 293,
+        "not_wins": 133,
+        "offers": 332,
+        "own_mine_hits": 0,
+        "plays": 88,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 38,
+        "tick3_plays": 36,
+        "turns_held": 240,
+        "type": "fire"
+      },
+      "Stand and Fire Starboard": {
+        "bought": 126,
+        "coin": 1,
+        "coin_earned": 90,
+        "copies": 1,
+        "cost": 2,
+        "dmg": 146.0,
+        "dmg_sq": 432.0,
+        "doctrine": "Gunnery",
+        "exposure": 51.0,
+        "exposure_sq": 135.0,
+        "hit_plays": 50,
+        "inv_games": 125,
+        "inv_wins": 66,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 275,
+        "not_wins": 113,
+        "offers": 353,
+        "own_mine_hits": 0,
+        "plays": 90,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 50,
+        "tick3_plays": 38,
+        "turns_held": 339,
+        "type": "fire"
+      },
+      "Sweeping Turn": {
+        "bought": 261,
+        "coin": 1,
+        "coin_earned": 102,
+        "copies": 2,
+        "cost": 1,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 28.0,
+        "exposure_sq": 50.0,
+        "hit_plays": 0,
+        "inv_games": 218,
+        "inv_wins": 100,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 182,
+        "not_wins": 79,
+        "offers": 408,
+        "own_mine_hits": 0,
+        "plays": 102,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 26,
+        "turns_held": 873,
+        "type": "none"
+      },
+      "Wheel Over": {
+        "bought": 278,
+        "coin": 1,
+        "coin_earned": 222,
+        "copies": 2,
+        "cost": 1,
+        "dmg": 0.0,
+        "dmg_sq": 0.0,
+        "doctrine": "Speed",
+        "exposure": 76.0,
+        "exposure_sq": 202.0,
+        "hit_plays": 0,
+        "inv_games": 230,
+        "inv_wins": 95,
+        "market": true,
+        "mine_hits": 0,
+        "mines_laid": 0,
+        "not_games": 170,
+        "not_wins": 84,
+        "offers": 417,
+        "own_mine_hits": 0,
+        "plays": 222,
+        "rams": 0,
+        "replans": 0,
+        "steals": 0,
+        "targets": 0,
+        "tick3_plays": 33,
+        "turns_held": 599,
+        "type": "none"
+      }
+    },
+    "damage_by_source": {
+      "attack": 1858.04761904762,
+      "collision": 782.666666666667,
+      "island_edge": 25.0,
+      "mine": 28.2857142857143,
+      "ram": 32.0,
+      "ram_self": 8.0,
+      "reef": 9.0
+    },
+    "damage_events_total": 2743,
+    "games": 200,
+    "games_by_seat": {
+      "Blue": 200,
+      "Red": 200
+    },
+    "hand_by_turn": {
+      "1": [
+        2400.0,
+        400.0
+      ],
+      "10": [
+        2566.0,
+        160.0
+      ],
+      "11": [
+        1978.0,
+        120.0
+      ],
+      "12": [
+        1513.0,
+        88.0
+      ],
+      "13": [
+        1012.0,
+        56.0
+      ],
+      "14": [
+        589.0,
+        32.0
+      ],
+      "15": [
+        372.0,
+        20.0
+      ],
+      "16": [
+        306.0,
+        16.0
+      ],
+      "17": [
+        236.0,
+        12.0
+      ],
+      "18": [
+        165.0,
+        8.0
+      ],
+      "19": [
+        87.0,
+        4.0
+      ],
+      "2": [
+        3226.0,
+        400.0
+      ],
+      "20": [
+        44.0,
+        2.0
+      ],
+      "21": [
+        46.0,
+        2.0
+      ],
+      "22": [
+        47.0,
+        2.0
+      ],
+      "3": [
+        3942.0,
+        400.0
+      ],
+      "4": [
+        4437.0,
+        400.0
+      ],
+      "5": [
+        4692.0,
+        388.0
+      ],
+      "6": [
+        4682.0,
+        364.0
+      ],
+      "7": [
+        4396.0,
+        320.0
+      ],
+      "8": [
+        3969.0,
+        274.0
+      ],
+      "9": [
+        3260.0,
+        214.0
+      ]
+    },
+    "players": 400,
+    "push_collisions_with_ram": 2,
+    "shared_wins": 21,
+    "turns": [
+      10.0,
+      5.0,
+      7.0,
+      6.0,
+      6.0,
+      8.0,
+      6.0,
+      11.0,
+      9.0,
+      4.0,
+      4.0,
+      9.0,
+      12.0,
+      7.0,
+      7.0,
+      9.0,
+      5.0,
+      12.0,
+      12.0,
+      10.0,
+      5.0,
+      8.0,
+      9.0,
+      7.0,
+      7.0,
+      14.0,
+      12.0,
+      10.0,
+      13.0,
+      7.0,
+      4.0,
+      10.0,
+      6.0,
+      9.0,
+      10.0,
+      5.0,
+      12.0,
+      5.0,
+      11.0,
+      7.0,
+      14.0,
+      9.0,
+      11.0,
+      7.0,
+      4.0,
+      8.0,
+      15.0,
+      8.0,
+      12.0,
+      17.0,
+      9.0,
+      14.0,
+      16.0,
+      8.0,
+      5.0,
+      8.0,
+      8.0,
+      4.0,
+      8.0,
+      13.0,
+      8.0,
+      5.0,
+      6.0,
+      9.0,
+      13.0,
+      10.0,
+      6.0,
+      13.0,
+      6.0,
+      6.0,
+      7.0,
+      11.0,
+      12.0,
+      9.0,
+      10.0,
+      16.0,
+      9.0,
+      10.0,
+      10.0,
+      13.0,
+      6.0,
+      8.0,
+      8.0,
+      8.0,
+      9.0,
+      13.0,
+      9.0,
+      8.0,
+      7.0,
+      10.0,
+      5.0,
+      6.0,
+      8.0,
+      7.0,
+      17.0,
+      10.0,
+      8.0,
+      8.0,
+      13.0,
+      7.0,
+      7.0,
+      9.0,
+      6.0,
+      9.0,
+      10.0,
+      11.0,
+      6.0,
+      7.0,
+      9.0,
+      9.0,
+      11.0,
+      5.0,
+      8.0,
+      7.0,
+      9.0,
+      11.0,
+      11.0,
+      19.0,
+      11.0,
+      12.0,
+      11.0,
+      7.0,
+      9.0,
+      13.0,
+      7.0,
+      6.0,
+      10.0,
+      5.0,
+      11.0,
+      11.0,
+      12.0,
+      8.0,
+      8.0,
+      10.0,
+      12.0,
+      6.0,
+      8.0,
+      12.0,
+      11.0,
+      7.0,
+      9.0,
+      6.0,
+      14.0,
+      12.0,
+      10.0,
+      8.0,
+      8.0,
+      5.0,
+      11.0,
+      12.0,
+      9.0,
+      8.0,
+      12.0,
+      12.0,
+      8.0,
+      8.0,
+      7.0,
+      8.0,
+      7.0,
+      6.0,
+      10.0,
+      9.0,
+      18.0,
+      6.0,
+      11.0,
+      10.0,
+      10.0,
+      11.0,
+      9.0,
+      13.0,
+      18.0,
+      6.0,
+      6.0,
+      6.0,
+      6.0,
+      14.0,
+      8.0,
+      4.0,
+      6.0,
+      7.0,
+      10.0,
+      9.0,
+      22.0,
+      7.0,
+      7.0,
+      9.0,
+      9.0,
+      5.0,
+      13.0,
+      14.0,
+      10.0,
+      9.0,
+      15.0,
+      13.0,
+      8.0,
+      8.0,
+      9.0,
+      12.0,
+      13.0,
+      8.0
+    ],
+    "unexplained_negative": 0,
+    "winner_hull": [
+      7.0,
+      1.0,
+      5.0,
+      5.0,
+      3.0,
+      1.0,
+      2.0,
+      2.0,
+      3.0,
+      4.0,
+      7.0,
+      2.0,
+      7.0,
+      5.0,
+      6.0,
+      3.0,
+      2.0,
+      7.0,
+      2.0,
+      2.0,
+      8.0,
+      2.0,
+      1.0,
+      3.0,
+      2.0,
+      7.0,
+      3.0,
+      2.0,
+      5.0,
+      6.0,
+      2.0,
+      5.0,
+      7.0,
+      1.0,
+      4.0,
+      3.0,
+      3.0,
+      1.0,
+      1.0,
+      1.0,
+      8.0,
+      2.0,
+      4.0,
+      5.0,
+      2.0,
+      3.0,
+      1.0,
+      3.0,
+      7.0,
+      2.0,
+      2.0,
+      6.0,
+      4.0,
+      4.0,
+      7.0,
+      6.0,
+      2.0,
+      1.0,
+      3.0,
+      7.0,
+      2.0,
+      6.0,
+      1.0,
+      2.0,
+      1.0,
+      3.0,
+      6.0,
+      7.0,
+      4.0,
+      4.0,
+      2.0,
+      3.0,
+      2.0,
+      7.0,
+      5.0,
+      2.0,
+      1.0,
+      1.0,
+      2.0,
+      4.0,
+      2.0,
+      6.0,
+      1.0,
+      4.0,
+      3.0,
+      1.0,
+      2.0,
+      5.0,
+      6.0,
+      1.0,
+      2.0,
+      1.0,
+      4.0,
+      3.0,
+      7.0,
+      6.0,
+      3.0,
+      5.0,
+      4.0,
+      1.0,
+      5.0,
+      4.0,
+      6.0,
+      2.0,
+      3.0,
+      1.0,
+      3.0,
+      2.0,
+      3.0,
+      1.0,
+      4.0,
+      6.0,
+      1.0,
+      7.0,
+      5.0,
+      2.0,
+      7.0,
+      4.0,
+      4.0,
+      2.0,
+      3.0,
+      3.0,
+      1.0,
+      3.0,
+      2.0,
+      2.0,
+      2.0,
+      5.0,
+      3.0,
+      4.0,
+      1.0,
+      6.0,
+      1.0,
+      3.0,
+      3.0,
+      3.0,
+      6.0,
+      1.0,
+      4.0,
+      1.0,
+      1.0,
+      4.0,
+      1.0,
+      5.0,
+      5.0,
+      5.0,
+      5.0,
+      2.0,
+      1.0,
+      3.0,
+      1.0,
+      2.0,
+      6.0,
+      1.0,
+      6.0,
+      3.0,
+      2.0,
+      3.0,
+      1.0,
+      2.0,
+      4.0,
+      1.0,
+      2.0,
+      6.0,
+      7.0,
+      3.0,
+      1.0,
+      3.0,
+      6.0,
+      2.0,
+      6.0,
+      2.0,
+      1.0,
+      3.0,
+      1.0,
+      3.0,
+      4.0,
+      3.0,
+      5.0
+    ],
+    "wins_by_seat": {
+      "Blue": 90,
+      "Red": 89
+    }
+  }
+}

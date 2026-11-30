@@ -329,3 +329,63 @@ func test_boarding_value_and_unknown_choice() -> bool:
 	var rich: float = bot._card_value(m, 0, bp, held)
 	check(rich > empty, "Boarding Party worth more with cards to steal (%.2f > %.2f)" % [rich, empty])
 	return true
+
+
+## Balance-run buying (params buy = "random", sim bots=normal@buy=random):
+## only affordable row cards, deterministic for a seed, nothing with no coin,
+## and with buy_stop = 0 it spends until nothing in the row is affordable.
+func test_random_buy_affordable_and_deterministic() -> bool:
+	var m = Match.create(2, "map1", 9)
+	check(_advance(m, 3, 9), "advanced")
+	m.submit_plan(0, ["", "", ""])
+	m.submit_plan(1, ["", "", ""])
+	m.resolve_turn()
+	while m.is_choosing():
+		for c in m.pending_choices():
+			m.answer_choice(c["player"], {})
+		m.resolve_turn()
+	if m.is_over():
+		return true
+	var i: int = m.current_shopper()
+	var runs := []
+	for k in range(3):
+		var c = m.clone()
+		c.players[i].coin = 7
+		var p: Dictionary = HeuristicBot.params_for("normal")
+		p["buy"] = "random"
+		var seed: int = 5 if k < 2 else 6
+		var bot = HeuristicBot.new(p, seed)
+		var bought := []
+		var h0: int = c.history.size()
+		bot.shop(c, i)
+		var coin := 7
+		for e in c.history.slice(h0):
+			if e["type"] != "buy":
+				continue
+			var cost: int = int(c.db.get_card(e["card"])["cost"])
+			check(cost <= coin, "bought %s (cost %d) with %d coin" % [e["card"], cost, coin])
+			coin -= cost
+			bought.append(e["card"])
+		check_eq(c.players[i].coin, coin, "coin left matches the buys")
+		check(c.players[i].coin >= 0, "never below 0 coin")
+		check(bought.size() >= 1, "buys at least one card with 7 coin")
+		runs.append(bought)
+	check_eq(runs[1], runs[0], "same seed, same buys")
+	# No coin: nothing bought.
+	var z = m.clone()
+	z.players[i].coin = 0
+	var pz: Dictionary = HeuristicBot.params_for("normal")
+	pz["buy"] = "random"
+	var hz: int = z.history.size()
+	HeuristicBot.new(pz, 1).shop(z, i)
+	check_eq(z.history.size(), hz, "no buys with 0 coin")
+	# buy_stop = 0: keeps buying until nothing in the row is affordable.
+	var s = m.clone()
+	s.players[i].coin = 9
+	var ps: Dictionary = HeuristicBot.params_for("normal")
+	ps["buy"] = "random"
+	ps["buy_stop"] = 0.0
+	HeuristicBot.new(ps, 3).shop(s, i)
+	for id in s.market_row:
+		check(int(s.db.get_card(id)["cost"]) > s.players[i].coin, "spent down: %s still affordable" % id)
+	return true
