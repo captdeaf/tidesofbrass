@@ -113,7 +113,7 @@ CAPTAINS_DLC = [
     ("Gunlayer Vance", "Your first broadside each turn ignores Brace."),
     ("Pilot Mara", "Your Flagship ignores currents and reefs."),
     ("Quartermaster Okafor", "+1 coin in every market phase."),
-    ("Commodore Hale", "Your Flagship has +3 hull (11)."),
+    ("Commodore Hale", "Your Flagship has +3 hull (15)."),
     ("Tidecaller Wren", "Once per game, before planning, turn one current strip to point any direction."),
     ("Scrapper Doyle", "Once per market phase, scrap a card from your discard pile."),
     ("Admiral Sato", "Once per turn, after both players lock in, swap two of your face-down cards on the same ship."),
