@@ -70,6 +70,14 @@ var m2 = Match.from_actions(log)            # replay a whole log; null if it doe
 var m3 = Match.from_actions(log, null, k)   # replay log[0..k-1]: a live match to continue
 var r = Match.replay(log, null, k)          # {"match", "error", "index"} without push_error
 m.apply_action(entry)                       # apply one log entry; "" or an error
+m.action_error(entry)                       # "" if apply_action(entry) would accept it; no side effects
+
+# lockstep / online play (see "Lockstep support")
+m.state_hash()                              # SHA-256 hex of everything that affects future play
+m.plan_error(i, plan)                       # "" if submit_plan(i, plan) would accept it; no side effects
+m.answer_error(i, answer)                   # "" if answer_choice(i, answer) would accept it
+m.place_error(i, pos, facing)               # "" if place_ship(i, pos, facing) would accept it
+m.finish_shopping_error(i)                  # "" if finish_shopping(i) would accept it
 m.to_dict()                                 # JSON-safe snapshot of the whole state (secret!)
 Match.to_json_safe(events)                  # Vector2i -> [q, r] etc., for sending events
 ```
@@ -343,7 +351,123 @@ The log holds secret inputs. Netcode must filter it like events:
 | `plan` (`private_to`) | that player | not during the game: the `reveal` events publish the cards actually played, but the submitted plan can expose what Change Orders changed. Others may get a redacted copy `{type, turn, player}` ("locked in") |
 | `choice` (`private_to`) | that player | not during the game (like the `choice` / `replan` events). Others may get `{type, turn, tick, player, kind}` ("answered") |
 
-Consequences for netcode (M4): only the authority (server or host) can hold and replay the full log; clients get filtered events and a filtered state and cannot re-run the game themselves. Publishing the whole log (seed included) after the game ends gives everyone a full replay. The per-player state view is `m.player_view(i)` (see "Player view"); filter events with `m.events_for(i, events)`.
+Consequences for netcode. The table describes what a *player* may be shown. M4 live play is lockstep (see "Online play (lockstep protocol)"), so every client holds the whole log and the seed; that is accepted (DECISIONS v0.28) and is safe for the plans and answers because a client only appends a `plan` or `choice` entry **after** that step's commit-reveal is complete, i.e. once every player has locked in and the inputs have been revealed. No unrevealed input is ever written to any client's log (tested in `test_net_games.gd`). What the protocol cannot hide is the seed (the market order and Boarding Party picks are predictable to a modified client) and, after a plan reveal, all 3 of a player's slots before ticks 2 and 3 are shown (see the open questions there). A future server-authoritative mode (async, spectators) would go back to the table: hold the log on the server and send `m.player_view(i)` and `m.events_for(i, events)` only. Publishing the whole log after the game ends gives everyone a full replay.
+
+## Lockstep support (M4)
+
+Online play is deterministic lockstep: every client runs the same `Match` and applies the same inputs in the same order (plans and Change Orders answers after commit-reveal). The core gives netcode three things.
+
+**`m.state_hash() -> String`**: 64 lowercase hex chars, SHA-256 (`String.sha256_text()`) of a canonical text form of the state. It covers everything that affects future play:
+
+- map name, card database `version`, `phase`, `turn`, `_next_tick`, `first_buyer`, `use_turn_limit`, placement progress (`_placed`, in order);
+- every player: index, colour, hull, alive, pos, facing, `status` (evade / slowed / head_of_steam), coin_earned, coin, **hand as a sorted multiset** (hand order never affects the rules), plan, played (in order: it decides the market discard order);
+- mines (sorted by cell: armed, damage); market deck, row and discard (in order);
+- open choices with their private answers (each choice's `cards` sorted); who has finished shopping (sorted indices);
+- `rng.state` and `history.size()`.
+
+Not covered: the action log, `replayable`, `rng.seed` (only the state drives future draws) and history contents (only its length). The serialisation is type-tagged and length-prefixed, Dictionary keys are sorted, Vector2i is written as ints and whole floats hash like ints (`2.0` = `2`, so a status value that came through JSON doesn't cause a false desync); it never uses Godot's `hash()`. Consequences: `m.clone(true)`, `Match.from_actions(m.actions)` and a second match fed the same inputs all hash equal; `m.clone()` (no history) does **not** (history length differs).
+
+It is read-only and safe to call in any phase. It includes hidden state (every plan, open answers), so compare it only between clients that have applied the same inputs: e.g. after `end_turn` (the per-turn check), or after any input that all clients have applied. Do not compare while some clients have applied a revealed plan and others have not. Cost (measured in `test_state_hash.gd`, turn 6): about 0.25 ms for 2 players, 0.4 to 0.65 ms for 6 players.
+
+**Validation without side effects.** Each returns `""` exactly when the mutating call would succeed now, else the same error string; none changes the match or logs anything (tested against the mutating call on many random inputs):
+
+| helper | agrees with |
+|---|---|
+| `m.place_error(i, pos, facing)` | `place_ship(i, pos, facing)` (same loose types: whole floats, `[q, r]`) |
+| `m.plan_error(i: int, plan: Array)` | `submit_plan(i, plan)` |
+| `m.answer_error(i: int, answer: Dictionary)` | `answer_choice(i, answer)` |
+| `m.buy_error(i: int, row: int)` | `buy(i, row)` |
+| `m.finish_shopping_error(i: int)` | `finish_shopping(i)` |
+| `m.action_error(entry)` | `apply_action(entry)`: any log entry (JSON-parsed, whole floats ok), including the `turn` / `tick` / `kind` / `card` cross-checks. The simplest check for a revealed remote input |
+
+These check the rules only, not the sender: netcode must check that an input for player `i` came from seat `i` (or from the host, for bot seats). Note that `finish_shopping(i)` does not require `i` to be the current shopper (a player may pass early); only `buy()` enforces turn order. `submit_plan()` is also accepted in the market phase (the plan is then wiped by `end_turn()` / `start_turn()`); the protocol should only send plans in `PLANNING`.
+
+**Rejoin.** `Match.from_actions(log)` (or `Match.replay(log)` for the error text) followed by `apply_action()` for later inputs is the supported rejoin path. Every state change goes through a logged input, so the log alone resumes at any point: placement, planning with some plans in, a `CHOOSING` pause with some answers in, or the market part-way through shopping (tested in `test_replay.gd` and `test_state_hash.gd`). After the replay, the rejoined client's `state_hash()` must equal the others'. Never use the unchecked `place()` / `auto_place()` in online play (they are not logged; `replayable` becomes false). In lockstep every client holds the full log (other players' plans and answers arrive at reveal), so the "Privacy of the log" table above applies to what is sent before reveal and to spectators.
+
+## Online play (lockstep protocol, `godot/scripts/net/`)
+
+M4 N1. Transport-agnostic; no Steam code (N2 adds `SteamTransport`). Every client runs the same `Match` from the same session config and applies the same inputs in engine order. Secret inputs (plans, Change Orders answers) use commit-reveal; public inputs (placement, buys, finish shopping) are broadcast in engine turn order. After every turn each client broadcasts `state_hash()`.
+
+| Script | Role |
+|---|---|
+| `transport.gd` | Interface: `local_id()`, `peers()`, `send_all(msg)`, `send_to(peer, msg)`, `poll()`; signals `message_received(from, msg)`, `peer_connected(peer)`, `peer_disconnected(peer)`. Messages are JSON-safe Dictionaries. Contract: reliable while connected, **order not assumed**, a lost connection is reported as a disconnect |
+| `loopback_hub.gd`, `loopback_transport.gd` | In-memory network for N clients in one process (tests, UI work without Steam). Every message goes through JSON (numbers come back as floats). Options: `min_delay` / `max_delay` (steps), `reorder`, `drop_filter`, `mutate` (a cheating client), `disconnect_peer()`, `reconnect_peer()` (same client) or `connect_peer()` again (a restarted client); `traffic` records every message for inspection |
+| `protocol.gd` | Message types, keys, shape checks, versions, `commit_hash()`, `commits_digest()`, salts |
+| `net_bots.gd` | Bot seats: `Bots.make(kind, Bots.seat_seed(seed, seat))`; plan / answer / place on `clone_for(i, rng)`, shop on `clone()` (like GameController), with the clone rng seeded from SHA-256 of (seed, turn, seat, op, tick) |
+| `net_session.gd` | `NetSession`: lobby, the lockstep state machine, pause / rejoin, hash checks. The UI's only entry point |
+
+### API for the UI
+
+```gdscript
+var s = NetSession.new(transport)
+s.host({"seats": ["human", "normal", "human"], "seed": 123, "map": "map1",
+        "use_turn_limit": false, "manual_placement": true})   # lobby owner; or s.join()
+s.start_game()                    # host, once every human seat has a connected player
+s.poll()                          # every frame: delivers messages, advances, runs bot seats (host)
+s.place(cell, facing) / s.submit_plan(plan) / s.answer(answer) / s.buy(row) / s.finish_shopping()
+                                  # "" or an error; optional last arg `seat` (default: view_seat())
+s.input_needed(seat)              # "" | "place" | "plan" | "choice" | "shop"
+s.phase()                         # "idle" | "joining" | "lobby" | "placement" | "planning" | "choosing" | "shopping" | "over" | "failed"
+s.locked_in(); s.waiting_for()    # seats locked in / still awaited in the current step
+s.paused; s.missing_peers(); s.missing_seats()
+s.error; s.error_kind             # "refused" | "violation" | "desync" | "secret_lost"
+s.view()                          # m.player_view(view_seat()): what the UI may show
+s.m                               # the local Match: read-only, for preview_plan(); after a reveal it holds every plan
+s.session; s.local_seats(); s.view_seat(); s.seat_owner(i); s.seat_kind(i); s.hashes
+```
+
+Signals: `lobby_changed(session)`, `join_refused(reason)`, `game_started`, `state_changed`, `input_requested(kind, seat)`, `events_ready(events, before_view)` (filtered with `events_for(view_seat)`; `before_view` is the view from before them, for playback), `turn_started(turn)`, `paused_changed(paused, missing_peers)`, `desync_detected(turn, message)`, `protocol_violation(message)`, `game_over(winners)`. The session does not wait for playback: the UI queues `events_ready` and plays them while the game may already be in the market. Seat kinds: `"human"`, `"easy"`, `"normal"`, `"hard"`, `"random"`. Bot seats belong to the host and are computed synchronously inside `poll()` (a Hard bot takes up to ~0.8 s; moving them to a worker thread is a follow-up).
+
+### Session and messages
+
+The session config is chosen by the lobby owner: `{proto, log_version, cards_version, seed, map, player_count, use_turn_limit, manual_placement, host, seats: [{kind, peer}]}`. Peer ids and the seed travel as decimal Strings (a Steam id does not fit in a JSON number). Bot seats are owned by the host's peer. Human seats are reserved for a peer (`cfg.peers = {seat: peer}`) or taken by joiners in hello order.
+
+| `t` | from -> to | fields | meaning |
+|---|---|---|---|
+| `hello` | joiner -> all | `proto, log_version, cards_version` | join; also sent to a reconnected player to start a resync |
+| `refuse` | host / provider -> joiner | `reason` | version mismatch, game full, game already started |
+| `welcome` | host / provider -> joiner | `session, started` (+ `log, pool, actions, hash` once started) | lobby admission, or a resync: the action log, the pending inputs and the provider's state hash |
+| `lobby` | host -> all | `session` | seats changed |
+| `start` | host -> all | `session` | everyone creates the match (`Match.create(n, map, seed, null, manual_placement)`) |
+| `commit` | seat owner -> all | `step, turn, seat, hash` | `hash` = SHA-256 of `"tob-commit-1\|<step>\|<seat>\|<canonical input>\|<salt>"` |
+| `reveal` | seat owner -> all | `step, turn, seat, input, salt, cd` | sent once this client has every commit of the step; `cd` = digest of all the step's commits as the sender saw them |
+| `place` | seat owner -> all | `seat, cell [q, r], facing` | public, in placement order |
+| `buy` / `finish` | seat owner -> all | `turn, seat, n, row, card` / `turn, seat, n` | public; `n` = the seat's input number this market (so order survives reordering) |
+| `hash` | every client -> all | `turn, peer, hash, actions` | `state_hash()` after the turn's clean-up (or at game over) |
+| `resumed` | rejoiner -> all | `peer, actions, hash` | resync done; peers resend their recent inputs to it and unpause |
+
+Steps: `"<turn>:plan"` (every living seat) and `"<turn>:choice:<tick>"` (the seats with an open Change Orders choice). Canonical inputs: a plan is 3 Strings; an answer is `{}` or exactly `{"slot": 0..2, "card": id}` (whole floats from JSON are made ints before hashing). Salts are 16 bytes from `Crypto.generate_random_bytes` (they never touch game state).
+
+### State machine (each client, in `_advance()`)
+
+Inputs are pooled by key (`commit|step|seat`, `reveal|step|seat`, `place|seat`, `shop|turn|seat|n`, `hash|turn|peer`) and the driver applies them only in engine order, so arrival order cannot change the result. A repeated key with the same content is a harmless resend; different content is a violation. Inputs for finished steps are ignored.
+
+1. **Placement**: apply `place|current_placer()` (`place_error()` first), in `placement_order()`.
+2. **Planning** (`start_turn()` is applied by every client right after placement / clean-up): local seats commit (bots at once, humans through `submit_plan()`). When every living seat has committed **and** the previous turn's hash check is complete (every connected member has reported its hash), each client reveals its own seats. When every reveal is in, each is verified (hash matches the commit, `cd` matches this client's own commit digest, shape, `plan_error()`); then all plans are submitted in seat order and `resolve_turn()` runs.
+3. **Choosing**: the same commit-reveal for the seats in `pending_choices()` (validated with `answer_error()`), then `answer_choice()` in seat order and `resolve_turn()`. A turn can pause more than once (one step per tick).
+4. **Market**: apply `shop|turn|current_shopper()|n` one at a time (`buy` through `apply_action()`, which also checks the row still holds `card`). Only the current shopper's inputs are ever applied, so the lax order check of `finish_shopping()` doesn't matter; plans are only ever applied in `PLANNING`. When `current_shopper()` is -1: `end_turn()`, then record and broadcast `state_hash()`.
+5. **Game over**: broadcast the final hash; `game_over`.
+
+Every input must come from the peer that owns its seat (`seat_owner(i)`; the host for bots), and a `hash` from the peer it names, or it is a violation.
+
+**Privacy.** No message carries a plan or answer before every commit of its step has been sent (checked on the loopback traffic in `test_net_games.gd`). A reveal that reaches a client before it holds all the step's commits (possible with reordering) is kept **sealed**: stored as received, not parsed, verified, applied or exposed until the commits are in. Plans and answers reach `m` (and so `m.actions`) only after the step's reveal is complete.
+
+**Errors.** A reveal that doesn't match its commit, an invalid or malformed input, an input for a seat the sender doesn't own, or two different messages for one key stop the client with `error_kind = "violation"` (`protocol_violation`). Nothing is fixed up silently and nothing from that step is applied. A hash that differs from this client's for the same turn stops it with `"desync"` (`desync_detected(turn, ...)`; the message names the turn). Because the next turn's reveals wait for the hash check, no client gets more than one step past a desync.
+
+**Pause and rejoin.** When a member whose ship is still afloat disconnects, every other client pauses (`paused`, `missing_peers()`): local inputs are refused and nothing is applied until it is back. A sunk player's disconnect does not pause. On reconnect the peers send `hello` both ways; the *provider* (the host if connected, else the lowest-numbered connected member) answers with `welcome {log, pool, hash}`. The rejoiner checks that the log agrees with its own up to the shorter one (else a desync), replays the longer one with `Match.replay()` (a restarted client builds its match from it), merges the pool, computes its hash for the last finished turn, checks the provider's hash, and broadcasts `resumed`. Everyone then resends its own inputs for the current and previous turn to the rejoiner (and the rejoiner its own to everyone), so inputs lost in flight at the disconnect are recovered; duplicates are ignored. Tested mid-planning, mid-choice (a restarted client), mid-shopping (an input lost in flight) and with the host (who runs the bots) dropping.
+
+**Versions.** `hello` carries `proto` (`Protocol.PROTOCOL_VERSION`), `log_version` (`Match.LOG_VERSION`) and `cards_version` (the card database's version); any difference is refused at join or rejoin, naming the field.
+
+### Open security questions
+
+- **Seed (accepted, DECISIONS v0.28).** Every client knows the seed, so a modified client can predict market refills and Boarding Party picks. Fix: a server, or a commit-reveal of per-turn randomness from every player, for the market and steal draws.
+- **Whole plans are revealed before tick 1.** The reveal shows all 3 slots at once, while the rules reveal one card per tick. A modified client therefore knows every opponent's tick 2 and 3 cards before answering Change Orders after tick 1, and before those cards are shown. Fixing it needs per-slot commits and a core that accepts slot-by-slot reveals (a rules-engine change).
+- **The host sees its bots' plans** (it computes them). The bots themselves only use public information (`clone_for`).
+- **Relayed data is trusted.** A `welcome` (log and pool) is accepted from the provider without signatures; a malicious provider could feed a rejoiner a fake history, which the hash check against the others only catches at the next turn. Fix: per-message signatures, or cross-check `resumed` hashes from several peers.
+- **Public inputs can be equivocated** (a different `buy` to different peers); this is caught only by the end-of-turn hash, as a desync, and not attributed to the cheater. Secret inputs are covered by the commit digest `cd`.
+- **A restarted client loses its secrets.** If it had committed before crashing it can't reveal (`error_kind = "secret_lost"`), unless the UI stores `export_secrets()` locally and calls `import_secrets()` on restart. A commit that was in flight at the crash and reached only some peers, followed by a different commit after the restart, is reported as a violation.
+- **Stalling.** There is no timer and a disconnect pauses forever, so one player can hold the game hostage. Needs a designer decision (vote to kick, a bot takes over the seat, abandon).
+- **Transport authentication.** The protocol trusts the transport's sender id. Steam authenticates Steam ids; the loopback hub does not. The session config, seat owners and bot kinds are set by the host with no consent step beyond the lobby.
 
 ## Events
 
@@ -412,4 +536,8 @@ Generated by `tools/asset_gen` and identical to the Tabletop Simulator kit:
 - `unit/test_clone.gd`: `clone()`, `public_holdings()`, `clone_for()` and `simulate_turn()` (search support).
 - `unit/test_market_refill.gd`: rules v0.25 market settling (clean-up reshuffle and refill, 6-player buy-out, empty market, full row kept, determinism, clone, replay, old log versions refused).
 - `unit/test_replay.gd`: random 2/3/6-player games (auto and manual placement, turn limit) replayed from their JSON round-tripped action log, mid-game resume, tampered logs, `to_dict()` JSON safety.
+- `net_test_case.gd`: base for the netcode tests: loopback games of `NetSession`s (`start_net()`, `pump()`), scripted "human" deciders that are pure functions of the state, a local reference game fed the same inputs, and a traffic privacy check. Set `NET_TEST_VERBOSE=1` to print each game's length and winners.
+- `unit/test_net_transport.gd`: loopback hub (JSON round trip, delay, reordering, disconnects, stale endpoints), commit hash binding, version checks.
+- `unit/test_net_games.gd`: full 2-, 3- and 6-client games with human and bot seats; every client equals the local reference every turn (state hash) and at the end; delay and reordering change nothing; nothing secret on the wire before every commit of its step; lock-in state for the UI.
+- `unit/test_net_faults.gd`: a reveal that differs from its commit, an invalid plan, equivocating commits, inputs for someone else's seat, version mismatch at join and at rejoin, desync detection, and disconnects mid-planning / mid-choice (restarted client) / mid-shopping (lost input) / of the host, which pause everyone and resume identically.
 - `sim.gd`: bot-vs-bot simulator printing JSON stats.

@@ -1,0 +1,46 @@
+extends RefCounted
+## Transport interface for NetSession (M4). A transport moves JSON-safe
+## Dictionaries between peers; it knows nothing about the game.
+## Implementations: LoopbackTransport (in-memory, tests), SteamTransport (N2).
+## Use via: const Transport = preload("res://scripts/net/transport.gd")
+##
+## Contract:
+## - Peer ids are ints, unique per player for the whole session and stable
+##   across a reconnect (a Steam id). NetSession writes them into messages
+##   as Strings.
+## - Delivery between two connected peers is reliable (no silent loss while
+##   connected). Order is NOT assumed: NetSession buffers and applies in
+##   engine order. Losing the connection is reported as peer_disconnected.
+## - Signals are emitted only from poll(), on the caller's thread.
+## - A peer never receives its own send_all().
+
+## A message from `from`. `msg` is a Dictionary parsed from JSON (numbers
+## may be floats).
+signal message_received(from: int, msg: Dictionary)
+signal peer_connected(peer: int)
+signal peer_disconnected(peer: int)
+
+
+## This client's peer id.
+func local_id() -> int:
+	return 0
+
+
+## Peers connected now (not including this one).
+func peers() -> Array:
+	return []
+
+
+## Send to every connected peer.
+func send_all(_msg: Dictionary) -> void:
+	pass
+
+
+## Send to one peer (dropped if it is not connected).
+func send_to(_peer: int, _msg: Dictionary) -> void:
+	pass
+
+
+## Deliver what has arrived: emits the signals above.
+func poll() -> void:
+	pass

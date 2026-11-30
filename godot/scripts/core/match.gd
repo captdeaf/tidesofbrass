@@ -214,6 +214,26 @@ func placement_cells(player_index: int) -> Array[Vector2i]:
 ## After the last player places, first_buyer is set to that player and the
 ## phase becomes PLANNING (ready for start_turn()).
 func place_ship(player_index, pos, facing) -> String:
+	var err := place_error(player_index, pos, facing)
+	if err != "":
+		return err
+	var i := _to_int(player_index)
+	var c: Vector2i = _to_cell(pos)
+	var f := _to_int(facing)
+	_put(i, c, f)
+	_placed.append(i)
+	history.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
+	actions.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
+	if _placed.size() == players.size():
+		first_buyer = i
+		phase = Phase.PLANNING
+	return ""
+
+
+## "" if place_ship(player_index, pos, facing) would accept these arguments
+## now, else the error it would return. Same argument types as place_ship().
+## No side effects, nothing logged (netcode: check a remote input first).
+func place_error(player_index, pos, facing) -> String:
 	if phase != Phase.PLACEMENT:
 		return "Not the placement phase"
 	if not _is_whole(player_index):
@@ -238,13 +258,6 @@ func place_ship(player_index, pos, facing) -> String:
 		return "Can't place on an island"
 	if _placed_ship_at(c) >= 0:
 		return "Hex is occupied"
-	_put(i, c, f)
-	_placed.append(i)
-	history.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
-	actions.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
-	if _placed.size() == players.size():
-		first_buyer = i
-		phase = Phase.PLANNING
 	return ""
 
 
@@ -310,6 +323,19 @@ func _start_turn_error() -> String:
 ## Returns "" on success or an error message.
 ## A later call replaces the earlier plan (both are recorded in `actions`).
 func submit_plan(player_index: int, plan: Array) -> String:
+	var err := plan_error(player_index, plan)
+	if err != "":
+		return err
+	var p = players[player_index]
+	p.plan = plan.duplicate()
+	actions.append({"type": "plan", "turn": turn, "player": player_index, "plan": plan.duplicate(),
+		"private_to": player_index})
+	return ""
+
+
+## "" if submit_plan(player_index, plan) would accept this plan now, else the
+## error it would return. No side effects, nothing logged.
+func plan_error(player_index: int, plan: Array) -> String:
 	if player_index < 0 or player_index >= players.size():
 		return "No such player"
 	var p = players[player_index]
@@ -332,9 +358,6 @@ func submit_plan(player_index: int, plan: Array) -> String:
 		if not (id in hand_copy):
 			return "Card %s is not in hand" % id
 		hand_copy.erase(id)
-	p.plan = plan.duplicate()
-	actions.append({"type": "plan", "turn": turn, "player": player_index, "plan": plan.duplicate(),
-		"private_to": player_index})
 	return ""
 
 
@@ -479,6 +502,22 @@ func choice_for(player_index: int) -> Dictionary:
 ## an invalid answer changes nothing. An answer completes the choice and
 ## cannot be changed.
 func answer_choice(player_index: int, answer: Dictionary) -> String:
+	var err := answer_error(player_index, answer)
+	if err != "":
+		return err
+	var c: Dictionary = _choices[player_index]
+	err = _answer_by_kind(c, answer)
+	if err == "":
+		# Logged normalised (ints): exactly the `answer` of the history
+		# `choice` record.
+		actions.append({"type": "choice", "turn": turn, "tick": c["tick"], "player": c["player"],
+			"kind": c["kind"], "answer": c["answer"].duplicate(true), "private_to": c["player"]})
+	return err
+
+
+## "" if answer_choice(player_index, answer) would accept this answer now, else
+## the error it would return. No side effects, nothing logged.
+func answer_error(player_index: int, answer: Dictionary) -> String:
 	if phase != Phase.CHOOSING:
 		return "No choices are pending"
 	if not _choices.has(player_index):
@@ -486,13 +525,7 @@ func answer_choice(player_index: int, answer: Dictionary) -> String:
 	var c: Dictionary = _choices[player_index]
 	if c["answered"]:
 		return "Choice already answered"
-	var err := _answer_by_kind(c, answer)
-	if err == "":
-		# Logged normalised (ints): exactly the `answer` of the history
-		# `choice` record.
-		actions.append({"type": "choice", "turn": turn, "tick": c["tick"], "player": c["player"],
-			"kind": c["kind"], "answer": c["answer"].duplicate(true), "private_to": c["player"]})
-	return err
+	return _answer_by_kind(c.duplicate(true), answer)
 
 
 ## Validate `answer` and record it in choice c (c is changed only on success).
@@ -721,12 +754,23 @@ func buy(player_index: int, row_index: int) -> String:
 ## Mark this player as done shopping. Returns "" or an error (only allowed in
 ## the market phase; refused while the turn is still resolving or choosing).
 func finish_shopping(player_index: int) -> String:
+	var err := finish_shopping_error(player_index)
+	if err != "":
+		return err
+	_shopping_done[player_index] = true
+	actions.append({"type": "finish_shopping", "turn": turn, "player": player_index})
+	return ""
+
+
+## "" if finish_shopping(player_index) would succeed now, else its error. No
+## side effects. Note: it does not require player_index to be the current
+## shopper (a player may pass early); netcode should only accept it from
+## that player's own seat.
+func finish_shopping_error(player_index: int) -> String:
 	if phase != Phase.MARKET:
 		return "Not the market phase"
 	if player_index < 0 or player_index >= players.size():
 		return "No such player"
-	_shopping_done[player_index] = true
-	actions.append({"type": "finish_shopping", "turn": turn, "player": player_index})
 	return ""
 
 
@@ -1097,6 +1141,35 @@ static func _seed_from(v) -> int:
 ## is caught early. Extra fields (e.g. private_to) are ignored. Netcode can use
 ## this to apply a remote input; it is recorded like a direct call.
 func apply_action(a) -> String:
+	var err := action_error(a)
+	if err != "":
+		return err
+	var atype := str(a.get("type", ""))
+	var i := _to_int(a.get("player", -1))
+	match atype:
+		"place":
+			return place_ship(i, a.get("pos"), a.get("facing"))
+		"start_turn":
+			start_turn()
+		"plan":
+			return submit_plan(i, a["plan"])
+		"resolve_turn":
+			resolve_turn()
+		"choice":
+			return answer_choice(i, a["answer"])
+		"buy":
+			return buy(i, _to_int(a["row"]))
+		"finish_shopping":
+			return finish_shopping(i)
+		"end_turn":
+			end_turn()
+	return ""
+
+
+## "" if apply_action(a) would accept entry `a` now, else the error it would
+## return. No side effects, nothing logged: netcode can check a revealed
+## remote input (in the log entry format) before applying it.
+func action_error(a) -> String:
 	if typeof(a) != TYPE_DICTIONARY:
 		return "Action must be a Dictionary"
 	var atype := str(a.get("type", ""))
@@ -1115,24 +1188,16 @@ func apply_action(a) -> String:
 		"config":
 			return "Config must be the first action only"
 		"place":
-			return place_ship(i, a.get("pos"), a.get("facing"))
+			return place_error(i, a.get("pos"), a.get("facing"))
 		"start_turn":
-			var err := _start_turn_error()
-			if err != "":
-				return err
-			start_turn()
-			return ""
+			return _start_turn_error()
 		"plan":
 			var plan = a.get("plan")
 			if typeof(plan) != TYPE_ARRAY:
 				return "Plan must be an Array"
-			return submit_plan(i, plan)
+			return plan_error(i, plan)
 		"resolve_turn":
-			var err := _resolve_error()
-			if err != "":
-				return err
-			resolve_turn()
-			return ""
+			return _resolve_error()
 		"choice":
 			if typeof(a.get("answer")) != TYPE_DICTIONARY:
 				return "Answer must be a Dictionary"
@@ -1142,23 +1207,18 @@ func apply_action(a) -> String:
 					return "Choice is for tick %s, the open choice is tick %d" % [str(a["tick"]), c["tick"]]
 				if a.has("kind") and str(a["kind"]) != str(c["kind"]):
 					return "Choice is %s, the open choice is %s" % [str(a["kind"]), c["kind"]]
-			return answer_choice(i, a["answer"])
+			return answer_error(i, a["answer"])
 		"buy":
 			if not a.has("row") or not _is_whole(a["row"]):
 				return "No card there"
 			var row := _to_int(a["row"])
-			if a.has("card") and phase == Phase.MARKET and row >= 0 and row < market_row.size() \
-					and str(a["card"]) != str(market_row[row]):
+			if a.has("card") and phase == Phase.MARKET and row >= 0 and row < market_row.size() 					and str(a["card"]) != str(market_row[row]):
 				return "Market row %d holds %s, not %s" % [row, market_row[row], str(a["card"])]
-			return buy(i, row)
+			return buy_error(i, row)
 		"finish_shopping":
-			return finish_shopping(i)
+			return finish_shopping_error(i)
 		"end_turn":
-			var err := _end_turn_error()
-			if err != "":
-				return err
-			end_turn()
-			return ""
+			return _end_turn_error()
 	return "Unknown action type \"%s\"" % atype
 
 
@@ -1196,6 +1256,97 @@ func to_dict() -> Dictionary:
 		"rng_seed": str(rng.seed), "rng_state": str(rng.state),
 		"history": history, "actions": actions,
 	})
+
+
+## SHA-256 (64 lowercase hex chars) of everything that affects future play,
+## for lockstep desync checks: map and card data version, phase, turn, next
+## tick, first buyer, turn-limit setting, placement progress, every player
+## (index, colour, hull, alive, pos, facing, status, coin_earned, coin, hand
+## as a sorted multiset, plan, played), mines (sorted by cell), market deck /
+## row / discard (in order), open choices (answers included, `cards` sorted),
+## who has finished shopping, the rng state and the history length.
+## Not covered: the action log, `replayable`, the rng seed (only the state
+## drives future draws) and history contents. Equal states give equal hashes
+## on every machine: the input is a canonical string (Dictionary keys sorted,
+## type-tagged, whole floats written as ints), never Godot's hash().
+## Read-only; safe in any phase. It includes hidden state (plans, answers),
+## so compare it only between matches that applied the same inputs.
+func state_hash() -> String:
+	var parts := PackedStringArray()
+	_canon_into(parts, [
+		"tob-state-1", board.map_name, str(db.version), phase, turn, _next_tick, first_buyer,
+		use_turn_limit, _placed, str(rng.state), history.size(),
+	])
+	for p in players:
+		var hand: Array = p.hand.duplicate()
+		hand.sort()
+		_canon_into(parts, [p.index, p.color, p.hull, p.alive, p.pos, p.facing, p.status,
+			p.coin_earned, p.coin, hand, p.plan, p.played])
+	var cells: Array = mines.keys()
+	cells.sort()
+	var mine_list := []
+	for cell in cells:
+		mine_list.append([cell, mines[cell]["armed"], mines[cell]["damage"]])
+	_canon_into(parts, mine_list)
+	_canon_into(parts, [market_deck, market_row, market_discard])
+	var keys := _choices.keys()
+	keys.sort()
+	for k in keys:
+		var c: Dictionary = _choices[k].duplicate(true)
+		if c.has("cards"):
+			c["cards"].sort()
+		_canon_into(parts, [k, c])
+	var done := []
+	for k in _shopping_done:
+		if _shopping_done[k]:
+			done.append(_to_int(k))
+	done.sort()
+	_canon_into(parts, done)
+	return "".join(parts).sha256_text()
+
+
+## Append a canonical, type-tagged text form of v to parts (state_hash()).
+## Strings are length-prefixed, so no two different values share a form.
+static func _canon_into(parts: PackedStringArray, v) -> void:
+	match typeof(v):
+		TYPE_NIL:
+			parts.append("n;")
+		TYPE_BOOL:
+			parts.append("T;" if v else "F;")
+		TYPE_INT:
+			parts.append("i%d;" % v)
+		TYPE_FLOAT:
+			if is_finite(v) and v == floor(v) and absf(v) < MAX_JSON_INT:
+				parts.append("i%d;" % int(v))
+			else:
+				parts.append("f%s;" % var_to_str(v))
+		TYPE_STRING, TYPE_STRING_NAME:
+			var t := str(v)
+			parts.append("s%d:%s" % [t.length(), t])
+		TYPE_VECTOR2I:
+			parts.append("v%d,%d;" % [v.x, v.y])
+		TYPE_DICTIONARY:
+			var ks: Array = []
+			var by_key := {}
+			for k in v:
+				var kp := PackedStringArray()
+				_canon_into(kp, k)
+				var ks_str := "".join(kp)
+				ks.append(ks_str)
+				by_key[ks_str] = v[k]
+			ks.sort()
+			parts.append("{%d" % ks.size())
+			for ks_str in ks:
+				parts.append(ks_str)
+				_canon_into(parts, by_key[ks_str])
+			parts.append("}")
+		TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY:
+			parts.append("[%d" % v.size())
+			for x in v:
+				_canon_into(parts, x)
+			parts.append("]")
+		_:
+			parts.append("?%d:%s;" % [typeof(v), var_to_str(v)])
 
 
 ## Deep copy of v that JSON can carry: Vector2i / Vector2 -> [x, y], packed

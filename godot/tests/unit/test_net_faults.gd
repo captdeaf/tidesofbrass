@@ -1,0 +1,268 @@
+extends "res://tests/net_test_case.gd"
+## Lockstep faults (M4 N1): commit-reveal cheating, invalid and forged
+## inputs, version mismatch at join, desync detection, and disconnects that
+## pause the game until the player rejoins by log replay.
+
+const KINDS3 := ["human", "human", "human"]
+const OWNERS3 := [HOST, 2, 3]
+
+
+func _plans_of_turn(s, turn: int) -> int:
+	var n := 0
+	for a in s.m.actions:
+		if str(a["type"]) == "plan" and int(a["turn"]) == turn:
+			n += 1
+	return n
+
+
+## Pump until peer p's seat is asked for `kind` (held) on turn >= min_turn.
+func _run_to_held(ctx: Dictionary, p: int, seat: int, kind: String, min_turn: int) -> bool:
+	pump(ctx, 20000, func():
+		var s = ctx["sessions"][p]
+		if s.state == NetSession.State.OVER or s.state == NetSession.State.FAILED:
+			return true
+		return s.state == NetSession.State.PLAYING and s.m.turn >= min_turn and s.input_needed(seat) == kind)
+	return ctx["sessions"][p].state == NetSession.State.PLAYING and ctx["sessions"][p].input_needed(seat) == kind
+
+
+## Disconnect peer `p` now, check that every other client pauses and that
+## nothing advances (inputs are refused), for a few network steps.
+func _check_paused(ctx: Dictionary, p: int, label: String) -> void:
+	ctx["hub"].disconnect_peer(p)
+	var others := []
+	for q in ctx["sessions"]:
+		if q != p:
+			others.append(q)
+	pump(ctx, 3, func(): return false)
+	var sizes := {}
+	for q in others:
+		var s = ctx["sessions"][q]
+		check(s.paused, "%s: peer %d paused" % [label, q])
+		check_eq(s.missing_peers(), [p], "%s: peer %d sees peer %d missing" % [label, q, p])
+		check(not s.missing_seats().is_empty(), "%s: missing seats listed" % label)
+		sizes[q] = s.m.actions.size()
+		for seat in s.local_human_seats():
+			check(s.submit_plan(["", "", ""], seat).contains("paused"), "%s: inputs refused while paused" % label)
+			check(s.finish_shopping(seat).contains("paused"), "%s: shopping refused while paused" % label)
+	pump(ctx, 30, func(): return false)
+	for q in others:
+		check_eq(ctx["sessions"][q].m.actions.size(), sizes[q], "%s: peer %d did not advance while paused" % [label, q])
+		check_eq(ctx["sessions"][q].error, "", "%s: peer %d no error while paused" % [label, q])
+
+
+# ---------------------------------------------------------------- commit-reveal
+
+func test_reveal_that_differs_from_commit_is_rejected() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	ctx["hub"].mutate = func(from, _to, msg):
+		if from == 2 and str(msg.get("t")) == Protocol.REVEAL and str(msg["step"]) == "2:plan":
+			msg["input"] = ["", "", ""] if msg["input"] != ["", "", ""] else ["full_ahead__s2", "", ""]
+		return msg
+	pump(ctx, 20000)
+	for p in [HOST, 3]:
+		var s = ctx["sessions"][p]
+		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
+		check(s.error.contains("does not match its commit") and s.error.contains("seat 1"), "peer %d: %s" % [p, s.error])
+		check_eq(_plans_of_turn(s, 2), 0, "peer %d applied no turn-2 plan" % p)
+	return true
+
+
+func test_invalid_plan_is_rejected() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	var st := {"on": true}
+	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan"
+	check(_run_to_held(ctx, 2, 1, "plan", 1), "peer 2 asked to plan")
+	# A modified client commits to a card it does not hold (skipping the
+	# local check that submit_plan() makes).
+	var cheat = ctx["sessions"][2]
+	check(cheat.submit_plan(["no_such_card", "", ""], 1) != "", "the honest API refuses it")
+	cheat._commit(cheat._current_step(), 1, ["no_such_card", "", ""])
+	pump(ctx, 2000)
+	for p in [HOST, 3]:
+		var s = ctx["sessions"][p]
+		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
+		check(s.error.contains("invalid plan") and s.error.contains("not in hand"), "peer %d: %s" % [p, s.error])
+		check_eq(_plans_of_turn(s, 1), 0, "peer %d applied no plan" % p)
+	return true
+
+
+func test_equivocating_commits_are_detected() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	# Peer 2 shows peer 3 a different commit than everyone else.
+	ctx["hub"].mutate = func(from, to, msg):
+		if from == 2 and to == 3 and str(msg.get("t")) == Protocol.COMMIT and str(msg["step"]) == "1:plan":
+			msg["hash"] = "other".sha256_text()
+		return msg
+	pump(ctx, 2000)
+	check_eq(ctx["sessions"][3].error_kind, "violation", "peer 3 stops")
+	var e3: String = ctx["sessions"][3].error
+	check(e3.contains("does not match its commit") or e3.contains("different commits"), "peer 3: " + e3)
+	check_eq(ctx["sessions"][HOST].error_kind, "violation", "host stops")
+	check(ctx["sessions"][HOST].error.contains("different commits"), "host: " + ctx["sessions"][HOST].error)
+	for p in ctx["sessions"]:
+		check_eq(_plans_of_turn(ctx["sessions"][p], 1), 0, "peer %d applied no plan" % p)
+	return true
+
+
+func test_input_for_a_seat_you_do_not_own_is_rejected() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	pump(ctx, 2000, func(): return ctx["sessions"][HOST].m.turn == 1)
+	ctx["sessions"][3].transport.send_all({"t": Protocol.COMMIT, "step": "1:plan", "turn": 1, "seat": 0,
+		"hash": "x".sha256_text()})
+	pump(ctx, 50, func(): return ctx["sessions"][HOST].state == NetSession.State.FAILED)
+	check(ctx["sessions"][HOST].error.contains("does not own"), "host: " + ctx["sessions"][HOST].error)
+	check(ctx["sessions"][2].error.contains("does not own"), "peer 2: " + ctx["sessions"][2].error)
+	return true
+
+
+# ---------------------------------------------------------------- versions
+
+func test_version_mismatch_is_refused_at_join() -> bool:
+	var hub = LoopbackHub.new()
+	var host = NetSession.new(hub.connect_peer(1))
+	var bad_cards = NetSession.new(hub.connect_peer(2))
+	var bad_log = NetSession.new(hub.connect_peer(3))
+	bad_cards.local_versions["cards_version"] = "0.1"
+	bad_log.local_versions["log_version"] = Match.LOG_VERSION - 1
+	var refused := []
+	bad_cards.join_refused.connect(func(r): refused.append(r))
+	check_eq(host.host({"seats": ["human", "human"], "seed": 9}), "", "host")
+	bad_cards.join()
+	bad_log.join()
+	for _k in range(10):
+		hub.step()
+		for s in [host, bad_cards, bad_log]:
+			s.poll()
+	for s in [bad_cards, bad_log]:
+		check_eq(s.state, NetSession.State.FAILED, "mismatched client stopped")
+		check_eq(s.error_kind, "refused", "refused")
+	check(bad_cards.error.contains("cards_version"), "names the cards version: " + bad_cards.error)
+	check(bad_log.error.contains("log_version"), "names the log version: " + bad_log.error)
+	check_eq(refused.size(), 1, "join_refused emitted")
+	check_eq(str(host.session["seats"][1]["peer"]), "", "the seat stays free")
+	check_eq(host.start_game(), "A human seat is still empty", "can't start without the seat")
+	var good = NetSession.new(hub.connect_peer(4))
+	good.join()
+	for _k in range(10):
+		hub.step()
+		for s in [host, good]:
+			s.poll()
+	check_eq(good.state, NetSession.State.LOBBY, "a matching client joins")
+	check_eq(host.seat_owner(1), 4, "and takes the seat")
+	check_eq(host.start_game(), "", "start")
+	return true
+
+
+func test_version_mismatch_is_refused_on_rejoin() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	pump(ctx, 2000, func(): return ctx["sessions"][HOST].m.turn == 2)
+	ctx["hub"].disconnect_peer(3)
+	pump(ctx, 3, func(): return false)
+	var fresh = NetSession.new(ctx["hub"].connect_peer(3))
+	fresh.local_versions["cards_version"] = "9.9"
+	ctx["sessions"][3] = fresh
+	fresh.join()
+	pump(ctx, 20, func(): return false)
+	check_eq(fresh.error_kind, "refused", "refused: " + fresh.error)
+	check(ctx["sessions"][HOST].paused, "the game stays paused")
+	return true
+
+
+# ---------------------------------------------------------------- desync
+
+func test_desync_is_detected_at_the_next_hash_check() -> bool:
+	var ctx := start_net(["human", "human", "random"], [HOST, 2, HOST], 5, "map1", true)
+	pump(ctx, 2000, func(): return ctx["sessions"][2].m != null and ctx["sessions"][2].m.turn == 1)
+	# Tamper with one client's state (nothing that changes the turn's flow).
+	var s2 = ctx["sessions"][2]
+	s2.m.market_discard.append(s2.m.market_row[0])
+	var seen := []
+	ctx["sessions"][HOST].desync_detected.connect(func(t, msg): seen.append([t, msg]))
+	pump(ctx, 2000)
+	for p in ctx["sessions"]:
+		var s = ctx["sessions"][p]
+		check_eq(s.error_kind, "desync", "peer %d stopped on a desync" % p)
+		check(s.error.contains("turn 1"), "peer %d names turn 1: %s" % [p, s.error])
+		check_eq(_plans_of_turn(s, 2), 0, "peer %d: turn 2 was never revealed" % p)
+	check_eq(seen.size(), 1, "desync_detected emitted once")
+	check_eq(seen[0][0] if not seen.is_empty() else -1, 1, "for turn 1")
+	return true
+
+
+# ---------------------------------------------------------------- disconnect and rejoin
+
+## Mid-planning: the same client object comes back (network blip).
+func test_disconnect_mid_planning_pauses_and_rejoin_resumes() -> bool:
+	var ctx := start_net(["human", "human", "easy", "human"], [HOST, 2, HOST, 3], 61, "map2", true)
+	var st := {"on": true}
+	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan" and c["sessions"][2].m.turn >= 2
+	var pauses := []
+	ctx["sessions"][HOST].paused_changed.connect(func(on, missing): pauses.append([on, missing]))
+	check(_run_to_held(ctx, 2, 1, "plan", 2), "peer 2 is planning turn 2")
+	_check_paused(ctx, 2, "mid-planning")
+	ctx["hub"].reconnect_peer(2)
+	st["on"] = false
+	pump(ctx, 20000)
+	check_eq(pauses.slice(0, 2), [[true, [2]], [false, []]], "host paused then resumed")
+	check_matches_reference(ctx, "mid-planning")
+	return true
+
+
+## Mid-choice: the client restarts (a fresh NetSession) and rebuilds the game
+## from the log it gets on rejoin.
+func test_disconnect_mid_choice_fresh_client_rejoins() -> bool:
+	var found := false
+	for seed in [5, 11, 23, 37, 51, 61, 77, 91]:
+		var ctx := start_net(KINDS3, OWNERS3, seed, "map1", true)
+		var st := {"on": true}
+		ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "choice"
+		if not _run_to_held(ctx, 2, 1, "choice", 1):
+			continue
+		found = true
+		check_eq(ctx["sessions"][HOST].phase(), "choosing", "host is choosing too")
+		_check_paused(ctx, 2, "mid-choice")
+		var fresh = NetSession.new(ctx["hub"].connect_peer(2))
+		ctx["sessions"][2] = fresh
+		ctx["fresh"] = [2]
+		fresh.join()
+		st["on"] = false
+		pump(ctx, 20000)
+		check_matches_reference(ctx, "mid-choice (seed %d)" % seed)
+		break
+	check(found, "some seed gives peer 2 a Change Orders choice")
+	return true
+
+
+## Mid-shopping: peer 2's buy is lost in flight as it disconnects; the same
+## client comes back and its resend completes the purchase on every client.
+func test_disconnect_mid_shopping_resends_lost_input() -> bool:
+	var ctx := start_net(["human", "human", "random"], [HOST, 2, HOST], 13, "map1", true)
+	var st := {"on": true}
+	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "shop" and c["sessions"][2].m.turn >= 2
+	check(_run_to_held(ctx, 2, 1, "shop", 2), "peer 2 is shopping on turn 2")
+	var s2 = ctx["sessions"][2]
+	var row := human_shop_step(s2.m, 1, ctx["seed"])
+	check_eq(s2.buy(row, 1) if row >= 0 else s2.finish_shopping(1), "", "peer 2 acts")
+	var host_size: int = ctx["sessions"][HOST].m.actions.size()
+	check_eq(s2.m.actions.size(), host_size + 1, "applied locally")
+	_check_paused(ctx, 2, "mid-shopping")
+	check_eq(ctx["sessions"][HOST].m.actions.size(), host_size, "the lost input never reached the host")
+	ctx["hub"].reconnect_peer(2)
+	st["on"] = false
+	pump(ctx, 20000)
+	check_matches_reference(ctx, "mid-shopping")
+	return true
+
+
+## The lobby owner (who runs the bot seats) drops mid-planning.
+func test_host_disconnect_pauses_and_resumes() -> bool:
+	var ctx := start_net(["human", "random", "human"], [HOST, HOST, 2], 17, "map3", true)
+	var st := {"on": true}
+	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == HOST and kind == "plan" and c["sessions"][HOST].m.turn >= 3
+	check(_run_to_held(ctx, HOST, 0, "plan", 3), "host planning turn 3")
+	_check_paused(ctx, HOST, "host drop")
+	ctx["hub"].reconnect_peer(HOST)
+	st["on"] = false
+	pump(ctx, 20000)
+	check_matches_reference(ctx, "host drop")
+	return true
