@@ -14,7 +14,7 @@ You are the networking owner for Tides of Brass.
 ## Architecture direction (confirm with the user before building a server)
 - The game is turn-based and simultaneous: each player submits a plan (3 card ids) and later purchases. That is a tiny, perfect fit for **deterministic replay**: a match = seed + player count + map + an ordered list of actions. Every client re-simulates with the core engine.
 - Hidden information: plans must stay secret until all are locked in. Use commit-reveal (hash of plan + salt, then reveal) or an authoritative relay that withholds plans until everyone has submitted.
-- Async play first (games over hours/days), live play second (45 s planning timer). Steam networking via GodotSteam is a later step.
+- Designer decisions (M4, see docs/ROADMAP.md): Steam live play via GodotSteam first, async later. No planning timer: a phase proceeds when every player has locked in. A disconnect pauses the game until the player rejoins.
 - If the core lacks something you need (e.g. `Match.to_dict()`/`from_actions()`), ask `rules-engine` for it rather than editing core.
 
 ## Done means

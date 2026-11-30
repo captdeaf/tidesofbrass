@@ -153,7 +153,7 @@ Simultaneous turns let the game run both live and async, which protects against 
 
 | Mode | How it works | Why it matters |
 | --- | --- | --- |
-| Live ranked | 45-second planning timer per turn | Core competitive play |
+| Live ranked | No timer: each turn resolves as soon as every player has locked in | Core competitive play |
 | Async | Submit turns any time; games run over hours or days | Keeps matches going with a small player base |
 | vs AI | Bot simulates likely enemy plans and picks a response | Solo play and tutorial at launch |
 | Voyage (post-launch) | Short PvE run builds your hand of cards, then an async duel against another player's saved fleet | Solo hook that also feeds PvP |
