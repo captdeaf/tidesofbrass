@@ -4,13 +4,15 @@ extends Control
 ## playback speed (1x / 2x / Instant) and "Pause each tick" (these two set
 ## PlaybackPlayer's static settings at once; they last for the session).
 ## "Start game" builds the config for GameController.setup() and switches to
-## the game scene; "Debug viewer" opens the old bot-vs-bot viewer.
+## the game scene; "Play online" opens the online lobby (online/lobby_screen.gd);
+## "Debug viewer" opens the old bot-vs-bot viewer.
 
 const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
 const GameController = preload("res://scripts/ui/game/game_controller.gd")
+const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
 
 ## Seat menu entries: [seat kind, label, tooltip], in menu order.
 const SEAT_ITEMS := [
@@ -133,6 +135,13 @@ func _ready() -> void:
 	start_button.custom_minimum_size = Vector2(220, 56)
 	start_button.pressed.connect(_on_start)
 	buttons.add_child(start_button)
+	var online := Button.new()
+	online.name = "PlayOnline"
+	online.text = "Play online"
+	online.tooltip_text = "Host or join a live game (lobby)"
+	online.custom_minimum_size = Vector2(0, 56)
+	online.pressed.connect(func(): OnlineLauncher.goto_lobby(self))
+	buttons.add_child(online)
 	var dbg := Button.new()
 	dbg.name = "DebugViewer"
 	dbg.text = "Debug viewer"

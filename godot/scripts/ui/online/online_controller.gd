@@ -1,0 +1,503 @@
+extends "res://scripts/ui/game/controller_base.gd"
+## The game controller for an online game (M4 U1). Same seam as the
+## hot-seat GameController (controller_base.gd), so the same panels work,
+## but a NetSession drives the Match: this client only answers its own
+## human seat (view_seat()); every other seat is a remote player or a bot
+## run by the lobby owner's session. No rules here, no pass-the-device
+## screens (one human per machine).
+##
+## Flow. poll() (every frame) polls the session, then:
+##   1. Presentation queue. The session never waits for the UI: it emits
+##      events_ready about once per tick, turn_started and game_over as it
+##      goes. They are queued here in order and shown one by one: a
+##      playback segment (playback_requested / playback_done, with
+##      `playback_view` = the view from before the segment), then the
+##      log entries of that point of the history, then turn_started /
+##      game_over. So the screen never runs ahead of what has been played
+##      back, while the session (and the other players) move on.
+##   2. Requests. Once the queue is empty, s.input_needed(seat) decides
+##      which panel is open: "place" -> placement_requested, "plan" ->
+##      plan_requested, "choice" -> choice_requested (options from
+##      s.choice_options(): the real free cards, never m.choice_for().cards),
+##      "shop" -> shopping_requested. Answers go to the session
+##      (s.place / submit_plan / answer / buy / finish_shopping). While the
+##      game is paused (or a kick is being agreed) an open panel stays open
+##      (the overlay covers it) and the session refuses inputs.
+##   3. Secrets. After every lock-in and answer (and whenever they change)
+##      s.export_secrets() is saved to user:// (SecretStore), deleted at the
+##      end of the game. OnlineLauncher.restore_secrets() imports them when a
+##      restarted client rejoins.
+##
+## Host bots: the lobby owner's session computes its bot seats inside
+## s.poll() (synchronously: a Hard bot can freeze the host's window for up
+## to ~0.8 s). Other clients see those seats as "thinking..." while they wait
+## for them. Moving net bots to a worker thread needs a NetSession hook.
+## Use via: const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
+
+const Match = preload("res://scripts/core/match.gd")
+const NetSession = preload("res://scripts/net/net_session.gd")
+const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
+const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
+
+## Session input kind -> controller request kind.
+const REQUEST_KINDS := {"place": "placement", "plan": "plan", "choice": "choice", "shop": "shopping"}
+
+## Online state changed (pause, waiting list, kick, errors): the overlay redraws.
+signal online_changed
+## A short notice for the overlay (a player was removed, the game resumed...).
+signal notice(text: String)
+
+var s = null                     # the NetSession
+## This client's seat (s.view_seat(); -1 = watching only).
+var seat := -1
+## The turn a desync was found on (-1 = none).
+var desync_turn := -1
+## Poll the session from _process() (tests turn it off and call poll()).
+var auto_poll := true
+## Save secrets to user:// (tests may turn it off).
+var store_secrets := true
+## The open request ("" = none), as a controller kind.
+var open_request := ""
+
+var _queue: Array = []           # {kind: "play"|"turn"|"over", ...} in session order
+var _current: Dictionary = {}    # the playback item being shown
+var _dirty := false
+var _saved_secrets := ""
+var _left := false
+var _logged_start := false
+var _shown_turn := 0
+
+
+## cfg["net_session"]: a NetSession whose game has started (s.m exists).
+func setup(cfg: Dictionary) -> void:
+	s = cfg["net_session"]
+	config = {"online": true, "map": str(s.session.get("map", "")),
+		"player_count": int(s.session.get("player_count", 0)),
+		"turn_limit": bool(s.session.get("use_turn_limit", false))}
+	can_rematch = false
+	seats = []
+	for i in range(int(s.session.get("player_count", 0))):
+		seats.append(s.seat_kind(i))
+	seat = s.view_seat()
+	m = s.m
+	_shown_turn = int(m.turn)
+	_history_seen = 0
+	s.events_ready.connect(_on_events_ready)
+	s.turn_started.connect(_on_turn_started)
+	s.game_over.connect(_on_game_over)
+	s.state_changed.connect(_on_session_changed)
+	s.paused_changed.connect(_on_paused_changed)
+	s.player_kicked.connect(_on_player_kicked)
+	s.desync_detected.connect(_on_desync)
+	s.protocol_violation.connect(func(_msg): _on_session_changed())
+	set_process(false)
+
+
+## Start presenting (call after the panels are connected).
+func start() -> void:
+	if running or s == null:
+		return
+	running = true
+	# What happened before this scene existed (placement, a rejoin's replayed
+	# turns) goes to the log at once; the turn heading follows.
+	if not _logged_start:
+		_logged_start = true
+		_log_new_history()
+		if m != null and m.turn > 0:
+			_queue.push_front({"kind": "turn", "turn": m.turn, "hist": m.history.size()})
+	set_process(auto_poll)
+	_after_poll()
+
+
+func _process(_delta: float) -> void:
+	if auto_poll:
+		poll()
+
+
+## Poll the session and bring the screen up to date. Every frame.
+func poll() -> void:
+	if s == null or _left:
+		return
+	s.poll()
+	_after_poll()
+
+
+func _after_poll() -> void:
+	if s.m != null and s.m != m:
+		_replace_match(s.m)
+	_pump()
+	_update_request()
+	_save_secrets()
+	_update_thinking()
+	if _dirty:
+		_dirty = false
+		if _idle():
+			_log_new_history()
+		state_changed.emit()
+		online_changed.emit()
+
+
+# ---------------------------------------------------------------- state for panels
+
+## Online there is one human per machine: never a pass-the-device cover.
+func needs_handoff() -> bool:
+	return false
+
+
+func player_name(i: int) -> String:
+	return super.player_name(i) + (" (you)" if i == seat and seat >= 0 else "")
+
+
+## This client's own seat: its real cards from the session (the match shows
+## its sealed slots as "?"). Any other seat: what the match shows.
+func own_plan_view(i: int) -> Array:
+	if i == seat and seat >= 0:
+		var own: Array = s.own_plan(i)
+		if own.size() == 3:
+			return own
+	return super.own_plan_view(i)
+
+
+## The plan after a Change Orders answer, with the real cards: the core's
+## plan_after_answer() on m.clone_for(i, rng, false, own_plan) (a whole-plan
+## copy holding this player's real cards; the throwaway rng never touches
+## m.rng). [] without the real plan.
+func plan_after_answer(i: int, answer: Dictionary) -> Array:
+	var own: Array = s.own_plan(i) if i == seat else []
+	if own.size() != 3:
+		return []
+	if answer.is_empty():
+		return own
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var cf = m.clone_for(i, rng, false, own)
+	return cf.plan_after_answer(i, answer)
+
+
+## The Change Orders choice in panel form: options from s.choice_options().
+func choice_for_panel() -> Dictionary:
+	var o: Dictionary = s.choice_options(seat)
+	if o.is_empty():
+		return {}
+	return {"player": seat, "kind": "replan", "tick": int(o["tick"]), "card": o["card"],
+		"slots": o["slots"].duplicate(), "cards": o["cards"].duplicate(), "answered": false}
+
+
+## Seats still awaited now (to place, lock in, reveal, disclose, answer, shop).
+func waiting_for() -> Array:
+	return s.waiting_for() if s != null else []
+
+
+## Seats locked in for the current plan / Change Orders step.
+func locked_in() -> Array:
+	return s.locked_in() if s != null else []
+
+
+func is_host() -> bool:
+	return s != null and s.is_host
+
+
+func shown_turn() -> int:
+	return _shown_turn
+
+
+## Whether the presentation queue is empty (nothing left to play back).
+func presentation_idle() -> bool:
+	return _idle()
+
+
+## One line for the HUD while nothing local is asked: what the game waits for.
+func status_text() -> String:
+	if s == null:
+		return ""
+	if s.state == NetSession.State.FAILED:
+		return "Game stopped: %s" % _error_title()
+	if s.kick_in_progress():
+		return "Removing a player..."
+	if s.paused:
+		return "Paused: waiting for %s to reconnect" % _names(s.missing_seats())
+	var w := waiting_for()
+	match s.phase():
+		"placement":
+			return "Placement: %s places" % _names(w) if not w.is_empty() else "Placement"
+		"planning":
+			return "Planning: waiting for %s" % _names(w) if not w.is_empty() else "Planning"
+		"revealing":
+			return "Revealing tick %d" % (m.next_tick() + 1)
+		"choosing":
+			return "Change Orders: waiting for %s" % _names(w) if not w.is_empty() else "Change Orders"
+		"shopping":
+			return "Market: %s shops" % _names(w) if not w.is_empty() else "Market"
+		"over":
+			return ""
+	return ""
+
+
+## "desync" | "violation" | "secret_lost" | "refused" | "" and a title for it.
+func error_kind() -> String:
+	return s.error_kind if s != null and s.state == NetSession.State.FAILED else ""
+
+
+func _error_title() -> String:
+	match s.error_kind:
+		"desync":
+			return "desync on turn %d" % (desync_turn if desync_turn >= 0 else m.turn)
+		"violation":
+			return "protocol violation"
+		"secret_lost":
+			return "this client lost its sealed cards"
+		"refused":
+			return "refused"
+	return s.error_kind
+
+
+func _names(list: Array) -> String:
+	var out := PackedStringArray()
+	for i in list:
+		out.append(player_name(int(i)))
+	return ", ".join(out)
+
+
+# ---------------------------------------------------------------- answers
+
+func handoff_done(_i: int) -> void:
+	pass
+
+
+func submit_placement(i: int, cell: Vector2i, facing: int) -> String:
+	if open_request != "placement" or i != seat:
+		return "Not waiting for that placement"
+	return _accepted(s.place(cell, facing, i))
+
+
+func submit_plan(i: int, plan: Array) -> String:
+	if open_request != "plan" or i != seat:
+		return "Not waiting for that plan"
+	return _accepted(s.submit_plan(plan, i))
+
+
+func submit_choice(i: int, answer: Dictionary) -> String:
+	if open_request != "choice" or i != seat:
+		return "Not waiting for that choice"
+	return _accepted(s.answer(answer, i))
+
+
+func buy(i: int, row: int) -> String:
+	if open_request != "shopping" or i != seat:
+		return "Not your turn to shop"
+	var err: String = s.buy(row, i)
+	if err == "":
+		_after_poll()
+		if _idle():
+			_log_new_history()
+		state_changed.emit()
+	return err
+
+
+func finish_shopping(i: int) -> String:
+	if open_request != "shopping" or i != seat:
+		return "Not your turn to shop"
+	return _accepted(s.finish_shopping(i))
+
+
+## A local input was accepted: close the panel, store the secrets, go on.
+func _accepted(err: String) -> String:
+	if err != "":
+		return err
+	_close_request()
+	_save_secrets(true)
+	_after_poll()
+	state_changed.emit()
+	return ""
+
+
+func playback_done() -> void:
+	if _current.is_empty():
+		return
+	var it := _current
+	_current = {}
+	playback_view = {}
+	_set_waiting("", -1)
+	request_closed.emit("playback", -1)
+	_log_new_history(int(it["hist"]))
+	state_changed.emit()
+	_pump()
+	_update_request()
+
+
+## Lobby owner: remove `i` from the game (its Flagship sinks). "" or an error.
+func kick(i: int) -> String:
+	var err: String = s.kick(i)
+	_after_poll()
+	online_changed.emit()
+	return err
+
+
+## Leave the game: close the connection and go back to the menu (or close
+## this client's window). The others pause until this player is back or
+## removed; the stored secrets stay so a restarted client can rejoin.
+func leave() -> void:
+	if _left:
+		return
+	close_connection()
+	if is_inside_tree():
+		OnlineLauncher.leave_to_menu(get_parent())
+
+
+## Stop polling and disconnect (the client window is closing, or leave()).
+func close_connection() -> void:
+	_left = true
+	set_process(false)
+	OnlineLauncher.close_session(s)
+
+
+# ---------------------------------------------------------------- session signals
+
+func _on_events_ready(events: Array, before: Dictionary) -> void:
+	_queue.append({"kind": "play", "events": events, "before": before, "hist": s.m.history.size()})
+	_dirty = true
+
+
+func _on_turn_started(turn: int) -> void:
+	_queue.append({"kind": "turn", "turn": turn, "hist": s.m.history.size()})
+	_dirty = true
+
+
+func _on_game_over(winners: Array) -> void:
+	_queue.append({"kind": "over", "winners": winners, "hist": s.m.history.size()})
+	_dirty = true
+
+
+func _on_session_changed() -> void:
+	_dirty = true
+
+
+func _on_paused_changed(on: bool, _missing: Array) -> void:
+	_dirty = true
+	if not on:
+		notice.emit("The game goes on.")
+
+
+func _on_player_kicked(i: int) -> void:
+	_dirty = true
+	notice.emit("The lobby owner removed %s: its Flagship sinks." % player_name(i))
+
+
+func _on_desync(turn: int, _msg: String) -> void:
+	desync_turn = turn
+	_dirty = true
+
+
+# ---------------------------------------------------------------- presentation queue
+
+func _idle() -> bool:
+	return _queue.is_empty() and _current.is_empty()
+
+
+func _pump() -> void:
+	while not _queue.is_empty() and _current.is_empty():
+		var it: Dictionary = _queue.pop_front()
+		match str(it["kind"]):
+			"play":
+				_shown_turn = int(it["before"].get("turn", _shown_turn))
+				var pub := EventFilter.public(m, it["events"])
+				if not pub.is_empty() and playback_requested.get_connections().size() > 0:
+					_close_request()
+					_current = it
+					playback_view = it["before"]
+					_set_waiting("playback", -1)
+					playback_requested.emit(pub)   # may answer at once (playback_done)
+				else:
+					_log_new_history(int(it["hist"]))
+			"turn":
+				_log_new_history(int(it["hist"]))
+				_shown_turn = int(it["turn"])
+				turn_started.emit(int(it["turn"]))
+			"over":
+				_log_new_history(int(it["hist"]))
+				_finish_game(it["winners"])
+	if _idle():
+		_shown_turn = int(m.turn)
+		_log_new_history()
+
+
+func _finish_game(winners: Array) -> void:
+	if finished:
+		return
+	_close_request()
+	finished = true
+	running = false
+	SecretStore.erase(s)
+	state_changed.emit()
+	online_changed.emit()
+	game_over.emit(winners)
+
+
+# ---------------------------------------------------------------- requests
+
+func _update_request() -> void:
+	if s == null or finished:
+		_close_request()
+		return
+	if not _idle():
+		return
+	if s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress()):
+		return   # keep an open panel; the overlay covers it and inputs wait
+	var need: String = REQUEST_KINDS.get(s.input_needed(seat), "") if seat >= 0 else ""
+	if need == open_request:
+		return
+	_close_request()
+	if need != "":
+		_open_request(need)
+
+
+func _open_request(kind: String) -> void:
+	if kind == "choice" and choice_for_panel().is_empty():
+		return   # no real cards (lost secrets): the error screen explains
+	open_request = kind
+	_set_waiting(kind, seat)
+	match kind:
+		"placement":
+			placement_requested.emit(seat)
+		"plan":
+			plan_requested.emit(seat)
+		"choice":
+			choice_requested.emit(seat, choice_for_panel())
+		"shopping":
+			shopping_requested.emit(seat)
+
+
+func _close_request() -> void:
+	if open_request == "":
+		return
+	var k := open_request
+	open_request = ""
+	_set_waiting("", -1)
+	request_closed.emit(k, seat)
+
+
+# ---------------------------------------------------------------- helpers
+
+func _save_secrets(force: bool = false) -> void:
+	if not store_secrets or s == null or s.m == null or finished:
+		return
+	var sec: Dictionary = s.export_secrets()
+	var j := JSON.stringify(sec)
+	if j == _saved_secrets and not force:
+		return
+	_saved_secrets = j
+	SecretStore.save(s, sec)
+
+
+## Bot seats the game is waiting for show as thinking.
+func _update_thinking() -> void:
+	var w := waiting_for() if s.state == NetSession.State.PLAYING and not s.paused else []
+	for i in range(seats.size()):
+		_set_thinking(i, seats[i] != SEAT_HUMAN and i in w)
+
+
+func _replace_match(nm) -> void:
+	m = nm
+	_history_seen = mini(_history_seen, m.history.size())
+	match_replaced.emit(nm)
+	_dirty = true

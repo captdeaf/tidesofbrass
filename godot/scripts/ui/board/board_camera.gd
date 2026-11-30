@@ -36,6 +36,8 @@ func fit_to(size: Vector2) -> void:
 
 
 func reset_view() -> void:
+	if not is_inside_tree():
+		return   # e.g. a client window closing: no viewport to fit
 	_update_fit_zoom()
 	zoom = Vector2.ONE * fit_zoom
 	# Centre the board in the visible area above the bottom inset: the camera
@@ -68,7 +70,11 @@ func bottom_inset() -> float:
 
 
 func _update_fit_zoom() -> void:
+	if not is_inside_tree():
+		return
 	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0 or board_size.x <= 0.0 or board_size.y <= 0.0:
+		return
 	var h := maxf(vp.y * 0.3, vp.y - bottom_inset())
 	fit_zoom = minf(vp.x / board_size.x, h / board_size.y) * 0.95
 

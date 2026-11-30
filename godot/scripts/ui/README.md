@@ -11,6 +11,7 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 | `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
+| `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game, lobby view (see "Online play") |
 
 `common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_debug`).
 
@@ -53,7 +54,15 @@ must stay last (no panel calls `move_to_front()`).
 | Another player's cards (any time) | hover "Known N" in a player strip (top left) or the "N cards" cell on the end screen: the cards they are publicly known to own |
 | Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
 
-## The controller seam (`game/game_controller.gd`)
+## The controller seam (`game/controller_base.gd`)
+
+The seam is declared in `game/controller_base.gd` (signals, readable state,
+shared helpers). Two controllers extend it and the panels work with either:
+`game/game_controller.gd` (hot-seat, below) and `online/online_controller.gd`
+(M4, see "Online play"). Panels that need a player's own plan call
+`controller.own_plan_view(i)` and `controller.plan_after_answer(i, answer)`
+(never `m.player_view(i).me.plan` / `m.plan_after_answer()` directly: online the
+match shows sealed slots as `"?"`).
 
 For a **human** seat the controller emits a `*_requested` signal and waits until a
 panel calls the matching answer method. Bot seats are answered inside the
@@ -306,6 +315,46 @@ updated when they resize or fold). The fitted view frames the whole board above
 the largest inset; if the player has not panned or zoomed, the camera refits at
 once.
 
+## Online play (M4 U1, `online/`)
+
+| Script | What |
+|---|---|
+| `online/online_launcher.gd` | `OnlineLauncher`: the in-process `LoopbackHub` for local testing (`local_hub(tree)`, stepped each frame by a `LoopbackHubDriver` node under the root; host = peer 1), `loopback_transport(tree, peer)`, `make_session(t)` (a NetSession that imports stored secrets on `game_started`), `close_session(s)`, scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree)` (a second client in its own OS window, same process and hub). **N2 seams:** `steam_available()`, `steam_transport(lobby)`, `steam_lobbies(done)`, `steam_invite_friends(lobby)` |
+| `online/lobby_screen.gd` | Lobby: host form (players, map, seats Human-open / bot kinds, turn limit, placement, seed), join (local hub, optional peer id to rejoin as a restarted client; Steam list and invites disabled until N2), lobby view (seats, who is connected, Start for the lobby owner, Leave), refusals in red |
+| `online/online_controller.gd` | `OnlineController`: the controller seam driven by a `NetSession`. Presentation queue (playback segments, turn starts, game over shown in order while the session moves on), requests from `s.input_needed(seat)`, Change Orders options from `s.choice_options(seat)`, secrets saved after every lock-in / answer, `kick(i)`, `leave()`, `status_text()` for the HUD |
+| `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen, error screens (desync, violation, lost secrets), notices |
+| `online/secret_store.gd` | `user://net_secrets/<session>_seat<k>.json`: `save`, `load_into`, `erase` |
+
+`game_scene.gd` goes online when its config holds `"net_session"`: it swaps the
+GameController node for an OnlineController and adds the OnlineOverlay; every
+other panel is the hot-seat one. No handoff covers online (one human per
+machine). The HUD hides Rematch (`can_rematch`), its Menu button calls
+`controller.leave()`, and while nothing local is asked it shows
+`controller.status_text()` ("Planning: waiting for Blue", "Revealing tick 2",
+"Paused: ..."). `match_replaced(m)` (a rejoin rebuilt the match from the log)
+makes the scene re-point the board view, the playback and the HUD log.
+
+**Playback never blocks the session.** `events_ready` arrives about once per
+tick; the controller queues it with the history size at that point and plays
+the segments one by one (`playback_view` = the view from before each segment;
+the playback takes its starting positions from it, since the match may be
+several ticks further on). Log lines are emitted only up to what has been
+played back, and a panel opens only when the queue is empty. While playing
+back, the overlay hides the waiting list (it would spoil the result).
+
+**Host bots** run inside `NetSession.poll()` on the lobby owner's machine,
+synchronously (a Hard bot can freeze that window for up to ~0.8 s). Other
+clients show the bot as "thinking..." while they wait for it. Moving them to a
+worker thread needs a hook in `scripts/net` (netcode).
+
+**Trying it on one PC:** menu, "Play online", set seats (e.g. Human, Human,
+Normal bot), "Host on this PC", then "Open another client window"; the new
+window joins as peer 2. Start in the first window. Close the second window
+mid-game to see the paused screen and Remove; then "Open another client
+window" again: it takes the lowest free peer id (2), so it rejoins as the
+restarted client (its sealed cards come back from `user://`). The peer id
+field on the start page does the same by hand.
+
 ## Shared helpers (`common/`)
 
 - `card_view.gd`: `CardView.make(id, width)` (TextureRect with the card art),
@@ -322,6 +371,17 @@ once.
 finish, replay and repeat, threaded thinking (pumped by hand) giving the same
 actions as synchronous thinking with bots planning in parallel, the HUD kind
 label and Thinking chip, and freeing the controller mid-think.
+
+`godot/tests/unit/test_ui_online.gd`: loopback games with one UI per client
+(OnlineController, real panels, overlay, stub board), humans played through
+the panels with net_test_case's scripted deciders: a 3-client game equal to
+the local reference game (same hashes), one client playing back slowly; own
+sealed cards in the overlay, the waiting list, privacy of other players'
+sealed slots in every client's UI; Change Orders through the choice box (real
+options and preview); pause, then a restarted client rejoining with secrets
+from `user://`; the host's kick from the paused screen; the lost-secrets
+screen and a kick of the stalled player; desync and violation screens; the
+lobby (host, join, version refusal).
 
 `godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
 drives `GameController` with the real HUD, planning, choice, market and handoff

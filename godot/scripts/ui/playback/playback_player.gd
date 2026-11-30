@@ -162,6 +162,7 @@ func _play(events: Array) -> void:
 			pub.append(e)
 	if not _skip and is_inside_tree():
 		_ensure_nodes()
+		_snapshot_from_view()
 		_restore_snapshot()
 		_bar.visible = true
 		_refresh_bar()
@@ -233,6 +234,31 @@ func _take_snapshot() -> void:
 	_mines.clear()
 	for c in m.mines:
 		_mines[c] = bool(m.mines[c].get("armed", false))
+
+
+## The state from before the events, from the controller's playback_view
+## when it has one. Online the match may already be several ticks further
+## on (the session never waits for playback), so the snapshot taken from the
+## match at the end of the previous segment can be too new.
+func _snapshot_from_view() -> void:
+	var view: Dictionary = controller.playback_view if controller != null else {}
+	if view.is_empty() or not view.has("players"):
+		return
+	for p in view["players"]:
+		var i := int(p["index"])
+		_pos[i] = _cell(p["pos"])
+		_facing[i] = int(p["facing"])
+		_hull[i] = int(p["hull"])
+		_alive[i] = bool(p["alive"])
+	_mines.clear()
+	for mn in view.get("mines", []):
+		_mines[_cell(mn["cell"])] = bool(mn.get("armed", false))
+
+
+## The controller rebuilt its match (online rejoin): read the new one.
+func rebind_match(nm) -> void:
+	m = nm
+	_take_snapshot()
 
 
 ## Put the tokens back where they were before these events (the board view

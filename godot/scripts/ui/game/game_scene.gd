@@ -4,9 +4,17 @@ extends Node
 ## UI/Root (or the Panels node) with a `setup(controller, board_view)`
 ## method gets it, in tree order. Replacing a panel scene needs no change here.
 ##
-## `config` is set by SceneRouter.goto_game() before the node enters the tree
-## (see GameController.setup() for its keys). Without one (scene run
-## directly from the editor) a Red human vs Blue Normal bot game starts.
+## `config` is set by SceneRouter.goto_game() (hot-seat) or
+## OnlineLauncher.goto_online_game() (online) before the node enters the
+## tree. Hot-seat: see GameController.setup() for its keys. Online: the
+## config holds "net_session" (a started NetSession); the GameController node
+## is then replaced by an OnlineController (same seam, same panels) and the
+## OnlineOverlay (waiting list, own orders, paused / error screens) is added
+## on top. Without a config (scene run directly from the editor) a Red human
+## vs Blue Normal bot game starts.
+
+const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
+const OnlineOverlay = preload("res://scripts/ui/online/online_overlay.gd")
 
 @onready var controller = $GameController
 @onready var board_view = $BoardView
@@ -18,12 +26,30 @@ func _ready() -> void:
 	if config.is_empty():
 		config = {"player_count": 2, "map": "map1", "seats": ["human", "normal"], "manual_placement": true}
 	RenderingServer.set_default_clear_color(Color(0.1, 0.17, 0.24))
+	if config.has("net_session"):
+		_go_online()
 	controller.setup(config)
 	board_view.setup(controller.m)
 	controller.state_changed.connect(_on_state_changed)
+	controller.match_replaced.connect(_on_match_replaced)
 	for n in _panels():
 		n.setup(controller, board_view)
 	controller.start.call_deferred()
+
+
+## Online: swap in the OnlineController and add the online overlay.
+func _go_online() -> void:
+	var old: Node = controller
+	var oc := OnlineController.new()
+	oc.name = "GameController"
+	remove_child(old)
+	old.free()
+	add_child(oc)
+	move_child(oc, 0)
+	controller = oc
+	var ov := OnlineOverlay.new()
+	ov.name = "OnlineOverlay"
+	get_node("UI/Root").add_child(ov)
 
 
 ## Panels in wiring order.
@@ -40,5 +66,15 @@ func _panels() -> Array:
 
 func _on_state_changed() -> void:
 	# Keep tokens in step outside playback (placement, end of turn).
+	if controller.waiting_kind != "playback":
+		board_view.sync()
+
+
+## Online rejoin rebuilt the match from the log: every holder re-reads it.
+func _on_match_replaced(nm) -> void:
+	board_view.m = nm
+	for n in _panels():
+		if n.has_method("rebind_match"):
+			n.rebind_match(nm)
 	if controller.waiting_kind != "playback":
 		board_view.sync()

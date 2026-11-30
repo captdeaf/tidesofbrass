@@ -120,6 +120,9 @@ func describe(e: Dictionary) -> String:
 			return "    %s changed orders: slot %d" % [_pn(e["player"]), int(e.get("slot", 0)) + 1]
 		"sink":
 			return "[b]%s's Flagship sinks![/b]" % _pn(e["player"])
+		"player_removed":
+			# Online (rules v0.29): the lobby owner removed a stalled player.
+			return "[b]%s was removed by the lobby owner: its Flagship sinks[/b]" % _pn(e["player"])
 		"place":
 			return "%s places its Flagship" % _pn(e["player"])
 		"buy":

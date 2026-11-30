@@ -9,8 +9,8 @@ extends Control
 ##     name, then id); `choice.cards` itself is never reordered.
 ##
 ## Seam: controller.choice_requested(i, choice) -> controller.submit_choice(i, answer).
-## Privacy: `choice` (m.choice_for(i), with the hand in `cards`) and the
-## player's own plan (m.player_view(i)["me"]) are shown only between
+## Privacy: `choice` (with the free hand cards in `cards`) and the
+## player's own plan (controller.own_plan_view(i)) are shown only between
 ## choice_requested(i) (sent after the handoff to i) and
 ## request_closed("choice", i); on close all card nodes are freed and the
 ## data dropped.
@@ -150,8 +150,8 @@ func _ready() -> void:
 func _on_requested(i: int, c: Dictionary) -> void:
 	player = i
 	choice = c.duplicate(true)
-	var view: Dictionary = controller.m.player_view(i)
-	my_plan = view.get("me", {}).get("plan", ["", "", ""]).duplicate()
+	# The real cards (online the match shows sealed slots as "?").
+	my_plan = controller.own_plan_view(i)
 	sel_slot = -1
 	sel_card = ""
 	var p = controller.m.players[i]
@@ -337,12 +337,14 @@ func _hand_grid(n: int, avail_w: float) -> GridContainer:
 
 
 ## The player's plan as it would be after the answer being built, from the
-## core (m.plan_after_answer): no plan rules are applied here.
+## core (controller.plan_after_answer(): m.plan_after_answer(), online on a
+## clone_for() copy that holds the player's real cards): no plan rules are
+## applied here.
 func _plan_after() -> Array:
 	if player < 0:
 		return my_plan.duplicate()
 	var answer := build_answer()
-	var plan: Array = controller.m.plan_after_answer(player, answer)
+	var plan: Array = controller.plan_after_answer(player, answer)
 	return plan if plan.size() == 3 else my_plan.duplicate()
 
 

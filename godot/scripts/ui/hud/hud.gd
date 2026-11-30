@@ -72,6 +72,17 @@ func setup(ctrl, bv) -> void:
 		controller.game_aborted.connect(func(_msg): queue_refresh())
 	if controller.has_signal("thinking_changed"):
 		controller.thinking_changed.connect(func(_i, _on): queue_refresh())
+	if not controller.can_rematch:
+		_end.rematch_button.visible = false
+	if controller.has_method("leave"):
+		_confirm.dialog_text = "Leave this online game and go back to the main menu?
+The others wait for you (or the host removes you)."
+	queue_refresh()
+
+
+## The controller rebuilt its match (online rejoin): read the new one.
+func rebind_match(nm) -> void:
+	_log.m = nm
 	queue_refresh()
 
 
@@ -157,6 +168,9 @@ func _ready() -> void:
 # ---------------------------------------------------------------- actions
 
 func goto_menu() -> void:
+	if controller != null and controller.has_method("leave"):
+		controller.leave()   # online: closes the connection, then the scene
+		return
 	SceneRouter.goto_menu(get_tree())
 
 
@@ -207,7 +221,12 @@ func _refresh() -> void:
 		_turn.text = "Turn %d" % turn
 		_turn.tooltip_text = ""
 	_phase.text = _phase_text(v, k, wi)
-	if k == "" and not v.get("is_over", false):
+	if k == "" and not v.get("is_over", false) and controller.has_method("status_text"):
+		# Online: who the game waits for, revealing tick k, paused...
+		var st: String = controller.status_text()
+		if st != "":
+			_phase.text = st
+	elif k == "" and not v.get("is_over", false):
 		var tt := _thinking_text()
 		if tt != "":
 			_phase.text = tt if _phase.text == "" else "%s: %s" % [_phase.text, tt]
@@ -360,7 +379,7 @@ func _on_events(events: Array) -> void:
 	for e in events:
 		match e.get("type", ""):
 			"sink":
-				_sunk_turn[int(e["player"])] = int(controller.m.turn)
+				_sunk_turn[int(e["player"])] = controller.shown_turn()
 			"game_over":
 				if e.get("turn_limit", false):
 					_ended_by_limit = true

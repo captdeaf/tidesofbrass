@@ -1,4 +1,4 @@
-extends Node
+extends "res://scripts/ui/game/controller_base.gd"
 ## Owns the Match and drives the hot-seat turn flow. No rules here: every
 ## decision is made by the Match (public API only), a bot, or a UI panel.
 ##
@@ -32,76 +32,23 @@ extends Node
 const Match = preload("res://scripts/core/match.gd")
 const Bots = preload("res://scripts/ai/bots.gd")
 const BotJob = preload("res://scripts/ui/game/bot_job.gd")
-const Hex = preload("res://scripts/core/hex.gd")
-const EventFilter = preload("res://scripts/ui/game/event_filter.gd")
 
-const SEAT_HUMAN := "human"
 ## Legacy seat value (configs before M3): read as DEFAULT_BOT.
 const SEAT_BOT := "bot"
 ## Seat kinds in menu order.
 const SEAT_KINDS := ["human", "easy", "normal", "hard", "random"]
 const DEFAULT_BOT := "normal"
 
-## A human must act: show the pass-the-device cover for player i.
-## reason: "plan" | "choice".
-signal handoff_requested(player: int, reason: String)
-signal placement_requested(player: int)
-signal plan_requested(player: int)
-## `choice` is m.choice_for(player) (rules v0.27: always kind "replan",
-## Change Orders). It holds the player's PRIVATE hand (`cards`): show it only
-## after the handoff.
-signal choice_requested(player: int, choice: Dictionary)
-## Public events (private_to removed) to animate. Answer with playback_done().
-signal playback_requested(events: Array)
-signal shopping_requested(player: int)
-## Public events for logs: everything played back plus history-only events
-## (place, buy, market_reshuffle, market_refill, game_over from the turn limit).
-signal events_logged(events: Array)
-## Something in the match changed (hull, coin, positions, market, phase...).
-## Not emitted between resolve_turn() / end_turn() and the end of the
-## playback of their events: while `playback_view` is set, panels showing
-## hull / status / coin should draw it instead of the match.
-signal state_changed
-## Playback has just shown this public event (damage, sink) on the
-## board: panels drawing `playback_view` may apply it (hull ticks down).
-signal playback_shown(event: Dictionary)
-## Whom the game is waiting for. kind: "placement" | "handoff" | "plan" |
-## "choice" | "playback" | "shopping" | "" (nobody, e.g. bots thinking or game over).
-signal waiting_changed(kind: String, player: int)
-## A request was answered (kind as above). Panels close themselves on this.
-signal request_closed(kind: String, player: int)
-signal turn_started(turn: int)
-signal game_over(winners: Array)
-## The game cannot go on (e.g. no legal placement hex): the loop has stopped
-## (`finished` is true, `aborted` holds the message). The HUD shows it.
-signal game_aborted(message: String)
-## A bot seat started (on = true) or stopped thinking. `thinking` holds the
-## players whose bot is thinking now (several at once while planning).
-signal thinking_changed(player: int, on: bool)
+# Signals, readable state and shared helpers: controller_base.gd.
 
-var m = null                     # the Match (read-only for panels!)
-var config: Dictionary = {}
-var seats: Array = []            # one of SEAT_KINDS per player index
 var bots: Array = []             # bot object per player index (null for humans)
 ## Think on WorkerThreadPool tasks (only while in the scene tree, or with
 ## force_threads). Config key "threaded_bots" (default true).
 var threaded_bots := true
 ## Tests: use threads outside the scene tree too (they pump poll_jobs()).
 var force_threads := false
-## Players whose bot is thinking now: player index -> true.
-var thinking: Dictionary = {}
-var waiting_kind: String = ""
-var waiting_player: int = -1
-var running := false
-var finished := false
-## Why the loop stopped early ("" = it did not).
-var aborted := ""
-## While a playback segment is pending or playing: the public view
-## (m.player_view(-1)) from BEFORE the events being played. {} otherwise.
-var playback_view: Dictionary = {}
 
 var _answered := false
-var _history_seen := 0
 var _jobs: Array = []            # BotJobs on the thread pool, not yet collected
 var _quitting := false
 var _match_seed := 0
@@ -163,19 +110,6 @@ static func bot_seed(match_seed: int, i: int) -> int:
 	return Bots.seat_seed(match_seed, i)
 
 
-## "Human", "Easy bot", "Normal bot", "Hard bot", "Random bot".
-static func seat_label(kind: String) -> String:
-	return "Human" if kind == SEAT_HUMAN else "%s bot" % kind.capitalize()
-
-
-func seat_kind(i: int) -> String:
-	return seats[i] if i >= 0 and i < seats.size() else ""
-
-
-func is_thinking(i: int) -> bool:
-	return thinking.has(i)
-
-
 ## Start the game loop (call after the panels are connected).
 func start() -> void:
 	if running or m == null:
@@ -184,24 +118,6 @@ func start() -> void:
 	if is_inside_tree():
 		BotJob.ensure_reaper(get_tree())
 	_run()
-
-
-func is_human(i: int) -> bool:
-	return i >= 0 and i < seats.size() and seats[i] == SEAT_HUMAN
-
-
-func human_count() -> int:
-	return seats.count(SEAT_HUMAN)
-
-
-## True when more than one human shares the screen, so private screens
-## (hand, plan, choices) must be covered between them.
-func needs_handoff() -> bool:
-	return human_count() > 1
-
-
-func player_name(i: int) -> String:
-	return "%s%s" % [m.players[i].color, "" if is_human(i) else " (%s)" % seat_label(seat_kind(i))]
 
 
 # ---------------------------------------------------------------- answers
@@ -241,12 +157,6 @@ func submit_choice(i: int, answer: Dictionary) -> String:
 func playback_done() -> void:
 	if waiting_kind == "playback":
 		_answer()
-
-
-## Called by the playback as it shows a public event (damage, sink).
-func report_shown(e: Dictionary) -> void:
-	if not playback_view.is_empty():
-		playback_shown.emit(e)
 
 
 ## Buy market_row[row] for the current shopper. Does not end their shopping.
@@ -473,16 +383,6 @@ func _think(i: int, op: String):
 	return await _await_job(_start_job(i, op))
 
 
-func _set_thinking(i: int, on: bool) -> void:
-	if on == thinking.has(i):
-		return
-	if on:
-		thinking[i] = true
-	else:
-		thinking.erase(i)
-	thinking_changed.emit(i, on)
-
-
 func _process(_delta: float) -> void:
 	poll_jobs()
 
@@ -566,55 +466,3 @@ func _request(kind: String, i: int, emit_fn: Callable) -> void:
 func _answer() -> void:
 	_answered = true
 	_responded.emit()
-
-
-func _set_waiting(kind: String, i: int) -> void:
-	waiting_kind = kind
-	waiting_player = i
-	waiting_changed.emit(kind, i)
-
-
-## Emits events_logged for public history entries not logged yet.
-func _log_new_history() -> void:
-	if _history_seen >= m.history.size():
-		return
-	var fresh: Array = m.history.slice(_history_seen)
-	_history_seen = m.history.size()
-	var pub := EventFilter.public(m, fresh)
-	if not pub.is_empty():
-		events_logged.emit(pub)
-
-
-## A legal default placement for player i: the home hex nearest the board's
-## centre line of its edge, facing the neighbour closest to the centre.
-## This only picks an input; m.place_ship() checks it. [] when player i has
-## no legal hex.
-func bot_placement(i: int) -> Array:
-	var cells: Array = m.placement_cells(i)
-	if cells.is_empty():
-		return []
-	var best: Vector2i = cells[0]
-	var best_d := INF
-	var centroid := Vector2.ZERO
-	for c in cells:
-		centroid += Vector2(c)
-	centroid /= cells.size()
-	for c in cells:
-		var d := (Vector2(c) - centroid).length_squared() + 0.01 * Hex.distance(c)
-		if d < best_d:
-			best_d = d
-			best = c
-	return [best, facing_toward_centre(best)]
-
-
-## The facing whose next hex is closest to the centre (a sensible default).
-static func facing_toward_centre(c: Vector2i) -> int:
-	var best := 0
-	var best_d := INF
-	var target := Hex.to_pixel(Vector2i.ZERO, 1.0)
-	for f in range(6):
-		var d := Hex.to_pixel(c + Hex.dir(f), 1.0).distance_to(target)
-		if d < best_d:
-			best_d = d
-			best = f
-	return best
