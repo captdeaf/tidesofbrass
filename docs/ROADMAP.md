@@ -54,13 +54,17 @@ Designer decisions: bots never cheat at any level (only public info; hidden card
 | U1: Seat types Human / Easy / Normal / Hard / Random in the setup menu; bots think without freezing the UI | godot-ui | 6-player Hard game stays responsive | Done |
 | Q: Review: no hidden-info use by bots, determinism, time budget | rules-reviewer | No findings || Done (no blockers; 6 minor + 4 nits fixed) |
 
-## M4 — Online
+## M4 — Online (Steam, live)
 
-| Task | Owner | Done when |
-|---|---|---|
-| Async protocol: commit-reveal plans, action log, replay | netcode | Two headless clients reach the same state |
-| Hosting choice (relay server vs Steam) | netcode, ask the user | Decision in DECISIONS.md |
-| Live mode with 45 s timer | netcode + godot-ui | Playable over LAN |
+Designer decisions: Steam networking via GodotSteam; **live play only** for now (async later, likely with a small server; the action log is already the save format); deterministic **lockstep with commit-reveal** (every client runs the same Match; plans and Change Orders answers are sent as hashes first, revealed once all are in); 45 s planning timer, on timeout the slotted cards lock in and empty slots drift; a disconnect **pauses the whole game** (timer included) until the player reconnects. Development uses Steam's test App ID 480 until the game has its own. Known limit: every client knows the seed, so a modified client could predict market refills (accepted for now; revisit with a server).
+
+| Task | Owner | Done when | Status |
+|---|---|---|---|
+| R1: `Match.state_hash()` (cheap, deterministic digest of the full state) for desync checks; any small API the protocol needs (e.g. plan/answer validation without applying) | rules-engine | Equal states hash equal; any state change changes the hash; tested | |
+| N1: Transport-agnostic protocol in `scripts/net/`: session setup (seed, map, seats, rules/log version), commit-reveal for plans and answers, shopping and placement in turn order, per-turn state-hash check, pause on disconnect, rejoin by action-log replay, bot seats run by the lobby owner. In-memory loopback transport for headless tests | netcode | Headless test: 2–6 simulated clients play full games to the same state hash; a client that changes its plan after committing is rejected; disconnect pauses, rejoin resumes identically | |
+| N2: GodotSteam addon + `SteamTransport` (lobbies, invites, Steam Networking Messages), App ID 480 | netcode (+ you: Steam client, two accounts for the manual test) | Two Steam accounts on two PCs finish a live game | |
+| U1: Online UI: host / join (lobby list, friend invites), seat setup incl. bots, ready-up, 45 s timer, "waiting for N players", paused overlay with who is disconnected, rejoin, desync error screen | godot-ui | A full live game plays through the UI over loopback, then over Steam | |
+| Q: Review: no hidden info on the wire before reveal, commit-reveal correctness, determinism across clients, pause/rejoin, timer edge cases | rules-reviewer | No blockers | |
 
 ## M5 — Content and polish
 
