@@ -1,28 +1,20 @@
 extends "res://tests/net_test_case.gd"
-## Lockstep faults (M4 N1): commit-reveal cheating, invalid and forged
-## inputs, version mismatch at join, desync detection, and disconnects that
-## pause the game until the player rejoins by log replay.
+## Lockstep faults (M4): commit-reveal cheating in sealed turns, invalid
+## and forged inputs, version mismatch at join, desync detection, and
+## disconnects that pause the game until the player rejoins by log replay
+## (mid-planning, mid-reveal, mid-choice, mid-shopping).
 
 const KINDS3 := ["human", "human", "human"]
 const OWNERS3 := [HOST, 2, 3]
 
 
-func _plans_of_turn(s, turn: int) -> int:
+## Engine inputs of `type` logged for `turn` (e.g. seal, reveal_slot).
+func _logged(s, type: String, turn: int) -> int:
 	var n := 0
 	for a in s.m.actions:
-		if str(a["type"]) == "plan" and int(a["turn"]) == turn:
+		if str(a["type"]) == type and int(a.get("turn", -1)) == turn:
 			n += 1
 	return n
-
-
-## Pump until peer p's seat is asked for `kind` (held) on turn >= min_turn.
-func _run_to_held(ctx: Dictionary, p: int, seat: int, kind: String, min_turn: int) -> bool:
-	pump(ctx, 20000, func():
-		var s = ctx["sessions"][p]
-		if s.state == NetSession.State.OVER or s.state == NetSession.State.FAILED:
-			return true
-		return s.state == NetSession.State.PLAYING and s.m.turn >= min_turn and s.input_needed(seat) == kind)
-	return ctx["sessions"][p].state == NetSession.State.PLAYING and ctx["sessions"][p].input_needed(seat) == kind
 
 
 ## Disconnect peer `p` now, check that every other client pauses and that
@@ -52,18 +44,45 @@ func _check_paused(ctx: Dictionary, p: int, label: String) -> void:
 
 # ---------------------------------------------------------------- commit-reveal
 
-func test_reveal_that_differs_from_commit_is_rejected() -> bool:
+func test_sealed_reveal_that_differs_from_commit_is_rejected() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	# Peer 2 reveals a different card for its turn-2 slots than it committed.
 	ctx["hub"].mutate = func(from, _to, msg):
-		if from == 2 and str(msg.get("t")) == Protocol.REVEAL and str(msg["step"]) == "2:plan":
-			msg["input"] = ["", "", ""] if msg["input"] != ["", "", ""] else ["full_ahead__s2", "", ""]
+		if from == 2 and str(msg.get("t")) == Protocol.SLOT and int(msg["turn"]) == 2:
+			msg["card"] = "heave_to__hold" if msg["card"] != "heave_to__hold" else "full_ahead__s2"
 		return msg
 	pump(ctx, 20000)
 	for p in [HOST, 3]:
 		var s = ctx["sessions"][p]
 		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
 		check(s.error.contains("does not match its commit") and s.error.contains("seat 1"), "peer %d: %s" % [p, s.error])
-		check_eq(_plans_of_turn(s, 2), 0, "peer %d applied no turn-2 plan" % p)
+		var tick: int = s.m.next_tick()
+		var applied := 0
+		for a in s.m.actions:
+			if str(a["type"]) == "reveal_slot" and int(a["turn"]) == 2 and int(a["tick"]) == tick:
+				applied += 1
+		check_eq(applied, 0, "peer %d applied no card of that tick" % p)
+	return true
+
+
+## A drift slot whose salt does not open its commitment (the player sealed a
+## card slot as empty after seeing the others' commits).
+func test_seal_that_differs_from_commit_is_rejected() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	ctx["hub"].mutate = func(from, _to, msg):
+		if from == 2 and str(msg.get("t")) == Protocol.SEAL and int(msg["turn"]) == 2:
+			for k in range(3):
+				if msg["filled"][k]:
+					msg["filled"][k] = false
+					msg["salts"][k] = "0".repeat(32)
+					break
+		return msg
+	pump(ctx, 20000)
+	for p in [HOST, 3]:
+		var s = ctx["sessions"][p]
+		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
+		check(s.error.contains("sealed slot") and s.error.contains("does not match its commit"), "peer %d: %s" % [p, s.error])
+		check_eq(_logged(s, "seal", 2), 0, "peer %d applied no turn-2 seal" % p)
 	return true
 
 
@@ -71,18 +90,18 @@ func test_invalid_plan_is_rejected() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	var st := {"on": true}
 	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan"
-	check(_run_to_held(ctx, 2, 1, "plan", 1), "peer 2 asked to plan")
+	check(run_to_held(ctx, 2, 1, "plan", 1), "peer 2 asked to plan")
 	# A modified client commits to a card it does not hold (skipping the
 	# local check that submit_plan() makes).
 	var cheat = ctx["sessions"][2]
 	check(cheat.submit_plan(["no_such_card", "", ""], 1) != "", "the honest API refuses it")
-	cheat._commit(cheat._current_step(), 1, ["no_such_card", "", ""])
+	cheat._commit_plan(1, ["no_such_card", "", ""])
 	pump(ctx, 2000)
 	for p in [HOST, 3]:
 		var s = ctx["sessions"][p]
 		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
-		check(s.error.contains("invalid plan") and s.error.contains("not in hand"), "peer %d: %s" % [p, s.error])
-		check_eq(_plans_of_turn(s, 1), 0, "peer %d applied no plan" % p)
+		check(s.error.contains("invalid card for tick 1") and s.error.contains("seat 1"), "peer %d: %s" % [p, s.error])
+		check_eq(_logged(s, "reveal_slot", 1), 0, "peer %d applied no card" % p)
 	return true
 
 
@@ -91,7 +110,7 @@ func test_equivocating_commits_are_detected() -> bool:
 	# Peer 2 shows peer 3 a different commit than everyone else.
 	ctx["hub"].mutate = func(from, to, msg):
 		if from == 2 and to == 3 and str(msg.get("t")) == Protocol.COMMIT and str(msg["step"]) == "1:plan":
-			msg["hash"] = "other".sha256_text()
+			msg["slots"][2] = "other".sha256_text()
 		return msg
 	pump(ctx, 2000)
 	check_eq(ctx["sessions"][3].error_kind, "violation", "peer 3 stops")
@@ -100,15 +119,16 @@ func test_equivocating_commits_are_detected() -> bool:
 	check_eq(ctx["sessions"][HOST].error_kind, "violation", "host stops")
 	check(ctx["sessions"][HOST].error.contains("different commits"), "host: " + ctx["sessions"][HOST].error)
 	for p in ctx["sessions"]:
-		check_eq(_plans_of_turn(ctx["sessions"][p], 1), 0, "peer %d applied no plan" % p)
+		check_eq(_logged(ctx["sessions"][p], "seal", 1), 0, "peer %d applied no seal" % p)
 	return true
 
 
 func test_input_for_a_seat_you_do_not_own_is_rejected() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	pump(ctx, 2000, func(): return ctx["sessions"][HOST].m.turn == 1)
+	var h := "x".sha256_text()
 	ctx["sessions"][3].transport.send_all({"t": Protocol.COMMIT, "step": "1:plan", "turn": 1, "seat": 0,
-		"hash": "x".sha256_text()})
+		"slots": [h, h, h]})
 	pump(ctx, 50, func(): return ctx["sessions"][HOST].state == NetSession.State.FAILED)
 	check(ctx["sessions"][HOST].error.contains("does not own"), "host: " + ctx["sessions"][HOST].error)
 	check(ctx["sessions"][2].error.contains("does not own"), "peer 2: " + ctx["sessions"][2].error)
@@ -183,7 +203,7 @@ func test_desync_is_detected_at_the_next_hash_check() -> bool:
 		var s = ctx["sessions"][p]
 		check_eq(s.error_kind, "desync", "peer %d stopped on a desync" % p)
 		check(s.error.contains("turn 1"), "peer %d names turn 1: %s" % [p, s.error])
-		check_eq(_plans_of_turn(s, 2), 0, "peer %d: turn 2 was never revealed" % p)
+		check_eq(_logged(s, "seal", 2), 0, "peer %d: turn 2 was never sealed" % p)
 	check_eq(seen.size(), 1, "desync_detected emitted once")
 	check_eq(seen[0][0] if not seen.is_empty() else -1, 1, "for turn 1")
 	return true
@@ -198,7 +218,7 @@ func test_disconnect_mid_planning_pauses_and_rejoin_resumes() -> bool:
 	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan" and c["sessions"][2].m.turn >= 2
 	var pauses := []
 	ctx["sessions"][HOST].paused_changed.connect(func(on, missing): pauses.append([on, missing]))
-	check(_run_to_held(ctx, 2, 1, "plan", 2), "peer 2 is planning turn 2")
+	check(run_to_held(ctx, 2, 1, "plan", 2), "peer 2 is planning turn 2")
 	_check_paused(ctx, 2, "mid-planning")
 	ctx["hub"].reconnect_peer(2)
 	st["on"] = false
@@ -208,20 +228,23 @@ func test_disconnect_mid_planning_pauses_and_rejoin_resumes() -> bool:
 	return true
 
 
-## Mid-choice: the client restarts (a fresh NetSession) and rebuilds the game
-## from the log it gets on rejoin.
+## Mid-choice: the client restarts (a fresh NetSession), restores the secrets
+## it stored (export_secrets / import_secrets: its sealed cards and salts) and
+## rebuilds the game from the log it gets on rejoin.
 func test_disconnect_mid_choice_fresh_client_rejoins() -> bool:
 	var found := false
 	for seed in [5, 11, 23, 37, 51, 61, 77, 91]:
 		var ctx := start_net(KINDS3, OWNERS3, seed, "map1", true)
 		var st := {"on": true}
 		ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "choice"
-		if not _run_to_held(ctx, 2, 1, "choice", 1):
+		if not run_to_held(ctx, 2, 1, "choice", 1):
 			continue
 		found = true
 		check_eq(ctx["sessions"][HOST].phase(), "choosing", "host is choosing too")
 		_check_paused(ctx, 2, "mid-choice")
+		var stored: Dictionary = JSON.parse_string(JSON.stringify(ctx["sessions"][2].export_secrets()))
 		var fresh = NetSession.new(ctx["hub"].connect_peer(2))
+		fresh.import_secrets(stored)
 		ctx["sessions"][2] = fresh
 		ctx["fresh"] = [2]
 		fresh.join()
@@ -239,7 +262,7 @@ func test_disconnect_mid_shopping_resends_lost_input() -> bool:
 	var ctx := start_net(["human", "human", "random"], [HOST, 2, HOST], 13, "map1", true)
 	var st := {"on": true}
 	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "shop" and c["sessions"][2].m.turn >= 2
-	check(_run_to_held(ctx, 2, 1, "shop", 2), "peer 2 is shopping on turn 2")
+	check(run_to_held(ctx, 2, 1, "shop", 2), "peer 2 is shopping on turn 2")
 	var s2 = ctx["sessions"][2]
 	var row := human_shop_step(s2.m, 1, ctx["seed"])
 	check_eq(s2.buy(row, 1) if row >= 0 else s2.finish_shopping(1), "", "peer 2 acts")
@@ -259,10 +282,60 @@ func test_host_disconnect_pauses_and_resumes() -> bool:
 	var ctx := start_net(["human", "random", "human"], [HOST, HOST, 2], 17, "map3", true)
 	var st := {"on": true}
 	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == HOST and kind == "plan" and c["sessions"][HOST].m.turn >= 3
-	check(_run_to_held(ctx, HOST, 0, "plan", 3), "host planning turn 3")
+	check(run_to_held(ctx, HOST, 0, "plan", 3), "host planning turn 3")
 	_check_paused(ctx, HOST, "host drop")
 	ctx["hub"].reconnect_peer(HOST)
 	st["on"] = false
 	pump(ctx, 20000)
 	check_matches_reference(ctx, "host drop")
+	return true
+
+
+## Mid-reveal: peer 2's card for a tick is lost in flight as it drops, while
+## the others wait in REVEALING for it. reuse: the same client comes back
+## (its resent card completes the tick); restore: a restarted client with the
+## secrets it stored; lose: a restarted client without them.
+func _rejoin_mid_revealing(mode: String) -> Dictionary:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	var st := {"block": true}
+	ctx["hub"].drop_filter = func(from, _to, msg): return st["block"] and from == 2 and str(msg.get("t")) == Protocol.SLOT and int(msg["turn"]) >= 2
+	var host = ctx["sessions"][HOST]
+	pump(ctx, 20000, func(): return host.phase() == "revealing" and host.m.turn >= 2 and host.waiting_for() == [1] and ctx["hub"].idle())
+	check_eq(host.phase(), "revealing", mode + ": the host waits for seat 1's card")
+	var stored: Dictionary = JSON.parse_string(JSON.stringify(ctx["sessions"][2].export_secrets()))
+	_check_paused(ctx, 2, "mid-revealing " + mode)
+	check_eq(host.phase(), "revealing", mode + ": still revealing")
+	st["block"] = false
+	if mode == "reuse":
+		ctx["hub"].reconnect_peer(2)
+	else:
+		var fresh = NetSession.new(ctx["hub"].connect_peer(2))
+		if mode == "restore":
+			fresh.import_secrets(stored)
+		ctx["sessions"][2] = fresh
+		ctx["fresh"] = [2]
+		fresh.join()
+	pump(ctx, 20000)
+	return ctx
+
+
+func test_rejoin_mid_revealing_same_client() -> bool:
+	var ctx := _rejoin_mid_revealing("reuse")
+	check_matches_reference(ctx, "mid-revealing, same client")
+	return true
+
+
+func test_rejoin_mid_revealing_restarted_client_with_stored_secrets() -> bool:
+	var ctx := _rejoin_mid_revealing("restore")
+	check_matches_reference(ctx, "mid-revealing, restarted client")
+	return true
+
+
+func test_rejoin_mid_revealing_without_secrets_is_reported() -> bool:
+	var ctx := _rejoin_mid_revealing("lose")
+	var fresh = ctx["sessions"][2]
+	check_eq(fresh.error_kind, "secret_lost", "the restarted client can't reveal: " + fresh.error)
+	check(fresh.error.contains("seat 1"), "names the seat: " + fresh.error)
+	check_eq(ctx["sessions"][HOST].error, "", "the others just wait (the host may kick)")
+	check_eq(ctx["sessions"][HOST].waiting_for(), [1], "waiting for seat 1")
 	return true

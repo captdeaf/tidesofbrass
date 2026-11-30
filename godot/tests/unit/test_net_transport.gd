@@ -88,25 +88,45 @@ func test_loopback_delay_reorder_disconnect() -> bool:
 	return true
 
 
-func test_commit_hash_binds_input_step_seat_salt() -> bool:
+func test_slot_and_answer_hashes_bind_everything() -> bool:
 	var salt := Protocol.new_salt()
 	check_eq(salt.length(), 32, "salt is 16 bytes hex")
 	check(salt != Protocol.new_salt(), "salts differ")
-	var plan := ["full_ahead__s2", "", "heave_to__hold"]
-	var h := Protocol.commit_hash("3:plan", 1, plan, salt)
+	var h := Protocol.slot_hash("3:plan", 1, 2, "full_ahead__s2", salt)
 	check_eq(h.length(), 64, "sha-256 hex")
-	check_eq(Protocol.commit_hash("3:plan", 1, plan.duplicate(), salt), h, "deterministic")
-	check(Protocol.commit_hash("3:plan", 1, ["", "full_ahead__s2", "heave_to__hold"], salt) != h, "input")
-	check(Protocol.commit_hash("4:plan", 1, plan, salt) != h, "step")
-	check(Protocol.commit_hash("3:plan", 2, plan, salt) != h, "seat")
-	check(Protocol.commit_hash("3:plan", 1, plan, Protocol.new_salt()) != h, "salt")
-	# JSON round trip of an answer (slot becomes a float) hashes the same.
-	var a = Protocol.normalize_input("choice", JSON.parse_string(JSON.stringify({"slot": 2, "card": "x"})))
-	check_eq(Protocol.commit_hash("3:choice:0", 1, a, salt),
-		Protocol.commit_hash("3:choice:0", 1, {"slot": 2, "card": "x"}, salt), "answer survives JSON")
-	check_eq(Protocol.normalize_input("choice", {"slot": 1, "card": "x", "extra": 1}), null, "extra field refused")
-	check_eq(Protocol.normalize_input("plan", ["a", ""]), null, "short plan refused")
-	check_eq(Protocol.normalize_input("plan", ["a", "", 3]), null, "non-string slot refused")
+	check_eq(Protocol.slot_hash("3:plan", 1, 2, "full_ahead__s2", salt), h, "deterministic")
+	check(Protocol.slot_hash("3:plan", 1, 2, "heave_to__hold", salt) != h, "card")
+	check(Protocol.slot_hash("3:plan", 1, 2, "", salt) != h, "drift")
+	check(Protocol.slot_hash("3:plan", 1, 1, "full_ahead__s2", salt) != h, "slot")
+	check(Protocol.slot_hash("3:choice:0", 1, 2, "full_ahead__s2", salt) != h, "step")
+	check(Protocol.slot_hash("4:plan", 1, 2, "full_ahead__s2", salt) != h, "turn")
+	check(Protocol.slot_hash("3:plan", 2, 2, "full_ahead__s2", salt) != h, "seat")
+	check(Protocol.slot_hash("3:plan", 1, 2, "full_ahead__s2", Protocol.new_salt()) != h, "salt")
+	# Answers: {} or {"slot": s} only; a JSON round trip (slot becomes a float) hashes the same.
+	var a = Protocol.normalize_answer(JSON.parse_string(JSON.stringify({"slot": 2})))
+	check_eq(Protocol.commit_hash("3:choice:0", 1, a, salt), Protocol.commit_hash("3:choice:0", 1, {"slot": 2}, salt),
+		"answer survives JSON")
+	check(Protocol.commit_hash("3:choice:0", 1, {}, salt) != Protocol.commit_hash("3:choice:0", 1, {"slot": 2}, salt),
+		"decline differs")
+	check_eq(Protocol.normalize_answer({"slot": 1, "card": "x"}), null, "a card in a sealed answer is refused")
+	check_eq(Protocol.normalize_answer({"slot": 3}), null, "slot out of range refused")
+	check_eq(Protocol.normalize_answer({}), {}, "decline")
+	check_eq(Protocol.normalize_plan(["a", ""]), null, "short plan refused")
+	check_eq(Protocol.normalize_plan(["a", "", 3]), null, "non-string slot refused")
+	# Shapes: a commit carries only hashes; a seal gives salts for drift slots only.
+	var hh := "a".sha256_text()
+	check_eq(Protocol.shape_error({"t": "commit", "step": "2:plan", "turn": 2, "seat": 0, "slots": [hh, hh, hh]}), "", "plan commit")
+	check_eq(Protocol.shape_error({"t": "commit", "step": "2:choice:1", "turn": 2, "seat": 0, "hash": hh, "slot": hh}), "", "answer commit")
+	check(Protocol.shape_error({"t": "commit", "step": "2:tick:1", "turn": 2, "seat": 0, "hash": hh, "slot": hh}) != "", "no tick commits")
+	check_eq(Protocol.shape_error({"t": "seal", "step": "2:plan", "turn": 2, "seat": 0, "filled": [true, false, true],
+		"salts": ["", salt, ""], "seen": {"0": hh}}), "", "seal")
+	check(Protocol.shape_error({"t": "seal", "step": "2:plan", "turn": 2, "seat": 0, "filled": [true, false, true],
+		"salts": [salt, salt, ""], "seen": {}}) != "", "a filled slot's salt is never sent")
+	check_eq(Protocol.shape_error({"t": "slot", "step": "2:tick:2", "turn": 2, "seat": 0, "card": "x", "salt": salt}), "", "slot")
+	check(Protocol.shape_error({"t": "slot", "step": "2:tick:3", "turn": 2, "seat": 0, "card": "x", "salt": salt}) != "", "tick 0..2")
+	check_eq(Protocol.step_stage("2:plan"), 0, "plan first")
+	check(Protocol.step_stage("2:tick:0") < Protocol.step_stage("2:choice:0") and Protocol.step_stage("2:choice:0") < Protocol.step_stage("2:tick:1"),
+		"tick 0, choice after it, tick 1")
 	return true
 
 

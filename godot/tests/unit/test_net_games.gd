@@ -1,8 +1,14 @@
 extends "res://tests/net_test_case.gd"
-## Full lockstep games over the loopback transport (M4 N1): every client
-## reaches the same state hash every turn and the same final state as a local
-## Match fed the same inputs; message delay and reordering change nothing;
-## nothing secret is sent before every commit of its step is in.
+## Full lockstep games over the loopback transport (M4), sealed turns: 2, 3
+## and 6 clients reach the same state hash every turn and the same final
+## state as a local Match fed the same sealed inputs (seal_plan, reveal_slot
+## per tick, disclosures, {"slot"} answers); message delay and reordering
+## change nothing; no card crosses the wire before its tick.
+
+
+func _check_privacy_all_ticks(hub, label: String) -> void:
+	var by_tick := check_privacy(hub, label)
+	check(by_tick[1] > 0 and by_tick[2] > 0, "%s: cards were revealed at ticks 2 and 3 too: %s" % [label, by_tick])
 
 
 ## 2 clients, 3 players (two humans and an Easy bot run by the host), played
@@ -12,7 +18,7 @@ func test_two_clients_with_bot_seat() -> bool:
 	pump(ctx, 20000)
 	check_matches_reference(ctx, "2 clients")
 	check(not ctx["sessions"][HOST].m.use_turn_limit, "played to the last ship")
-	check_privacy(ctx["hub"], "2 clients")
+	_check_privacy_all_ticks(ctx["hub"], "2 clients")
 	return true
 
 
@@ -26,7 +32,7 @@ func test_three_clients_mixed_seats_with_delay() -> bool:
 			hub.reorder = true)
 	pump(ctx, 20000)
 	check_matches_reference(ctx, "3 clients")
-	check_privacy(ctx["hub"], "3 clients")
+	_check_privacy_all_ticks(ctx["hub"], "3 clients")
 	return true
 
 
@@ -35,7 +41,7 @@ func test_six_clients() -> bool:
 	var ctx := start_net(["human", "human", "human", "human", "human", "human"], [HOST, 2, 3, 4, 5, 6], 37, "map3", true)
 	pump(ctx, 20000)
 	var ref := check_matches_reference(ctx, "6 clients")
-	check_privacy(ctx["hub"], "6 clients")
+	_check_privacy_all_ticks(ctx["hub"], "6 clients")
 	# The log every client holds is a full replay of the game.
 	var replayed = Match.from_actions(JSON.parse_string(JSON.stringify(ctx["sessions"][4].m.actions)))
 	check(replayed != null and replayed.state_hash() == ref["m"].state_hash(), "log replays to the same state")
@@ -84,15 +90,31 @@ func test_lock_in_state_for_ui() -> bool:
 	check_eq(ctx["sessions"][3].input_needed(), "plan", "seat 2 is asked to plan")
 	check(["plan", 2] in requests, "input_requested(plan, 2)")
 	check_eq(host.submit_plan(["", "", ""]), "Already locked in", "can't change a locked-in plan")
-	check_eq(host.m.players[1].plan, ["", "", ""], "no other plan applied before reveal")
+	check_eq(host.own_plan().size(), 3, "the host's own sealed plan is known locally")
+	check_eq(host.own_plan(), human_plan(host.m, 0, ctx["seed"]), "own_plan() is what it locked in")
+	check_eq(ctx["sessions"][3].own_plan(), [], "nothing locked in yet for seat 2")
+	check_eq(host.m.players[1].plan, ["", "", ""], "no other plan applied before everyone locked in")
 	for p in ctx["sessions"]:
 		for a in ctx["sessions"][p].m.actions:
-			check(not (str(a["type"]) == "plan" and int(a["turn"]) == host.m.turn),
-				"peer %d: no unrevealed plan in the log" % p)
+			check(not (str(a["type"]) in ["plan", "seal"] and int(a["turn"]) == host.m.turn),
+				"peer %d: nothing of this turn's plans in the log yet" % p)
 	var v: Dictionary = host.view()
 	check_eq(int(v["viewer"]), 0, "view is seat 0's")
 	check(not v.has("seed") and not v["config"].has("seed"), "no seed in the view")
+	# Once everyone has locked in, the match holds sealed slots ("?") and only
+	# the owner knows its cards.
 	hold["on"] = false
+	var phases := {}
+	var w2: WeakRef = weakref(ctx["sessions"][2])  # never capture ctx or a session in its own signal
+	ctx["sessions"][2].state_changed.connect(func():
+		if w2.get_ref() != null:
+			phases[w2.get_ref().phase()] = true)
+	pump(ctx, 500, func(): return host.m.players[1].plan.has(Match.SEALED) or host.phase() != "planning")
+	if host.m.players[1].plan.has(Match.SEALED):
+		check(not ctx["sessions"][2].own_plan(1).is_empty() and not ctx["sessions"][2].own_plan(1).has(Match.SEALED),
+			"seat 1's client knows its sealed cards")
+		check_eq(host.own_plan(1), [], "the host does not")
 	pump(ctx, 20000)
+	check(phases.has("revealing"), "phase() reported revealing: %s" % phases.keys())
 	check_matches_reference(ctx, "ui state game")
 	return true

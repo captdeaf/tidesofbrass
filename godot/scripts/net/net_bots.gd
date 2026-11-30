@@ -2,9 +2,10 @@ extends RefCounted
 ## Bot seats in an online game (M4). The lobby owner's NetSession runs them;
 ## their inputs then go through the same commit-reveal / public messages as a
 ## human's. Each decision is made on a copy of the match, like GameController:
-## clone_for(i, rng) for plan, answer and placement (only what seat i may
-## know), a full clone() for shopping (the bought rows are replayed on the
-## real match, so the clone needs the real market deck order).
+## clone_for(i, rng) for plan and placement, clone_for(i, rng, false,
+## own_plan) for a sealed Change Orders answer (only what seat i may know),
+## a full clone() for shopping (the bought rows are replayed on the real
+## match, so the clone needs the real market deck order).
 ##
 ## Deterministic: the clone's rng is seeded from (match seed, turn, seat, op,
 ## tick) through SHA-256, never from the clock, timing or Match.rng, and each
@@ -29,26 +30,32 @@ static func clone_rng(match_seed: int, turn: int, seat: int, op: String, tick: i
 	return rng
 
 
-## 3 card ids ("" = drift) for seat i, legal in m (PLANNING).
+## 3 card ids ("" = drift) for seat i, legal in m (PLANNING, before any seal).
 static func plan(bot, m, i: int, match_seed: int) -> Array:
 	var cf = m.clone_for(i, clone_rng(match_seed, m.turn, i, "plan"))
-	var p = Protocol.normalize_input("plan", bot.plan(cf, i))
+	var p = Protocol.normalize_plan(bot.plan(cf, i))
 	if p == null or m.plan_error(i, p) != "":
 		push_warning("NetBots: bot plan for seat %d refused; drifting" % i)
 		return ["", "", ""]
 	return p
 
 
-## Normalised answer for seat i's open choice in m (CHOOSING).
-static func answer(bot, m, i: int, match_seed: int) -> Dictionary:
+## Seat i's Change Orders answer in a sealed turn (m CHOOSING): {} or
+## {"slot": s, "card": id}, the card picked from i's real free cards.
+## own_plan: i's real cards (3 Strings), which only i's owner knows; the bot
+## decides on clone_for(i, rng, false, own_plan), a whole-plan copy. The
+## caller sends {"slot": s} as the answer and the card as a new slot commitment.
+static func answer(bot, m, i: int, match_seed: int, own_plan: Array) -> Dictionary:
 	var tick := int(m.choice_for(i).get("tick", 0))
-	var cf = m.clone_for(i, clone_rng(match_seed, m.turn, i, "answer", tick))
+	var cf = m.clone_for(i, clone_rng(match_seed, m.turn, i, "answer", tick), false, own_plan)
 	var c: Dictionary = cf.choice_for(i)
-	var a = Protocol.normalize_input("choice", {} if c.is_empty() else bot.answer(cf, c))
-	if a == null or m.answer_error(i, a) != "":
+	var a = {} if c.is_empty() else bot.answer(cf, c)
+	if typeof(a) != TYPE_DICTIONARY or (not a.is_empty() and cf.answer_error(i, a) != ""):
 		push_warning("NetBots: bot answer for seat %d refused; declining" % i)
 		return {}
-	return a
+	if a.is_empty():
+		return {}
+	return {"slot": int(a["slot"]), "card": str(a["card"])}
 
 
 ## [cell: Vector2i, facing: int] for seat i (PLACEMENT), [] if no legal hex.

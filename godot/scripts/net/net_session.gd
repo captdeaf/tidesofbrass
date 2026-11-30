@@ -1,22 +1,26 @@
 extends RefCounted
-## One client of a live online game (M4 N1): deterministic lockstep over a
+## One client of a live online game (M4): deterministic lockstep over a
 ## Transport. Every client runs the same Match from the same session config
-## and applies the same inputs in engine order; secret inputs (plans, Change
-## Orders answers) use commit-reveal. Transport-agnostic (LoopbackTransport
-## in tests, SteamTransport in N2). Protocol: docs/ARCHITECTURE.md, "Online
-## play (lockstep)".
+## and applies the same inputs in engine order. Turns are sealed (rules v0.29
+## "Online play"): every plan slot is committed separately and revealed only
+## at its own tick, Change Orders answers are commit-revealed and refill a
+## slot with a new commitment, and Boarding Party victims disclose their
+## losses. The lobby owner may remove (kick) a player. Transport-agnostic
+## (LoopbackTransport in tests, SteamTransport in N2). Protocol:
+## docs/ARCHITECTURE.md, "Online play (lockstep protocol)".
 ## Use via: const NetSession = preload("res://scripts/net/net_session.gd")
 ##
 ##   host:   var s = NetSession.new(transport); s.host(cfg); ... s.start_game()
 ##   others: var s = NetSession.new(transport); s.join()
 ##   every frame: s.poll()
 ##   inputs for the local seat(s): place(cell, facing), submit_plan(plan),
-##   answer(answer), buy(row), finish_shopping() -> "" or an error
+##   answer(answer), buy(row), finish_shopping(), and for the host kick(seat)
+##   -> "" or an error
 ##
-## `m` is the local Match: read it for previews (m.preview_plan) but show
-## players only view() / m.player_view(seat): once a step is revealed, `m`
-## holds every player's plan (that is what lockstep means), and UI code must
-## never change it. Bot seats are run by the host's session.
+## `m` is the local Match. It never holds an unrevealed card (sealed slots
+## are Match.SEALED, "?"), so it is safe to read; UI code must never change
+## it. A local seat's own sealed cards are in own_plan(seat). Show players
+## view() / m.player_view(seat). Bot seats are run by the host's session.
 
 const Match = preload("res://scripts/core/match.gd")
 const Protocol = preload("res://scripts/net/protocol.gd")
@@ -35,13 +39,16 @@ signal game_started
 signal state_changed
 ## A local human seat must act. kind: "place" | "plan" | "choice" | "shop".
 signal input_requested(kind: String, seat: int)
-## A turn segment resolved. `events` are filtered for view_seat(); `before`
-## is player_view(view_seat()) from before them, for playback.
+## A turn segment resolved (sealed turns: usually one tick). `events` are
+## filtered for view_seat(); `before` is player_view(view_seat()) from before
+## them, for playback.
 signal events_ready(events: Array, before: Dictionary)
 signal turn_started(turn: int)
 ## paused: a player who still has a ship afloat lost the connection.
 ## missing: their peer ids. Nothing advances while paused.
 signal paused_changed(paused: bool, missing: Array)
+## The lobby owner removed `seat` (its Flagship sank), on every client.
+signal player_kicked(seat: int)
 signal desync_detected(turn: int, message: String)
 signal protocol_violation(message: String)
 signal game_over(winners: Array)
@@ -67,8 +74,11 @@ var hashes: Dictionary = {}
 
 var _bots := {}          # seat -> bot object (seats this client runs)
 var _pool := {}          # key -> {"from": peer, "msg": Dictionary} (opened inputs)
-var _sealed := {}        # key -> {"from", "msg"}: reveals held unopened (see _on_input)
-var _secrets := {}       # "<step>|<seat>" -> {"input", "salt"} (this client's own)
+var _sealed := {}        # key -> {"from", "msg"}: secret inputs held unopened (see _may_open())
+## This client's own secrets, never sent before their reveal:
+##   "<turn>:plan|<seat>" -> {"plan": [3 card ids], "salts": [3 salts]}
+##   "<turn>:choice:<tick>|<seat>" -> {"input": {} | {"slot": s}, "salt", "card", "slot_salt"}
+var _secrets := {}
 var _outbox: Array = []  # input messages this client authored (resent after a rejoin)
 var _peer_hashes := {}   # turn -> {peer: hash}
 var _connected := {}     # peer -> true
@@ -78,6 +88,13 @@ var _requested := {}     # seat -> last kind emitted by input_requested
 var _advancing := false
 var _again := false
 var _over_emitted := false
+## The removal in progress, as this client sees it: {} or {id, seat, from,
+## go}. While `go` is {} the client is frozen (applies nothing); once the
+## host's kick_go arrives it catches up to go.at and removes the seat.
+var _kick := {}
+var _kick_host := {}     # host only: {id, seat, from, acks: {peer: kick_ack msg}, sent}
+var _kicks_done := {}    # kick id -> true
+var _last_go := {}       # host only: the last kick_go sent (resent to rejoiners)
 
 
 func _init(t) -> void:
@@ -185,39 +202,38 @@ func place(cell: Vector2i, facing: int, seat: int = -1) -> String:
 	return ""
 
 
-## Lock in a local seat's plan (3 card ids, "" = drift). Sends only the
-## commit; the plan itself is revealed once every player has locked in. A
-## locked-in plan can't be changed.
+## Lock in a local seat's plan (3 card ids, "" = drift). Sends one hash per
+## slot; which slots hold a card becomes public once everyone has locked in,
+## and each card only at its own tick. A locked-in plan can't be changed.
 func submit_plan(plan: Array, seat: int = -1) -> String:
 	seat = _seat_arg(seat)
 	var err := _input_error(seat, "plan")
 	if err != "":
 		return err
-	var p = Protocol.normalize_input("plan", plan)
+	var p = Protocol.normalize_plan(plan)
 	if p == null:
 		return "Plan needs exactly 3 slots of card ids or \"\""
 	err = m.plan_error(seat, p)
 	if err != "":
 		return err
-	_commit(_current_step(), seat, p)
+	_commit_plan(seat, p)
 	_advance()
 	return ""
 
 
-## Answer a local seat's Change Orders choice ({} = decline, or
-## {"slot": s, "card": id}). Sent as a commit like a plan.
+## Answer a local seat's Change Orders choice: {} = decline, or
+## {"slot": s, "card": id} with s in choice_options(seat).slots and id in
+## choice_options(seat).cards. Sent as a commit: the slot is revealed once
+## everyone has answered, the card only at tick s.
 func answer(ans: Dictionary, seat: int = -1) -> String:
 	seat = _seat_arg(seat)
 	var err := _input_error(seat, "choice")
 	if err != "":
 		return err
-	var a = Protocol.normalize_input("choice", ans)
-	if a == null:
-		return "Answer must be {} or {\"slot\": s, \"card\": id}"
-	err = m.answer_error(seat, a)
+	err = _answer_error(seat, ans)
 	if err != "":
 		return err
-	_commit(_current_step(), seat, a)
+	_commit_choice(seat, {} if ans.is_empty() else {"slot": Protocol.whole(ans["slot"]), "card": ans["card"]})
 	_advance()
 	return ""
 
@@ -248,10 +264,37 @@ func finish_shopping(seat: int = -1) -> String:
 	return ""
 
 
+## Lobby owner only: remove `seat` from the game (its Flagship sinks; rules
+## "Online play: removed players"). Allowed at any time, also while paused
+## (kicking the missing player ends the pause). Every client first stops
+## where it is and reports its position; the host then names the point
+## where the removal applies and every client applies it there. Returns "" or
+## an error; player_kicked(seat) is emitted when it is applied.
+func kick(seat: int) -> String:
+	if not is_host:
+		return "Only the lobby owner can remove a player"
+	if state != State.PLAYING or m == null:
+		return "The game is not running"
+	if not _kick.is_empty():
+		return "A removal is already in progress"
+	var err: String = m.remove_player_error(seat)
+	if err != "":
+		return err
+	var id := Protocol.new_salt()
+	var from: int = m.actions.size()
+	_kick_host = {"id": id, "seat": seat, "from": from, "acks": {}, "sent": false}
+	_kick = {"id": id, "seat": seat, "from": from, "go": {}}
+	transport.send_all({"t": Protocol.KICK, "id": id, "seat": seat, "from": from})
+	state_changed.emit()
+	_kick_check()
+	_advance()
+	return ""
+
+
 # ---------------------------------------------------------------- state for the UI
 
-## "idle" | "joining" | "lobby" | "placement" | "planning" | "choosing" |
-## "shopping" | "over" | "failed".
+## "idle" | "joining" | "lobby" | "placement" | "planning" | "revealing" |
+## "choosing" | "shopping" | "over" | "failed".
 func phase() -> String:
 	match state:
 		State.IDLE:
@@ -267,6 +310,8 @@ func phase() -> String:
 	match m.phase:
 		Match.Phase.PLACEMENT:
 			return "placement"
+		Match.Phase.REVEALING:
+			return "revealing"
 		Match.Phase.CHOOSING:
 			return "choosing"
 		Match.Phase.MARKET:
@@ -311,14 +356,56 @@ func seat_kind(seat: int) -> String:
 	return str(seats[seat]["kind"]) if seat >= 0 and seat < seats.size() else ""
 
 
-## The match as `seat` may see it (default: view_seat()).
+## The match as `seat` may see it (default: view_seat()). Its own sealed
+## slots show as "?" there too: overlay own_plan(seat).
 func view(seat: int = -2) -> Dictionary:
 	if m == null:
 		return {}
 	return m.player_view(view_seat() if seat == -2 else seat)
 
 
+## A local seat's real plan this turn (3 card ids, "" = drift), including
+## Change Orders replacements once applied; [] before it has locked in (or
+## if this client lost its secrets). Never sent before each card's tick.
+func own_plan(seat: int = -1) -> Array:
+	seat = _seat_arg(seat)
+	if m == null or seat < 0:
+		return []
+	var sec = _secrets.get("%s|%d" % [Protocol.plan_step(m.turn), seat])
+	if sec == null:
+		return []
+	var plan: Array = sec["plan"].duplicate()
+	for a in _turn_actions():
+		if str(a["type"]) == "choice" and int(a["player"]) == seat and a["answer"].has("slot"):
+			var cs = _secrets.get("%s|%d" % [Protocol.choice_step(m.turn, int(a["tick"])), seat])
+			if cs == null:
+				return []
+			plan[int(a["answer"]["slot"])] = cs["card"]
+	return plan
+
+
+## A local seat's open Change Orders choice in the terms answer() takes:
+## {"tick", "card" (the Change Orders card), "slots" (later slots),
+## "cards" (its real free hand cards: not face down in a later slot)}, or {}.
+## Use these, not m.choice_for(seat)["cards"] (which can't know which hand
+## cards are face down).
+func choice_options(seat: int = -1) -> Dictionary:
+	seat = _seat_arg(seat)
+	if m == null or seat < 0:
+		return {}
+	var c: Dictionary = m.choice_for(seat)
+	var own := own_plan(seat)
+	if c.is_empty() or own.is_empty():
+		return {}
+	var free: Array = m.players[seat].hand.duplicate()
+	for s in c["slots"]:
+		if own[s] != "":
+			free.erase(own[s])
+	return {"tick": int(c["tick"]), "card": c["card"], "slots": c["slots"].duplicate(), "cards": free}
+
+
 ## What a local human seat must do now: "" | "place" | "plan" | "choice" | "shop".
+## Reveals and steal disclosures are sent automatically.
 func input_needed(seat: int = -1) -> String:
 	seat = _seat_arg(seat)
 	if state != State.PLAYING or paused or m == null or seat < 0:
@@ -329,12 +416,14 @@ func input_needed(seat: int = -1) -> String:
 		Match.Phase.PLACEMENT:
 			if m.current_placer() == seat and not _pool.has(Protocol.place_key(seat)):
 				return "place"
-		Match.Phase.PLANNING, Match.Phase.CHOOSING:
-			if _needs_start_turn():
-				return ""
-			var step := _current_step()
-			if seat in step["seats"] and not _pool.has(Protocol.commit_key(step["id"], seat)):
-				return "plan" if step["kind"] == "plan" else "choice"
+		Match.Phase.PLANNING:
+			if not _needs_start_turn() and m.players[seat].alive \
+					and not _has(Protocol.commit_key(Protocol.plan_step(m.turn), seat)):
+				return "plan"
+		Match.Phase.CHOOSING:
+			var c: Dictionary = m.choice_for(seat)
+			if not c.is_empty() and not c["answered"] and not _has(Protocol.commit_key(_choice_id(), seat)):
+				return "choice"
 		Match.Phase.MARKET:
 			if m.current_shopper() == seat and not _pool.has(Protocol.shop_key(m.turn, seat, _shop_count(seat))):
 				return "shop"
@@ -344,30 +433,42 @@ func input_needed(seat: int = -1) -> String:
 ## Seats that have locked in (committed) in the current plan / choice step.
 func locked_in() -> Array:
 	var out := []
-	var step := _current_step()
-	for s in step.get("seats", []):
-		if _pool.has(Protocol.commit_key(step["id"], s)):
+	var id := _current_commit_step()
+	for s in _step_seats(id):
+		if _has(Protocol.commit_key(id, s)):
 			out.append(s)
 	return out
 
 
-## Seats the game is waiting for now (to place, lock in, reveal or shop).
+## Seats the game is waiting for now (to place, lock in, reveal, disclose or shop).
 func waiting_for() -> Array:
 	if state != State.PLAYING or m == null:
 		return []
+	var out := []
 	match m.phase:
 		Match.Phase.PLACEMENT:
-			return [m.current_placer()]
+			return [m.current_placer()] if m.current_placer() >= 0 else []
 		Match.Phase.MARKET:
 			return [m.current_shopper()] if m.current_shopper() >= 0 else []
-	var step := _current_step()
-	var out := []
-	for s in step.get("seats", []):
-		if not _pool.has(Protocol.commit_key(step["id"], s)):
+		Match.Phase.REVEALING:
+			var id := Protocol.tick_step(m.turn, m.next_tick())
+			for s in m.reveal_needed():
+				if not _has(Protocol.slot_key(id, s)):
+					out.append(s)
+			if m.reveal_needed().is_empty():
+				for s in m.steals_needed():
+					if not _has(Protocol.disclose_key(id, s)):
+						out.append(s)
+			return out
+	var cid := _current_commit_step()
+	var seats := _step_seats(cid)
+	for s in seats:
+		if not _has(Protocol.commit_key(cid, s)):
 			out.append(s)
 	if out.is_empty():
-		for s in step.get("seats", []):
-			if not _pool.has(Protocol.reveal_key(step["id"], s)):
+		for s in seats:
+			var k := Protocol.seal_key(cid, s) if m.phase == Match.Phase.PLANNING else Protocol.reveal_key(cid, s)
+			if not _has(k):
 				out.append(s)
 	return out
 
@@ -399,8 +500,26 @@ func members() -> Array:
 	return out
 
 
-## This client's own unrevealed secrets, so a client that restarts mid-step
-## can still reveal what it committed (store them locally, never send them).
+## Seats the lobby owner removed (from the log), sorted.
+func kicked_seats() -> Array:
+	var out := []
+	if m != null:
+		for a in m.actions:
+			if str(a["type"]) == "remove_player":
+				out.append(int(a["player"]))
+	out.sort()
+	return out
+
+
+## True while a removal is being agreed (nothing advances meanwhile).
+func kick_in_progress() -> bool:
+	return not _kick.is_empty()
+
+
+## This client's own unrevealed secrets (per-slot cards and salts, Change
+## Orders answers and their new slot cards), so a client that restarts
+## mid-turn can still reveal what it committed. Store them locally, never
+## send them. JSON-safe.
 func export_secrets() -> Dictionary:
 	return _secrets.duplicate(true)
 
@@ -425,6 +544,7 @@ func _on_peer_disconnected(peer: int) -> void:
 	if state == State.PLAYING and peer in members() and _owns_living(peer):
 		_missing[peer] = true
 		_update_paused()
+	_kick_check()
 	state_changed.emit()
 
 
@@ -448,6 +568,12 @@ func _on_message(from: int, msg: Dictionary) -> void:
 			_on_start(from, msg)
 		Protocol.RESUMED:
 			_on_resumed(from, msg)
+		Protocol.KICK:
+			_on_kick(from, msg)
+		Protocol.KICK_ACK:
+			_on_kick_ack(from, msg)
+		Protocol.KICK_GO:
+			_on_kick_go(from, msg)
 		_:
 			if t in Protocol.INPUT_TYPES:
 				_on_input(from, msg, false)
@@ -559,12 +685,197 @@ func _on_resumed(from: int, msg: Dictionary) -> void:
 		return
 	for out in _live_outbox():
 		transport.send_to(from, out)
+	# A removal it may have missed: ask it to report (still collecting), or
+	# tell it where the removal applied.
+	if is_host and not _kick_host.is_empty() and not _kick_host["sent"]:
+		transport.send_to(from, {"t": Protocol.KICK, "id": _kick_host["id"], "seat": _kick_host["seat"],
+			"from": _kick_host["from"]})
+	elif is_host and not _last_go.is_empty():
+		transport.send_to(from, _last_go)
+
+
+# ---------------------------------------------------------------- kick (lobby owner removes a player)
+
+func _host_peer() -> int:
+	return Protocol.peer_of(session.get("host"))
+
+
+## Member: the host asks everyone to stop and report its position.
+func _on_kick(from: int, msg: Dictionary) -> void:
+	if from != _host_peer():
+		push_warning("NetSession: ignoring a kick from peer %d, who is not the lobby owner" % from)
+		return
+	if (state != State.PLAYING and state != State.OVER) or m == null or is_host:
+		return
+	var id := str(msg.get("id", ""))
+	var seat := Protocol.whole(msg.get("seat"))
+	var from_i := Protocol.whole(msg.get("from"))
+	if id == "" or seat < 0 or from_i < 1 or _kicks_done.has(id):
+		return
+	if _kick.is_empty() or _kick["id"] != id:
+		_kick = {"id": id, "seat": seat, "from": from_i, "go": {}}
+		state_changed.emit()
+	var log := []
+	if m.actions.size() > from_i:
+		log = Match.to_json_safe(m.actions.slice(from_i))
+	transport.send_to(from, {"t": Protocol.KICK_ACK, "id": id, "peer": Protocol.peer_str(local_id()),
+		"actions": m.actions.size(), "log": log})
+
+
+## Host: a member's position (and its log entries past the kick's `from`).
+func _on_kick_ack(from: int, msg: Dictionary) -> void:
+	if not is_host or _kick_host.is_empty() or _kick_host["sent"]:
+		return
+	if str(msg.get("id", "")) != _kick_host["id"] or Protocol.peer_of(msg.get("peer")) != from:
+		return
+	if typeof(msg.get("log")) != TYPE_ARRAY or Protocol.whole(msg.get("actions")) < 0:
+		return
+	_kick_host["acks"][from] = msg
+	_kick_check()
+
+
+## Peers the host waits for before it names the removal point: connected
+## members, except the target's owner when that is all it plays.
+func _kick_awaited() -> Array:
+	var out := []
+	var target := seat_owner(int(_kick_host["seat"]))
+	for p in members():
+		if p == local_id() or not _connected.has(p):
+			continue
+		if p == target and not _owns_living_except(p, int(_kick_host["seat"])):
+			continue
+		out.append(p)
+	return out
+
+
+## Host: once every awaited member has reported, catch up to the furthest
+## position, then tell everyone where the removal applies.
+func _kick_check() -> void:
+	if not is_host or _kick_host.is_empty() or _kick_host["sent"] or state != State.PLAYING:
+		return
+	var awaited := _kick_awaited()
+	for p in awaited:
+		if not _kick_host["acks"].has(p):
+			return
+	var from_i: int = _kick_host["from"]
+	var best: Array = m.actions.slice(from_i)
+	var min_pos: int = m.actions.size()
+	for p in awaited:
+		var a: Dictionary = _kick_host["acks"][p]
+		min_pos = mini(min_pos, Protocol.whole(a["actions"]))
+		if a["log"].size() > best.size():
+			best = a["log"]
+	for p in awaited:
+		var log: Array = _kick_host["acks"][p]["log"]
+		for i in range(log.size()):
+			if not Protocol.same_entry(log[i], best[i]):
+				_desync(m.turn, "Desync found while removing a player: peer %d's log differs at entry %d" % [p, from_i + i])
+				return
+	for i in range(m.actions.size() - from_i, best.size()):
+		var err := _apply_entry(best[i])
+		if err != "":
+			_violation("Can't catch up to remove a player: entry %d (%s): %s" % [from_i + i, str(best[i].get("type")), err])
+			return
+	var at: int = m.actions.size()
+	var seat: int = _kick_host["seat"]
+	var cancel: bool = m.remove_player_error(seat) != ""
+	min_pos = mini(min_pos, at)
+	var go := {"t": Protocol.KICK_GO, "id": _kick_host["id"], "seat": seat, "at": at, "from": min_pos,
+		"log": Match.to_json_safe(m.actions.slice(min_pos, at)), "cancel": cancel}
+	_kick_host["sent"] = true
+	_last_go = go
+	transport.send_all(go)
+	_kick["go"] = go
+
+
+## Member: where the removal applies.
+func _on_kick_go(from: int, msg: Dictionary) -> void:
+	if from != _host_peer():
+		push_warning("NetSession: ignoring a kick from peer %d, who is not the lobby owner" % from)
+		return
+	if (state != State.PLAYING and state != State.OVER) or m == null:
+		return
+	var id := str(msg.get("id", ""))
+	if id == "" or _kicks_done.has(id) or typeof(msg.get("log")) != TYPE_ARRAY:
+		return
+	var seat := Protocol.whole(msg.get("seat"))
+	var at := Protocol.whole(msg.get("at"))
+	var from_i := Protocol.whole(msg.get("from"))
+	if seat < 0 or at < 1 or from_i < 1 or from_i > at or msg["log"].size() != at - from_i:
+		_violation("Malformed kick_go from the lobby owner")
+		return
+	for i in range(from_i, mini(at, m.actions.size())):
+		if not Protocol.same_entry(msg["log"][i - from_i], m.actions[i]):
+			_desync(m.turn, "Desync found while removing a player: the lobby owner's log differs at entry %d" % i)
+			return
+	if state == State.OVER:
+		_kicks_done[id] = true  # nothing left to remove
+		return
+	_kick = {"id": id, "seat": seat, "from": from_i, "go": msg}
+
+
+## Apply a pending kick_go: catch up to `at` (one log entry per call), then
+## remove the seat. True if anything changed. Runs even while paused (a
+## removal of the missing player is what ends the pause).
+func _kick_step() -> bool:
+	if _kick.is_empty() or _kick["go"].is_empty():
+		return false
+	var go: Dictionary = _kick["go"]
+	var at := Protocol.whole(go["at"])
+	var from_i := Protocol.whole(go["from"])
+	var seat := Protocol.whole(go["seat"])
+	var cancel := bool(go.get("cancel", false))
+	var size: int = m.actions.size()
+	if size > at:
+		var e: Dictionary = m.actions[at]
+		if cancel or (str(e["type"]) == "remove_player" and int(e["player"]) == seat):
+			_end_kick(seat, false)  # already applied (it came with a resync log)
+			return true
+		# This client went past the removal point (it was not asked to stop):
+		# rebuild the match up to it.
+		var r := Match.replay(m.actions, null, at)
+		if r["error"] != "":
+			_desync(m.turn, "Can't rewind to the removal point: %s" % r["error"])
+			return false
+		m = r["match"]
+		for t in hashes.keys():
+			if t >= m.turn:
+				hashes.erase(t)
+		return true
+	if size < at:
+		if size < from_i:
+			return false  # too far behind: wait for a resync
+		var err := _apply_entry(go["log"][size - from_i])
+		if err != "":
+			_desync(m.turn, "Can't catch up to the removal point (entry %d): %s" % [size, err])
+			return false
+		return true
+	if cancel:
+		_end_kick(seat, false)
+		return true
+	var err: String = m.remove_player(seat)
+	if err != "":
+		_violation("Can't remove %s: %s" % [_seat_name(seat), err])
+		return false
+	_end_kick(seat, true)
+	return true
+
+
+func _end_kick(seat: int, applied: bool) -> void:
+	_kicks_done[_kick["id"]] = true
+	_kick = {}
+	if is_host:
+		_kick_host = {}
+	_recompute_missing()
+	if applied:
+		player_kicked.emit(seat)
+	state_changed.emit()
 
 
 # ---------------------------------------------------------------- inputs from the network
 
-## Pool a game input (commit, reveal, place, buy, finish) or a state hash.
-## relay: it came inside a welcome (the original sender is recorded there).
+## Pool a game input or a state hash. relay: it came inside a welcome (the
+## original sender is recorded there).
 func _on_input(from: int, msg: Dictionary, relay: bool) -> void:
 	if m == null:
 		_early.append([from, msg])
@@ -593,21 +904,51 @@ func _on_input(from: int, msg: Dictionary, relay: bool) -> void:
 	var entry := {"from": from, "msg": msg}
 	var old = _pool.get(key, _sealed.get(key))
 	if old != null:
-		if Protocol.sig(old["msg"]) != Protocol.sig(msg):
+		if not Protocol.same_entry(old["msg"], msg):
 			_violation("%s sent two different %s messages for the same step (%s)" % [_who(msg, from), t, key])
 		return
 	if t == Protocol.HASH:
 		_pool[key] = entry
 		_check_hash(Protocol.whole(msg["turn"]), from, str(msg["hash"]))
 		return
-	if t == Protocol.REVEAL and not _commits_complete(str(msg["step"])):
-		# A reveal can arrive before this client has every commit of its step
-		# (delays, reordering). It is held unopened: not parsed, checked,
-		# applied or shown until all commits are in (see _secret_step()).
+	if t in Protocol.SECRET_TYPES and not _may_open(msg):
+		# A seal, answer or card can arrive before this client may open it
+		# (delays, reordering): it is held unopened (not checked, applied or
+		# shown) until its step is reached and every commit is in.
 		_sealed[key] = entry
 		return
 	_pool[key] = entry
 	state_changed.emit()
+
+
+## Where this client is inside the current turn: placement -1, planning 0,
+## revealing tick k 1 + 2k, choosing after tick t 2 + 2t, after the ticks 99.
+func _stage() -> int:
+	match m.phase:
+		Match.Phase.PLACEMENT:
+			return -1
+		Match.Phase.PLANNING:
+			return 99 if _needs_start_turn() else 0
+		Match.Phase.REVEALING:
+			return 1 + 2 * m.next_tick()
+		Match.Phase.CHOOSING:
+			return 2 * m.next_tick()
+	return 99
+
+
+## May a secret input (seal, answer reveal, slot card) be opened now? Only
+## once its step is reached (or past) and, for seals and answers, every
+## commit of the step is in.
+func _may_open(msg: Dictionary) -> bool:
+	var turn := Protocol.turn_of(msg)
+	if turn != m.turn or _stage() == -1:
+		return turn < m.turn
+	var step := str(msg["step"])
+	var st := Protocol.step_stage(step)
+	var cur := _stage()
+	if st != cur:
+		return st < cur
+	return Protocol.step_kind(step) == "tick" or _commits_complete(step)
 
 
 ## True for an input of a step this client has already completed.
@@ -618,21 +959,15 @@ func _is_stale(msg: Dictionary) -> bool:
 	if t == Protocol.PLACE:
 		return m.phase != Match.Phase.PLACEMENT or Protocol.whole(msg["seat"]) < m.current_placer()
 	var turn := Protocol.whole(msg["turn"])
-	if turn < m.turn:
+	if turn != m.turn or m.phase == Match.Phase.PLACEMENT:
+		return turn < m.turn
+	if _needs_start_turn():
 		return true
-	if turn > m.turn:
-		return false
 	if t == Protocol.BUY or t == Protocol.FINISH:
-		return Protocol.whole(msg["n"]) < _shop_count(Protocol.whole(msg["seat"]))
-	var step := str(msg["step"])
-	if step == Protocol.plan_step(m.turn):
-		return m.phase != Match.Phase.PLANNING or _needs_start_turn()
-	if Protocol.step_kind(step) == "choice":
-		var tick := step.split(":")[2].to_int()
-		if m.phase == Match.Phase.CHOOSING:
-			return tick < _current_tick()
-		return m.phase != Match.Phase.PLANNING  # the turn has gone past every pause
-	return false
+		return m.phase == Match.Phase.MARKET and Protocol.whole(msg["n"]) < _shop_count(Protocol.whole(msg["seat"]))
+	if t == Protocol.COMMIT:
+		return false  # slot commitments are needed until the turn ends
+	return Protocol.step_stage(str(msg["step"])) < _stage()
 
 
 # ---------------------------------------------------------------- the lockstep driver
@@ -675,11 +1010,18 @@ func _resync(msg: Dictionary) -> void:
 	var theirs: Array = msg.get("log", [])
 	var ours: Array = m.actions
 	var k := mini(theirs.size(), ours.size())
+	var take_theirs := theirs.size() > ours.size()
 	for i in range(k):
 		if not Protocol.same_entry(theirs[i], ours[i]):
+			# A removal applied while this client was away (it had gone past
+			# the removal point) is the lobby owner's call: take that log.
+			if typeof(theirs[i]) == TYPE_DICTIONARY and str(theirs[i].get("type")) == "remove_player":
+				take_theirs = true
+				break
 			_desync(m.turn, "Desync: the resync log differs from this client's at entry %d" % i)
 			return
-	if theirs.size() > ours.size():
+	if take_theirs:
+		var kicked_before := kicked_seats()
 		var r := Match.replay(theirs)
 		if r["error"] != "":
 			_desync(m.turn, "Can't replay the resync log: %s" % r["error"])
@@ -687,6 +1029,9 @@ func _resync(msg: Dictionary) -> void:
 		m = r["match"]
 		if m.is_over():
 			state = State.PLAYING  # _advance() reports the end
+		for seat in kicked_seats():
+			if not (seat in kicked_before):
+				player_kicked.emit(seat)  # removed while this client was away
 	_recompute_missing()
 	_merge_welcome(msg)
 	_after_resync(msg)
@@ -710,6 +1055,12 @@ func _after_resync(msg: Dictionary) -> void:
 		"actions": m.actions.size(), "hash": m.state_hash()})
 	for out in _live_outbox():
 		transport.send_all(out)
+	# The host came back during a removal: ask again (acks sent to it while
+	# it was away were lost).
+	if is_host and not _kick_host.is_empty() and not _kick_host["sent"]:
+		_kick_host["acks"] = {}
+		transport.send_all({"t": Protocol.KICK, "id": _kick_host["id"], "seat": _kick_host["seat"],
+			"from": _kick_host["from"]})
 	state_changed.emit()
 
 
@@ -724,7 +1075,7 @@ func _backfill_hashes() -> void:
 		if not hashes.has(t):
 			var r := Match.replay(m.actions, null, k + 1)
 			if r["match"] != null:
-				_record_hash(t, r["match"].state_hash())
+				_record_hash(t, r["match"].state_hash(), k + 1)
 		return
 
 
@@ -737,7 +1088,11 @@ func _advance() -> void:
 	while guard < 10000:
 		guard += 1
 		_again = false
-		if state != State.PLAYING or paused:
+		if state != State.PLAYING:
+			break
+		if _kick_step():
+			continue
+		if paused or not _kick.is_empty():
 			break
 		if not _step_once() and not _again:
 			break
@@ -745,8 +1100,9 @@ func _advance() -> void:
 	_emit_requests()
 
 
-## One move of the state machine; true if anything changed.
+## One move of the state machine: at most one engine input. True if anything changed.
 func _step_once() -> bool:
+	_open_held()
 	match m.phase:
 		Match.Phase.PLACEMENT:
 			return _placement_step()
@@ -757,9 +1113,11 @@ func _step_once() -> bool:
 				turn_started.emit(m.turn)
 				state_changed.emit()
 				return true
-			return _secret_step(_current_step())
+			return _plan_step()
+		Match.Phase.REVEALING:
+			return _tick_step()
 		Match.Phase.CHOOSING:
-			return _secret_step(_current_step())
+			return _choice_step()
 		Match.Phase.MARKET:
 			return _market_step()
 		Match.Phase.GAME_OVER:
@@ -796,70 +1154,196 @@ func _placement_step() -> bool:
 	return false
 
 
-## Commit-reveal for a plan or choice step.
-func _secret_step(step: Dictionary) -> bool:
-	var id: String = step["id"]
-	var seats: Array = step["seats"]
-	# 1. Bots this client runs commit at once.
+## Planning: every living seat commits its 3 slots; once all are in (and the
+## previous turn's hash check passed) each seals (filled flags + the salts of
+## its drift slots); then seal_plan() for each seat in order, and resolve_turn().
+func _plan_step() -> bool:
+	var id := Protocol.plan_step(m.turn)
+	var seats := _step_seats(id)
 	for s in seats:
-		if _bots.has(s) and not _pool.has(Protocol.commit_key(id, s)):
-			var input = NetBots.plan(_bots[s], m, s, _seed()) if step["kind"] == "plan" \
-				else NetBots.answer(_bots[s], m, s, _seed())
-			_commit(step, s, input)
+		if _bots.has(s) and not _has(Protocol.commit_key(id, s)):
+			_commit_plan(s, NetBots.plan(_bots[s], m, s, _seed()))
 			return true
-	# 2. Wait for every commit.
 	for s in seats:
 		if not _pool.has(Protocol.commit_key(id, s)):
 			return false
-	# 3. Plans wait for the previous turn's hash check.
-	if step["kind"] == "plan" and not _hash_ok(m.turn - 1):
+	if not _hash_ok(m.turn - 1):
 		return false
-	# 4. Every commit is in: open held reveals, then reveal our own.
-	for key in _sealed.keys():
-		if key.begins_with("r|%s|" % id):
-			_pool[key] = _sealed[key]
-			_sealed.erase(key)
 	for s in seats:
-		if seat_owner(s) == local_id() and not _pool.has(Protocol.reveal_key(id, s)):
+		if seat_owner(s) == local_id() and not _has(Protocol.seal_key(id, s)):
 			var sec = _secrets.get("%s|%d" % [id, s])
 			if sec == null:
-				_fail("secret_lost", "Can't reveal %s's %s: it was committed by an earlier run of this client and its secret is lost" % [_seat_name(s), step["kind"]])
+				_lost(s, "plan")
+				return false
+			var filled := []
+			var salts := []
+			for k in range(3):
+				filled.append(sec["plan"][k] != "")
+				salts.append("" if sec["plan"][k] != "" else sec["salts"][k])
+			_send({"t": Protocol.SEAL, "step": id, "turn": m.turn, "seat": s, "filled": filled, "salts": salts,
+				"seen": _seen(id)})
+			return true
+	for s in seats:
+		if not _pool.has(Protocol.seal_key(id, s)):
+			return false
+	for s in seats:
+		var err := _seal_check(id, s)
+		if err != "":
+			_violation(err)
+			return false
+	for s in seats:
+		if not _logged_this_turn("seal", s):
+			m.seal_plan(s, _pool[Protocol.seal_key(id, s)]["msg"]["filled"])
+			state_changed.emit()
+			return true
+	return _resolve()
+
+
+func _seal_check(id: String, s: int) -> String:
+	var msg: Dictionary = _pool[Protocol.seal_key(id, s)]["msg"]
+	var slots: Array = _pool[Protocol.commit_key(id, s)]["msg"]["slots"]
+	for k in range(3):
+		if not msg["filled"][k] and Protocol.slot_hash(id, s, k, "", str(msg["salts"][k])) != slots[k]:
+			return "%s sealed slot %d as empty, which does not match its commit (turn %d)" % [_seat_name(s), k, m.turn]
+	if not _seen_ok(id, msg["seen"]):
+		return "%s saw different commits for turn %d (a peer sent different commits to different players)" % [_seat_name(s), m.turn]
+	var err: String = m.seal_error(s, msg["filled"])
+	if err != "":
+		return "%s sealed an invalid plan (turn %d): %s" % [_seat_name(s), m.turn, err]
+	return ""
+
+
+## Revealing tick k: every seat in reveal_needed() sends its slot-k card and
+## salt (checked against that slot's commitment); then every victim in
+## steals_needed() discloses its losses; then resolve_turn().
+func _tick_step() -> bool:
+	var k: int = m.next_tick()
+	var id := Protocol.tick_step(m.turn, k)
+	var need: Array = m.reveal_needed()
+	if not need.is_empty():
+		for s in need:
+			if seat_owner(s) == local_id() and not _has(Protocol.slot_key(id, s)):
+				var sec := _slot_secret(s, k)
+				if sec.is_empty():
+					_lost(s, "slot %d" % k)
+					return false
+				_send({"t": Protocol.SLOT, "step": id, "turn": m.turn, "seat": s, "card": sec["card"], "salt": sec["salt"]})
+				return true
+		for s in need:
+			if not _pool.has(Protocol.slot_key(id, s)):
+				return false
+		for s in need:
+			var err := _slot_check(id, s, k)
+			if err != "":
+				_violation(err)
+				return false
+		m.reveal_slot(need[0], _pool[Protocol.slot_key(id, need[0])]["msg"]["card"])
+		state_changed.emit()
+		return true
+	var steals: Array = m.steals_needed()
+	if not steals.is_empty():
+		for v in steals:
+			if seat_owner(v) == local_id() and not _has(Protocol.disclose_key(id, v)):
+				var own := own_plan(v)
+				if own.is_empty():
+					_lost(v, "steal disclosure")
+					return false
+				_send({"t": Protocol.DISCLOSE, "step": id, "turn": m.turn, "seat": v, "cards": m.steal_disclosure(v, own)})
+				return true
+		for v in steals:
+			if not _pool.has(Protocol.disclose_key(id, v)):
+				return false
+		for v in steals:
+			var err: String = m.disclose_error(v, _pool[Protocol.disclose_key(id, v)]["msg"]["cards"])
+			if err != "":
+				_violation("%s sent an invalid steal disclosure (turn %d, tick %d): %s" % [_seat_name(v), m.turn, k + 1, err])
+				return false
+		m.disclose_steal(steals[0], _pool[Protocol.disclose_key(id, steals[0])]["msg"]["cards"])
+		state_changed.emit()
+		return true
+	return _resolve()
+
+
+func _slot_check(id: String, s: int, k: int) -> String:
+	var msg: Dictionary = _pool[Protocol.slot_key(id, s)]["msg"]
+	var src := _slot_source(s, k)
+	if src.is_empty():
+		return "%s revealed a card for tick %d with no commitment for it (turn %d)" % [_seat_name(s), k + 1, m.turn]
+	if Protocol.slot_hash(src["step"], s, k, str(msg["card"]), str(msg["salt"])) != src["hash"]:
+		return "%s revealed a card for tick %d that does not match its commit (turn %d)" % [_seat_name(s), k + 1, m.turn]
+	var err: String = m.reveal_error(s, msg["card"])
+	if err != "":
+		return "%s revealed an invalid card for tick %d (turn %d): %s" % [_seat_name(s), k + 1, m.turn, err]
+	return ""
+
+
+## Change Orders after tick t: commit-reveal of {} / {"slot": s} for every
+## seat with an open choice (each commit also carries the new slot
+## commitment), then answer_choice() for each in order and resolve_turn().
+func _choice_step() -> bool:
+	var id := _choice_id()
+	var seats := _step_seats(id)
+	for s in seats:
+		if _bots.has(s) and not _has(Protocol.commit_key(id, s)):
+			var own := own_plan(s)
+			if own.is_empty():
+				_lost(s, "plan")
+				return false
+			_commit_choice(s, NetBots.answer(_bots[s], m, s, _seed(), own))
+			return true
+	for s in seats:
+		if not _pool.has(Protocol.commit_key(id, s)):
+			return false
+	for s in seats:
+		if seat_owner(s) == local_id() and not _has(Protocol.reveal_key(id, s)):
+			var sec = _secrets.get("%s|%d" % [id, s])
+			if sec == null:
+				_lost(s, "Change Orders answer")
 				return false
 			_send({"t": Protocol.REVEAL, "step": id, "turn": m.turn, "seat": s, "input": sec["input"],
-				"salt": sec["salt"], "cd": _commits_digest(step)})
+				"salt": sec["salt"], "seen": _seen(id)})
 			return true
 	for s in seats:
 		if not _pool.has(Protocol.reveal_key(id, s)):
 			return false
-	# 5. Verify every reveal, then apply all of them in seat order.
-	var digest := _commits_digest(step)
 	var inputs := {}
 	for s in seats:
+		if m.choice_for(s)["answered"]:
+			continue
 		var rev: Dictionary = _pool[Protocol.reveal_key(id, s)]["msg"]
-		var input = Protocol.normalize_input(step["kind"], rev["input"])
+		var input = Protocol.normalize_answer(rev["input"])
 		if input == null:
-			_violation("%s revealed a malformed %s" % [_seat_name(s), step["kind"]])
+			_violation("%s revealed a malformed Change Orders answer (turn %d)" % [_seat_name(s), m.turn])
 			return false
 		var want: String = _pool[Protocol.commit_key(id, s)]["msg"]["hash"]
 		if Protocol.commit_hash(id, s, input, str(rev["salt"])) != want:
-			_violation("%s revealed a %s that does not match its commit (turn %d)" % [_seat_name(s), step["kind"], m.turn])
+			_violation("%s revealed a Change Orders answer that does not match its commit (turn %d)" % [_seat_name(s), m.turn])
 			return false
-		if str(rev["cd"]) != digest:
+		if not _seen_ok(id, rev["seen"]):
 			_violation("%s saw different commits for turn %d (a peer sent different commits to different players)" % [_seat_name(s), m.turn])
 			return false
-		var err: String = m.plan_error(s, input) if step["kind"] == "plan" else m.answer_error(s, input)
+		var err: String = m.answer_error(s, input)
 		if err != "":
-			_violation("%s revealed an invalid %s (turn %d): %s" % [_seat_name(s), step["kind"], m.turn, err])
+			_violation("%s revealed an invalid Change Orders answer (turn %d): %s" % [_seat_name(s), m.turn, err])
 			return false
 		inputs[s] = input
+	for s in seats:
+		if inputs.has(s):
+			m.answer_choice(s, inputs[s])
+			state_changed.emit()
+			return true
+	return _resolve()
+
+
+## resolve_turn() once its inputs are all applied; emits the events.
+func _resolve() -> bool:
 	var vs := view_seat()
 	var before: Dictionary = m.player_view(vs)
-	for s in seats:
-		var err: String = m.submit_plan(s, inputs[s]) if step["kind"] == "plan" else m.answer_choice(s, inputs[s])
-		if err != "":
-			_violation("Could not apply %s's %s: %s" % [_seat_name(s), step["kind"], err])
-			return false
+	var n: int = m.actions.size()
 	var events: Array = m.resolve_turn()
+	if m.actions.size() == n:
+		_violation("The engine did not resolve turn %d although every input was in" % m.turn)
+		return false
 	events_ready.emit(Match.to_json_safe(m.events_for(vs, events)), before)
 	state_changed.emit()
 	return true
@@ -899,59 +1383,208 @@ func _market_step() -> bool:
 	return false
 
 
+## Apply one public log entry from another client's log (removal catch-up),
+## with the side effects the driver would have: events, new turn, hash.
+func _apply_entry(entry) -> String:
+	if typeof(entry) != TYPE_DICTIONARY:
+		return "not an entry"
+	var vs := view_seat()
+	var before: Dictionary = m.player_view(vs)
+	var hs: int = m.history.size()
+	var err: String = m.apply_action(entry)
+	if err != "":
+		return err
+	match str(entry.get("type")):
+		"resolve_turn":
+			events_ready.emit(Match.to_json_safe(m.events_for(vs, m.history.slice(hs))), before)
+		"start_turn":
+			_prune()
+			turn_started.emit(m.turn)
+		"end_turn":
+			_record_hash(m.turn, m.state_hash())
+	state_changed.emit()
+	return ""
+
+
 # ---------------------------------------------------------------- helpers
 
-## {id, kind ("plan" | "choice"), seats} for the current secret step, or {}.
-func _current_step() -> Dictionary:
+func _has(key: String) -> bool:
+	return _pool.has(key) or _sealed.has(key)
+
+
+## Move held secret inputs whose step has been reached into the pool.
+func _open_held() -> void:
+	for key in _sealed.keys():
+		if _may_open(_sealed[key]["msg"]):
+			_pool[key] = _sealed[key]
+			_sealed.erase(key)
+
+
+## The commit step in progress ("T:plan" while planning, "T:choice:t" while
+## choosing), else "".
+func _current_commit_step() -> String:
 	if m == null:
-		return {}
+		return ""
 	if m.phase == Match.Phase.PLANNING and not _needs_start_turn():
-		var seats := []
-		for p in m.alive_players():
-			seats.append(p.index)
-		return {"id": Protocol.plan_step(m.turn), "kind": "plan", "seats": seats}
+		return Protocol.plan_step(m.turn)
 	if m.phase == Match.Phase.CHOOSING:
-		var seats := []
-		for c in m.pending_choices():
-			seats.append(int(c["player"]))
-		return {"id": Protocol.choice_step(m.turn, _current_tick()), "kind": "choice", "seats": seats}
-	return {}
+		return _choice_id()
+	return ""
 
 
-func _current_tick() -> int:
-	var pc: Array = m.pending_choices()
-	return int(pc[0]["tick"]) if not pc.is_empty() else -1
+func _choice_id() -> String:
+	return Protocol.choice_step(m.turn, m.next_tick() - 1)
 
 
-## True when the match waits in PLANNING for start_turn() (after placement or clean-up).
-func _needs_start_turn() -> bool:
-	if m.phase != Match.Phase.PLANNING:
-		return false
-	return str(m.actions.back()["type"]) in ["config", "place", "end_turn"]
+## Seats that take part in a plan step (living players) or a choice step
+## (players with a choice in this pause, answered or not).
+func _step_seats(id: String) -> Array:
+	var out := []
+	if id == "" or m == null:
+		return out
+	if Protocol.step_kind(id) == "plan":
+		for p in m.alive_players():
+			out.append(p.index)
+	elif Protocol.step_kind(id) == "choice":
+		for i in range(m.players.size()):
+			if not m.choice_for(i).is_empty():
+				out.append(i)
+	return out
 
 
 func _commits_complete(step_id: String) -> bool:
-	var step := _current_step()
-	if step.is_empty() or step["id"] != step_id:
+	if step_id != _current_commit_step():
 		return false
-	for s in step["seats"]:
+	for s in _step_seats(step_id):
 		if not _pool.has(Protocol.commit_key(step_id, s)):
 			return false
 	return true
 
 
-func _commits_digest(step: Dictionary) -> String:
-	var commits := {}
-	for s in step["seats"]:
-		commits[s] = str(_pool[Protocol.commit_key(step["id"], s)]["msg"]["hash"])
-	return Protocol.commits_digest(commits)
+## {"<seat>": digest} of every commit of a step this client holds.
+func _seen(id: String) -> Dictionary:
+	var out := {}
+	for s in range(m.players.size()):
+		var c = _pool.get(Protocol.commit_key(id, s))
+		if c != null:
+			out[str(s)] = Protocol.seen_entry(c["msg"])
+	return out
 
 
-func _commit(step: Dictionary, seat: int, input) -> void:
+## A sender's `seen` list agrees with this client's commits: every seat of
+## the step is listed with the same digest; extra seats (a player removed
+## meanwhile) are compared only when this client holds their commit.
+func _seen_ok(id: String, seen: Dictionary) -> bool:
+	for s in _step_seats(id):
+		if str(seen.get(str(s), "")) != Protocol.seen_entry(_pool[Protocol.commit_key(id, s)]["msg"]):
+			return false
+	for k in seen:
+		var c = _pool.get(Protocol.commit_key(id, int(k)))
+		if c != null and str(seen[k]) != Protocol.seen_entry(c["msg"]):
+			return false
+	return true
+
+
+## Log entries since this turn's start_turn.
+func _turn_actions() -> Array:
+	var out := []
+	for k in range(m.actions.size() - 1, 0, -1):
+		var a: Dictionary = m.actions[k]
+		var t := str(a["type"])
+		if t == "start_turn" or t == "end_turn":
+			break
+		out.push_front(a)
+	return out
+
+
+func _logged_this_turn(type: String, player: int) -> bool:
+	for a in _turn_actions():
+		if str(a["type"]) == type and int(a["player"]) == player:
+			return true
+	return false
+
+
+## The commitment slot k of `seat` must be revealed against this turn: the
+## last Change Orders answer that refilled it, else the plan commit.
+## {"step", "hash"}, or {} if this client does not hold it.
+func _slot_source(seat: int, k: int) -> Dictionary:
+	var step := Protocol.plan_step(m.turn)
+	for a in _turn_actions():
+		if str(a["type"]) == "choice" and int(a["player"]) == seat and Protocol.whole(a["answer"].get("slot")) == k:
+			step = Protocol.choice_step(m.turn, int(a["tick"]))
+	var c = _pool.get(Protocol.commit_key(step, seat))
+	if c == null:
+		return {}
+	var h = c["msg"]["slots"][k] if Protocol.step_kind(step) == "plan" else c["msg"]["slot"]
+	return {"step": step, "hash": str(h)}
+
+
+## A local seat's card and salt for slot k this turn, or {} if lost.
+func _slot_secret(seat: int, k: int) -> Dictionary:
+	var step := Protocol.plan_step(m.turn)
+	for a in _turn_actions():
+		if str(a["type"]) == "choice" and int(a["player"]) == seat and Protocol.whole(a["answer"].get("slot")) == k:
+			step = Protocol.choice_step(m.turn, int(a["tick"]))
+	var sec = _secrets.get("%s|%d" % [step, seat])
+	if sec == null:
+		return {}
+	if Protocol.step_kind(step) == "plan":
+		return {"card": sec["plan"][k], "salt": sec["salts"][k]}
+	return {"card": sec["card"], "salt": sec["slot_salt"]}
+
+
+## True when the match waits in PLANNING for start_turn() (after placement or
+## clean-up; a removal in between does not count).
+func _needs_start_turn() -> bool:
+	if m.phase != Match.Phase.PLANNING:
+		return false
+	for k in range(m.actions.size() - 1, -1, -1):
+		var t := str(m.actions[k]["type"])
+		if t != "remove_player":
+			return t in ["config", "place", "end_turn"]
+	return true
+
+
+func _commit_plan(seat: int, plan: Array) -> void:
+	var id := Protocol.plan_step(m.turn)
+	var salts := []
+	var slots := []
+	for k in range(3):
+		salts.append(Protocol.new_salt())
+		slots.append(Protocol.slot_hash(id, seat, k, plan[k], salts[k]))
+	_secrets["%s|%d" % [id, seat]] = {"plan": plan.duplicate(), "salts": salts}
+	_send({"t": Protocol.COMMIT, "step": id, "turn": m.turn, "seat": seat, "slots": slots})
+
+
+## full: {} or {"slot": s, "card": id}. The answer commit names only the
+## slot; the card is a new slot commitment (a decline commits to nothing
+## that is ever opened, so the two look alike).
+func _commit_choice(seat: int, full: Dictionary) -> void:
+	var id := _choice_id()
+	var input := {} if full.is_empty() else {"slot": int(full["slot"])}
+	var card := "" if full.is_empty() else str(full["card"])
 	var salt := Protocol.new_salt()
-	_secrets["%s|%d" % [step["id"], seat]] = {"input": input, "salt": salt}
-	_send({"t": Protocol.COMMIT, "step": step["id"], "turn": m.turn, "seat": seat,
-		"hash": Protocol.commit_hash(step["id"], seat, input, salt)})
+	var slot_salt := Protocol.new_salt()
+	_secrets["%s|%d" % [id, seat]] = {"input": input, "salt": salt, "card": card, "slot_salt": slot_salt}
+	_send({"t": Protocol.COMMIT, "step": id, "turn": m.turn, "seat": seat,
+		"hash": Protocol.commit_hash(id, seat, input, salt),
+		"slot": Protocol.slot_hash(id, seat, int(input.get("slot", 0)), card, slot_salt)})
+
+
+func _answer_error(seat: int, ans: Dictionary) -> String:
+	if ans.is_empty():
+		return m.answer_error(seat, {})
+	if ans.size() != 2 or not ans.has("slot") or not ans.has("card") or not Protocol.is_whole(ans["slot"]) \
+			or typeof(ans["card"]) != TYPE_STRING:
+		return "Answer must be {} or {\"slot\": s, \"card\": id}"
+	var opts := choice_options(seat)
+	if opts.is_empty():
+		return "No choice to answer"
+	if not (Protocol.whole(ans["slot"]) in opts["slots"]):
+		return "Can only re-plan a later slot"
+	if not (ans["card"] in opts["cards"]):
+		return "Card is not in hand (or is already planned)"
+	return m.answer_error(seat, {"slot": Protocol.whole(ans["slot"])})
 
 
 ## Broadcast an input this client authored and pool it locally.
@@ -976,10 +1609,13 @@ func _shop_count(seat: int) -> int:
 	return n
 
 
-func _record_hash(turn: int, h: String) -> void:
+## actions: the log size the hash was taken at (default: now). A resent or
+## backfilled hash must carry the original size, or it differs from the
+## first copy (a violation).
+func _record_hash(turn: int, h: String, actions: int = -1) -> void:
 	hashes[turn] = h
 	_send({"t": Protocol.HASH, "turn": turn, "peer": Protocol.peer_str(local_id()), "hash": h,
-		"actions": m.actions.size()})
+		"actions": m.actions.size() if actions < 0 else actions})
 	for p in _peer_hashes.get(turn, {}):
 		_check_hash(turn, p, _peer_hashes[turn][p])
 
@@ -988,11 +1624,13 @@ func _check_hash(turn: int, peer: int, h: String) -> void:
 	if not _peer_hashes.has(turn):
 		_peer_hashes[turn] = {}
 	_peer_hashes[turn][peer] = h
+	if _kicked_peer(peer):
+		return  # a removed player's client may have been past the removal point
 	if hashes.has(turn) and hashes[turn] != h and state != State.FAILED:
 		_desync(turn, "Desync detected after turn %d: peer %d's game state differs from this client's" % [turn, peer])
 
 
-## Every connected member has reported the same hash for `turn`.
+## Every connected member (removed players aside) has reported the same hash for `turn`.
 func _hash_ok(turn: int) -> bool:
 	if turn <= 0:
 		return true
@@ -1000,9 +1638,20 @@ func _hash_ok(turn: int) -> bool:
 		return false
 	var got: Dictionary = _peer_hashes.get(turn, {})
 	for p in members():
-		if p != local_id() and _connected.has(p) and not got.has(p):
+		if p != local_id() and _connected.has(p) and not got.has(p) and not _kicked_peer(p):
 			return false
 	return true
+
+
+## A peer whose seats are all sunk and at least one of them was removed.
+func _kicked_peer(peer: int) -> bool:
+	if m == null or _owns_living(peer):
+		return false
+	var kicked := kicked_seats()
+	for i in range(session.get("seats", []).size()):
+		if seat_owner(i) == peer and i in kicked:
+			return true
+	return false
 
 
 func _hello() -> Dictionary:
@@ -1014,7 +1663,7 @@ func _hello() -> Dictionary:
 ## Who answers a (re)joining peer: the host if it is here, else the
 ## lowest-numbered connected member.
 func _provider_for(joiner: int) -> int:
-	var host := Protocol.peer_of(session.get("host"))
+	var host := _host_peer()
 	if host != joiner and (host == local_id() or _connected.has(host)):
 		return host
 	var best := -1
@@ -1027,8 +1676,12 @@ func _provider_for(joiner: int) -> int:
 
 
 func _owns_living(peer: int) -> bool:
+	return _owns_living_except(peer, -1)
+
+
+func _owns_living_except(peer: int, seat: int) -> bool:
 	for i in range(session.get("seats", []).size()):
-		if seat_owner(i) == peer and (m == null or m.players[i].alive):
+		if i != seat and seat_owner(i) == peer and (m == null or m.players[i].alive):
 			return true
 	return false
 
@@ -1117,6 +1770,8 @@ func _input_error(seat: int, kind: String) -> String:
 			"place":
 				return "Not your turn to place"
 			"plan":
+				if not m.players[seat].alive:
+					return "Your Flagship is sunk"
 				return "Already locked in" if m.phase == Match.Phase.PLANNING else "Not the planning phase"
 			"choice":
 				return "No choice to answer"
@@ -1144,6 +1799,10 @@ func _emit_requests() -> void:
 			_requested[s] = k
 			if k != "":
 				input_requested.emit(k, s)
+
+
+func _lost(seat: int, what: String) -> void:
+	_fail("secret_lost", "Can't reveal %s's %s: it was committed by an earlier run of this client and its secret is lost (store export_secrets() and import_secrets() on restart)" % [_seat_name(seat), what])
 
 
 func _violation(message: String) -> void:

@@ -1,6 +1,7 @@
 extends RefCounted
-## Lockstep protocol helpers (M4 N1): message shapes, keys, versions and the
-## commit-reveal hash. Pure functions, no state, no transport.
+## Lockstep protocol helpers (M4): message shapes, step ids, keys, versions
+## and the commitments of sealed turns (one per plan slot, one per Change
+## Orders answer). Pure functions, no state, no transport.
 ## Use via: const Protocol = preload("res://scripts/net/protocol.gd")
 ##
 ## Every message is a JSON-safe Dictionary with "t" (type). Numbers may come
@@ -12,8 +13,9 @@ extends RefCounted
 const Match = preload("res://scripts/core/match.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
 
-## Bump when a message shape or the commit preimage changes.
-const PROTOCOL_VERSION := 1
+## Bump when a message shape or a commit preimage changes.
+## 2: sealed slot-by-slot turns (rules v0.29), kick.
+const PROTOCOL_VERSION := 2
 
 ## Message types.
 const HELLO := "hello"        # joiner -> all: versions (join, and resync after a reconnect)
@@ -21,16 +23,24 @@ const REFUSE := "refuse"      # -> joiner: {reason}
 const WELCOME := "welcome"    # provider -> joiner: session (+ log, pool, hash once started)
 const LOBBY := "lobby"        # host -> all: session (seat assignments changed)
 const START := "start"        # host -> all: session; everyone creates the Match
-const COMMIT := "commit"      # {step, turn, seat, hash}
-const REVEAL := "reveal"      # {step, turn, seat, input, salt, cd}
+const COMMIT := "commit"      # plan: {step, turn, seat, slots [h, h, h]}; choice: {step, turn, seat, hash, slot}
+const SEAL := "seal"          # {step, turn, seat, filled [b, b, b], salts [drift salt or ""], seen}
+const REVEAL := "reveal"      # Change Orders answer: {step, turn, seat, input, salt, seen}
+const SLOT := "slot"          # one slot's card at its tick: {step, turn, seat, card, salt}
+const DISCLOSE := "disclose"  # Boarding Party victim: {step, turn, seat, cards}
 const PLACE := "place"        # {seat, cell [q, r], facing}
 const BUY := "buy"            # {turn, seat, n, row, card}
 const FINISH := "finish"      # {turn, seat, n}
 const HASH := "hash"          # {turn, peer, hash, actions}
 const RESUMED := "resumed"    # rejoiner -> all after replay: {peer, actions, hash}
+const KICK := "kick"          # host -> all: {id, seat, from}: freeze and report your position
+const KICK_ACK := "kick_ack"  # member -> host: {id, peer, actions, log (entries from `from` on)}
+const KICK_GO := "kick_go"    # host -> all: {id, seat, at, from, log, cancel}: catch up to `at`, remove the seat
 
 ## Types that carry a game input or a hash (pooled by key, see key_of()).
-const INPUT_TYPES := [COMMIT, REVEAL, PLACE, BUY, FINISH, HASH]
+const INPUT_TYPES := [COMMIT, SEAL, REVEAL, SLOT, DISCLOSE, PLACE, BUY, FINISH, HASH]
+## Inputs that open a secret: held unopened until their step may be opened.
+const SECRET_TYPES := [SEAL, REVEAL, SLOT]
 
 static var _cards_version := ""
 
@@ -83,21 +93,29 @@ static func peer_of(v) -> int:
 
 # ---------------------------------------------------------------- steps and keys
 
+## Steps of a turn, in order: "T:plan" (commit every slot, then seal), then
+## per tick k "T:tick:k" (reveal slot k, then disclose steals) and, after
+## tick t, "T:choice:t" (Change Orders answers, commit-reveal).
 static func plan_step(turn: int) -> String:
 	return "%d:plan" % turn
+
+
+static func tick_step(turn: int, tick: int) -> String:
+	return "%d:tick:%d" % [turn, tick]
 
 
 static func choice_step(turn: int, tick: int) -> String:
 	return "%d:choice:%d" % [turn, tick]
 
 
-## "plan" or "choice" for a step id, "" if malformed.
+## "plan", "tick" or "choice" for a step id, "" if malformed.
 static func step_kind(step: String) -> String:
 	var parts := step.split(":")
 	if parts.size() == 2 and parts[0].is_valid_int() and parts[1] == "plan":
 		return "plan"
-	if parts.size() == 3 and parts[0].is_valid_int() and parts[1] == "choice" and parts[2].is_valid_int():
-		return "choice"
+	if parts.size() == 3 and parts[0].is_valid_int() and parts[1] in ["tick", "choice"] \
+			and parts[2].is_valid_int() and parts[2].to_int() >= 0 and parts[2].to_int() <= 2:
+		return parts[1]
 	return ""
 
 
@@ -105,12 +123,41 @@ static func step_turn(step: String) -> int:
 	return step.split(":")[0].to_int()
 
 
+static func step_tick(step: String) -> int:
+	var parts := step.split(":")
+	return parts[2].to_int() if parts.size() == 3 else -1
+
+
+## Order of a step inside its turn: plan 0, tick k 1 + 2k, choice after tick t 2 + 2t.
+static func step_stage(step: String) -> int:
+	match step_kind(step):
+		"plan":
+			return 0
+		"tick":
+			return 1 + 2 * step_tick(step)
+		"choice":
+			return 2 + 2 * step_tick(step)
+	return -1
+
+
 static func commit_key(step: String, seat: int) -> String:
 	return "c|%s|%d" % [step, seat]
 
 
+static func seal_key(step: String, seat: int) -> String:
+	return "e|%s|%d" % [step, seat]
+
+
 static func reveal_key(step: String, seat: int) -> String:
 	return "r|%s|%d" % [step, seat]
+
+
+static func slot_key(step: String, seat: int) -> String:
+	return "v|%s|%d" % [step, seat]
+
+
+static func disclose_key(step: String, seat: int) -> String:
+	return "d|%s|%d" % [step, seat]
 
 
 static func place_key(seat: int) -> String:
@@ -130,27 +177,66 @@ static func turn_of(msg: Dictionary) -> int:
 	return whole(msg.get("turn", 0), 0)
 
 
+## The step kinds each stepped message type may belong to.
+const _STEP_KINDS := {COMMIT: ["plan", "choice"], SEAL: ["plan"], REVEAL: ["choice"],
+	SLOT: ["tick"], DISCLOSE: ["tick"]}
+
+
 ## "" if `msg` (an INPUT_TYPES message) is well formed, else why not.
 static func shape_error(msg: Dictionary) -> String:
 	var t := str(msg.get("t", ""))
 	var turn = msg.get("turn")
+	if _STEP_KINDS.has(t):
+		var step = msg.get("step")
+		if typeof(step) != TYPE_STRING or not (step_kind(step) in _STEP_KINDS[t]):
+			return "bad step"
+		if not is_whole(turn) or whole(turn) != step_turn(step) or whole(turn) < 1:
+			return "turn does not match step"
+		if not _seat_ok(msg.get("seat")):
+			return "bad seat"
 	match t:
-		COMMIT, REVEAL:
-			var step = msg.get("step")
-			if typeof(step) != TYPE_STRING or step_kind(step) == "":
-				return "bad step"
-			if not is_whole(turn) or whole(turn) != step_turn(step):
-				return "turn does not match step"
-			if not _seat_ok(msg.get("seat")):
-				return "bad seat"
-			if t == COMMIT:
-				return "" if _hex(msg.get("hash"), 64) else "bad commit hash"
+		COMMIT:
+			if step_kind(msg["step"]) == "plan":
+				var sl = msg.get("slots")
+				if typeof(sl) != TYPE_ARRAY or sl.size() != 3:
+					return "bad slot commits"
+				for h in sl:
+					if not _hex(h, 64):
+						return "bad slot commits"
+				return ""
+			if not _hex(msg.get("hash"), 64):
+				return "bad commit hash"
+			return "" if _hex(msg.get("slot"), 64) else "bad slot commit"
+		SEAL:
+			var f = msg.get("filled")
+			var sa = msg.get("salts")
+			if typeof(f) != TYPE_ARRAY or f.size() != 3 or typeof(sa) != TYPE_ARRAY or sa.size() != 3:
+				return "bad seal"
+			for k in range(3):
+				if typeof(f[k]) != TYPE_BOOL:
+					return "bad seal"
+				if f[k] and str(sa[k]) != "":
+					return "a filled slot has a salt"
+				if not f[k] and not _hex(sa[k], 32):
+					return "bad drift salt"
+			return _seen_error(msg.get("seen"))
+		REVEAL:
 			if not _hex(msg.get("salt"), 32):
 				return "bad salt"
-			if not _hex(msg.get("cd"), 64):
-				return "bad commit digest"
 			if not msg.has("input"):
 				return "no input"
+			return _seen_error(msg.get("seen"))
+		SLOT:
+			if typeof(msg.get("card")) != TYPE_STRING or msg["card"] == "":
+				return "bad card"
+			return "" if _hex(msg.get("salt"), 32) else "bad salt"
+		DISCLOSE:
+			var c = msg.get("cards")
+			if typeof(c) != TYPE_ARRAY:
+				return "bad cards"
+			for id in c:
+				if typeof(id) != TYPE_STRING:
+					return "bad cards"
 			return ""
 		PLACE:
 			if not _seat_ok(msg.get("seat")):
@@ -178,6 +264,15 @@ static func shape_error(msg: Dictionary) -> String:
 	return "unknown input type %s" % t
 
 
+static func _seen_error(v) -> String:
+	if typeof(v) != TYPE_DICTIONARY:
+		return "bad commit list"
+	for k in v:
+		if not str(k).is_valid_int() or not _hex(v[k], 64):
+			return "bad commit list"
+	return ""
+
+
 static func _seat_ok(v) -> bool:
 	return is_whole(v) and whole(v) >= 0 and whole(v) < 6
 
@@ -191,8 +286,14 @@ static func key_of(msg: Dictionary) -> String:
 	match str(msg["t"]):
 		COMMIT:
 			return commit_key(msg["step"], whole(msg["seat"]))
+		SEAL:
+			return seal_key(msg["step"], whole(msg["seat"]))
 		REVEAL:
 			return reveal_key(msg["step"], whole(msg["seat"]))
+		SLOT:
+			return slot_key(msg["step"], whole(msg["seat"]))
+		DISCLOSE:
+			return disclose_key(msg["step"], whole(msg["seat"]))
 		PLACE:
 			return place_key(whole(msg["seat"]))
 		BUY, FINISH:
@@ -202,74 +303,53 @@ static func key_of(msg: Dictionary) -> String:
 	return ""
 
 
-## Content signature: two messages with the same key must have the same
-## signature (a resend), or the sender is equivocating.
-static func sig(msg: Dictionary) -> String:
-	match str(msg["t"]):
-		COMMIT, HASH:
-			return str(msg["hash"])
-		REVEAL:
-			var kind := step_kind(msg["step"])
-			var inp = normalize_input(kind, msg["input"])
-			var c := canonical(kind, inp) if inp != null else "bad:" + JSON.stringify(msg["input"])
-			return "%s|%s|%s" % [c, msg["salt"], msg["cd"]]
-		PLACE:
-			return "%d,%d,%d" % [whole(msg["cell"][0]), whole(msg["cell"][1]), whole(msg["facing"])]
-		BUY:
-			return "buy %d %s" % [whole(msg["row"]), msg["card"]]
-		FINISH:
-			return "finish"
-	return JSON.stringify(msg)
-
-
 # ---------------------------------------------------------------- commit-reveal
 
-## Normalised secret input, or null if it has the wrong shape.
-## plan:   Array of exactly 3 Strings ("" = drift).
-## choice: {} (decline) or exactly {"slot": whole number 0..2, "card": non-empty String}.
-## Shape only: Match.plan_error() / answer_error() check the rules.
-static func normalize_input(kind: String, v):
-	if kind == "plan":
-		if typeof(v) != TYPE_ARRAY or v.size() != 3:
-			return null
-		var out := []
-		for x in v:
-			if typeof(x) != TYPE_STRING:
-				return null
-			out.append(x)
-		return out
-	if kind == "choice":
-		if typeof(v) != TYPE_DICTIONARY:
-			return null
-		if v.is_empty():
-			return {}
-		if v.size() != 2 or not v.has("slot") or not v.has("card"):
-			return null
-		if not is_whole(v["slot"]) or whole(v["slot"]) < 0 or whole(v["slot"]) > 2:
-			return null
-		if typeof(v["card"]) != TYPE_STRING or v["card"] == "":
-			return null
-		return {"slot": whole(v["slot"]), "card": v["card"]}
-	return null
+## Normalised Change Orders answer, or null if it has the wrong shape:
+## {} (decline) or exactly {"slot": whole number 0..2}. In sealed turns the
+## answer names only the slot; the new card is a separate slot commitment
+## (the commit's `slot` field), revealed at that tick. Shape only:
+## Match.answer_error() checks the rules.
+static func normalize_answer(v):
+	if typeof(v) != TYPE_DICTIONARY:
+		return null
+	if v.is_empty():
+		return {}
+	if v.size() != 1 or not v.has("slot"):
+		return null
+	if not is_whole(v["slot"]) or whole(v["slot"]) < 0 or whole(v["slot"]) > 2:
+		return null
+	return {"slot": whole(v["slot"])}
 
 
-## Unambiguous text form of a normalised input (strings are length-prefixed).
-static func canonical(kind: String, input) -> String:
-	if kind == "plan":
-		var parts := PackedStringArray()
-		for id in input:
-			parts.append("%d:%s" % [id.length(), id])
-		return "P" + ";".join(parts)
-	if input.is_empty():
-		return "A"
-	return "A%d;%d:%s" % [input["slot"], input["card"].length(), input["card"]]
+## Normalised plan (3 Strings, "" = drift) or null.
+static func normalize_plan(v):
+	if typeof(v) != TYPE_ARRAY or v.size() != 3:
+		return null
+	var out := []
+	for x in v:
+		if typeof(x) != TYPE_STRING:
+			return null
+		out.append(x)
+	return out
 
 
-## SHA-256 hex of the commit preimage. Binding step and seat stops a commit
-## (or reveal) being replayed in another step or for another seat.
-static func commit_hash(step: String, seat: int, input, salt: String) -> String:
-	var kind := step_kind(step)
-	return ("tob-commit-%d|%s|%d|%s|%s" % [PROTOCOL_VERSION, step, seat, canonical(kind, input), salt]).sha256_text()
+## Unambiguous text form of a normalised answer.
+static func canonical_answer(answer: Dictionary) -> String:
+	return "A" if answer.is_empty() else "A%d" % answer["slot"]
+
+
+## SHA-256 hex of a Change Orders answer commitment. Binding step and seat
+## stops a commit (or reveal) being replayed in another step or for another seat.
+static func commit_hash(step: String, seat: int, answer: Dictionary, salt: String) -> String:
+	return ("tob-answer-%d|%s|%d|%s|%s" % [PROTOCOL_VERSION, step, seat, canonical_answer(answer), salt]).sha256_text()
+
+
+## SHA-256 hex of one slot commitment: the card ("" = drift) that `seat` puts
+## in `slot`, committed in `step` (the plan step, or the Change Orders step
+## that refilled the slot). The card id is length-prefixed.
+static func slot_hash(step: String, seat: int, slot: int, card: String, salt: String) -> String:
+	return ("tob-slot-%d|%s|%d|%d|%d:%s|%s" % [PROTOCOL_VERSION, step, seat, slot, card.length(), card, salt]).sha256_text()
 
 
 ## 16 random bytes as 32 hex chars. Never touches game state or Match.rng.
@@ -277,15 +357,17 @@ static func new_salt() -> String:
 	return Crypto.new().generate_random_bytes(16).hex_encode()
 
 
-## Digest of every commit of a step ({seat: hash}): sent with each reveal so
-## clients notice if a peer showed different commits to different players.
-static func commits_digest(commits: Dictionary) -> String:
-	var seats: Array = commits.keys()
-	seats.sort()
-	var parts := PackedStringArray()
-	for s in seats:
-		parts.append("%d=%s" % [s, commits[s]])
-	return ("tob-commits|" + ",".join(parts)).sha256_text()
+## Digest of one commit message (its slot hashes, or answer + slot hash), as
+## listed in the `seen` field of seals and answer reveals: {"<seat>": digest}.
+## Receivers compare it with the commits they hold, so a peer that showed
+## different commits to different players is caught.
+static func seen_entry(commit_msg: Dictionary) -> String:
+	var sig := ""
+	if commit_msg.has("slots"):
+		sig = ",".join(PackedStringArray(commit_msg["slots"]))
+	else:
+		sig = "%s/%s" % [commit_msg.get("hash", ""), commit_msg.get("slot", "")]
+	return ("tob-seen|" + sig).sha256_text()
 
 
 # ---------------------------------------------------------------- logs
