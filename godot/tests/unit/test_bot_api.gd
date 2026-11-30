@@ -389,3 +389,107 @@ func test_random_buy_affordable_and_deterministic() -> bool:
 	for id in s.market_row:
 		check(int(s.db.get_card(id)["cost"]) > s.players[i].coin, "spent down: %s still affordable" % id)
 	return true
+
+
+## Mirror image of a card id: port <-> starboard in the name and the maneuver
+## code (bear_to_port__gp <-> bear_to_starboard__gs, hard_to_port__hp2_2 <->
+## hard_to_starboard__hs2_2). Symmetric cards map to themselves.
+static func _mirror_id(id: String) -> String:
+	if id == "":
+		return ""
+	var parts := id.split("__")
+	var name: String = parts[0]
+	if name.contains("starboard"):
+		name = name.replace("starboard", "port")
+	elif name.contains("port"):
+		name = name.replace("port", "starboard")
+	var code: String = parts[1]
+	var dup := ""
+	if code.ends_with("_2"):
+		code = code.trim_suffix("_2")
+		dup = "_2"
+	var swap := {"gp": "gs", "gs": "gp", "hp": "hs", "hs": "hp", "hp2": "hs2", "hs2": "hp2",
+		"sp": "ss", "ss": "sp", "wp": "ws", "ws": "wp"}
+	return name + "__" + str(swap.get(code, code)) + dup
+
+
+## M3 fix (balance report v0.27: Come About Port 36% vs Starboard 19%): on a
+## mirror-symmetric position (blank map, both ships on the north-south axis,
+## starter hands) a plan and its mirror image are equally good, so over many
+## bot seeds the bot must pick the "port-first" one and its mirror about
+## equally often. Before the fix, ties were broken by candidate list order
+## (hand order: port cards before starboard), and a small search picked the
+## port-first plan almost every time.
+func test_mirror_positions_no_port_bias() -> bool:
+	var setups := [
+		[Vector2i(0, 4), 0, Vector2i(0, -4), 3],    # far, bow to bow
+		[Vector2i(0, 1), 0, Vector2i(0, -1), 3],    # close, bow to bow
+		[Vector2i(0, 3), 0, Vector2i(0, -1), 0],    # chasing on the axis
+	]
+	var port := 0
+	var starboard := 0
+	for u in range(setups.size()):
+		var su: Array = setups[u]
+		for seed in range(1, 31):
+			var m = Match.create(2, "blank", 1)
+			m.place(0, su[0], su[1])
+			m.place(1, su[2], su[3])
+			m.start_turn()
+			var plan: Array = _quick(seed * 31 + u * 1009).plan(m, 0)
+			var mirror := []
+			for id in plan:
+				mirror.append(_mirror_id(id))
+			var a := "|".join(plan)
+			var b := "|".join(mirror)
+			if a < b:
+				port += 1     # sorts first: the port card comes first
+			elif a > b:
+				starboard += 1
+	var n := port + starboard
+	check(n >= 60, "enough asymmetric plans (%d)" % n)
+	# Binomial(90, 0.5) lands outside 35%-65% with p < 0.01; the old
+	# list-order tie-break gave about 70% port-first here.
+	check(port >= n * 0.35 and port <= n * 0.65,
+		"port-first %d vs starboard-first %d on mirror positions" % [port, starboard])
+	return true
+
+
+## The refine stage (Hard) returns a legal plan, leaves the match unchanged
+## and is deterministic for a seed.
+func test_refine_stage() -> bool:
+	var m = Match.create(2, "map1", 12)
+	check(_advance(m, 3, 12), "advanced")
+	var qp := QUICK.duplicate()
+	qp.merge({"refine": 3, "refine_samples": 2})
+	var before: Dictionary = m.to_dict()
+	var a: Array = HeuristicBot.new(qp, 4).plan(m, 0)
+	check_eq(m.to_dict(), before, "plan() with refine leaves the match unchanged")
+	check(_plan_is_from_hand(m, 0, a), "refined plan from own hand: %s" % str(a))
+	check_eq(HeuristicBot.new(qp, 4).plan(m, 0), a, "same seed, same refined plan")
+	var hp: Dictionary = HeuristicBot.params_for("hard")
+	check(int(hp["refine"]) >= 2 and int(hp["refine_samples"]) > 0, "Hard refines its leaders")
+	check_eq(int(HeuristicBot.params_for("normal")["refine"]), 0, "Normal does not")
+	return true
+
+
+## Equal scores are ordered by the bot's rng, never by list order, and the
+## same seed gives the same order (determinism).
+func test_ties_broken_by_rng() -> bool:
+	var scores := [1.0, 2.0, 2.0, 2.0, 2.0, 0.5]
+	var firsts := {}
+	for seed in range(1, 41):
+		var a: Array = HeuristicBot.new(QUICK, seed)._rank(scores)
+		check_eq(a, HeuristicBot.new(QUICK, seed)._rank(scores), "same seed, same order")
+		check(a[0] in [1, 2, 3, 4] and a[4] == 0 and a[5] == 5, "best first: %s" % str(a))
+		firsts[a[0]] = int(firsts.get(a[0], 0)) + 1
+		var k: int = HeuristicBot.new(QUICK, seed)._pick_best([3.0, 5.0, 5.0 + 1e-9])
+		check(k in [1, 2], "pick_best takes a top score")
+	check_eq(firsts.size(), 4, "every tied index comes first for some seed: %s" % str(firsts))
+	# Float sums in a different order (port cells before starboard) are a tie.
+	var x := 0.1 + 0.2 + 0.3
+	var y := 0.3 + 0.2 + 0.1
+	var picks := {}
+	for seed in range(1, 21):
+		picks[HeuristicBot.new(QUICK, seed)._pick_best([x, y])] = true
+	check_eq(picks.size(), 2, "near-equal sums are split by rng")
+	return true

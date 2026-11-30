@@ -16,7 +16,9 @@ extends RefCounted
 ## exact public holdings in a shuffled order, face-down plans hidden, market
 ## deck reshuffled), sample one plan per enemy from its hand, and score every
 ## kept candidate with c.clone().simulate_turn() against those same enemy
-## plans (common random numbers). Score = hull won/lost (sinks weighted
+## plans (common random numbers); with `refine` (Hard), the leaders get more
+## samples before the pick. Equal scores are split by the bot's rng, never by
+## list order (see _rank). Score = hull won/lost (sinks weighted
 ## heavily), coin earned, the value of market cards spent (one use each: they
 ## go to the market discard when played), market cards won or lost to
 ## Boarding Party steals, and a position term after the turn. Damage dealt
@@ -38,8 +40,11 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const Match = preload("res://scripts/core/match.gd")
 const PLANNING: int = Match.Phase.PLANNING
 const CATCH_UP_HULL: int = Match.CATCH_UP_HULL
-# Hull below this counts extra (half of full hull; v0.24 hull is 8).
+# Hull below this counts extra (half of full hull: 6 at rules v0.28's 12).
 const LOW_HULL: float = PlayerState.MAX_HULL * 0.5
+# A hull lead this big (or more) counts as a full lead in _aggression (was a
+# fixed 4 of 8 hull; scaled with the hull, 6 of 12 at rules v0.28).
+const FULL_LEAD: float = PlayerState.MAX_HULL * 0.5
 const WIN := 1000.0
 const TURN_LIMIT: int = Match.TURN_LIMIT
 
@@ -73,6 +78,9 @@ var _info: Dictionary = {}   # card id -> cached card facts (from m.db, read onl
 ## of a market card won (or lost) by a Boarding Party steal. max_hand_market:
 ## distinct market cards considered when planning (the rest pruned by a
 ## one-card preview), which bounds the candidate count as hands grow.
+## refine / refine_samples: after the first pass, the top `refine` plans get
+## `refine_samples` more samples (scaled by (2 / ships afloat) squared) and
+## the pick is made among them; 0 = off.
 ## buy: "" (value-based shop) or "random" (balance runs: uniform random
 ## affordable cards, stopping with chance buy_stop after each buy; see
 ## _shop_random).
@@ -88,15 +96,22 @@ static func params_for(k: String) -> Dictionary:
 		"pressure": 1.0, "lead_push": 1.0, "lead_keep": 0.5, "chase": 1.0,
 		"buy_base": 3.0, "buy_per_card": 0.3, "cycle": 1, "cycle_share": 0.3,
 		"multi_dmg": 1.0, "steal_weight": 0.35, "max_hand_market": 7,
-		"buy": "", "buy_stop": 0.25,
+		"refine": 0, "refine_samples": 0, "buy": "", "buy_stop": 0.25,
 	}
 	match k:
 		"easy":
 			p.merge({"samples": 2, "width": 10, "enemy_tries": 1, "noise": 2.0,
 				"choice_samples": 1, "shop_noise": 2.5, "max_sims": 40, "max_hand_market": 5}, true)
 		"hard":
-			p.merge({"samples": 12, "width": 90, "enemy_tries": 10, "noise": 0.0, "aim": 1.0,
-				"choice_samples": 8, "max_sims": 900, "max_hand_market": 8}, true)
+			# M3 v0.28: was samples 12, width 90, max_sims 900 (10 x 90 in 2p,
+			# 3 x 90 in 6p), which spread few samples over many plans, so the
+			# pick was mostly the luckiest noisy score and Hard showed no clear
+			# edge over Normal. Now a first pass (6 x 80 in 2p; 3 x 53 in 6p)
+			# and 30 more samples (3 in 6p) on the 10 leaders: 780 sims in 2p,
+			# 189 in 6p (was 900 and 270); faster than before in 6p.
+			p.merge({"samples": 6, "width": 80, "enemy_tries": 10, "noise": 0.0, "aim": 1.0,
+				"choice_samples": 8, "max_sims": 480, "max_hand_market": 8,
+				"refine": 10, "refine_samples": 30}, true)
 	return p
 
 
@@ -121,10 +136,10 @@ func plan(m, i: int) -> Array:
 	var ctx := _context(m, i)
 	var cands := _candidates(_plan_hand(base, i, hand, ctx))
 	# Stage 1: cheap solo prefilter.
-	var pre := []
+	var solo := []
 	var where := [{}, {}, {}]
 	for k in range(cands.size()):
-		pre.append([_solo_score(base, i, cands[k], ctx, true, where), k])
+		solo.append(_solo_score(base, i, cands[k], ctx, true, where))
 	if float(params["aim"]) > 0.0:
 		for t in range(3):
 			var tot := 0.0
@@ -133,7 +148,9 @@ func plan(m, i: int) -> Array:
 			for cell in where[t]:
 				where[t][cell] = where[t][cell] / max(1.0, tot)
 		ctx["aim_cells"] = where
-	pre.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
+	# Best first; equal scores in an rng order (see _rank), so the width cut
+	# below never keeps a port plan and drops its starboard mirror by list order.
+	var order := _rank(solo)
 	var alive: int = m.alive_players().size()
 	var samples: int = max(1, int(params["samples"]))
 	var width: int = mini(int(params["width"]), cands.size())
@@ -148,16 +165,59 @@ func plan(m, i: int) -> Array:
 		samples = clampi(max_sims / maxi(1, width), floor_s, samples)
 		width = clampi(max_sims / samples, mini(4, width), width)
 	var kept := []
+	var kept_solo := []
 	for k in range(width):
-		kept.append(cands[pre[k][1]])
+		kept.append(cands[order[k]])
+		kept_solo.append(solo[order[k]])
 	if kept.size() == 1:
 		return kept[0]
-	# Stage 2: simulate against sampled enemy plans.
+	# Stage 2: simulate every kept plan against `samples` sampled enemy plans
+	# (the same enemy plans for every candidate: common random numbers).
 	var totals := []
 	totals.resize(kept.size())
 	totals.fill(0.0)
-	for s in range(samples):
-		var c = base if s == 0 else m.clone_for(i, rng)
+	var every: Array = range(kept.size())
+	_simulate(m, base, i, ctx, kept, every, samples, totals, true)
+	var scores := _plan_scores(kept, kept_solo, totals, samples, ctx)
+	# Stage 3 (refine > 0): the top `refine` plans get `refine_samples` more
+	# samples and the pick is made among them only. With one sample budget a
+	# wider search mostly picks the luckiest noisy score (the max of more noisy
+	# estimates); spending the extra samples on the leaders makes the final
+	# comparison sharper instead.
+	var refine: int = mini(int(params.get("refine", 0)), kept.size())
+	var extra: int = int(params.get("refine_samples", 0))
+	if alive > 2:
+		# Every refine sample also re-samples each enemy's plan (enemy_tries
+		# solo previews per enemy), so its cost grows with the table on top of
+		# the simulations: scale by (2 / ships afloat) squared (6p: 1/9).
+		extra = int(extra * pow(2.0 / alive, 2.0))
+	if refine >= 2 and extra > 0:
+		var top: Array = _rank(scores).slice(0, refine)
+		_simulate(m, base, i, ctx, kept, top, extra, totals, false)
+		var sub := []
+		var sub_solo := []
+		var sub_tot := []
+		for k in top:
+			sub.append(kept[k])
+			sub_solo.append(kept_solo[k])
+			sub_tot.append(totals[k])
+		kept = sub
+		scores = _plan_scores(sub, sub_solo, sub_tot, samples + extra, ctx)
+	var noise: float = float(params["noise"])
+	if noise > 0.0:
+		for k in range(scores.size()):
+			scores[k] += rng.randfn(0.0, noise)
+	return kept[_pick_best(scores)]
+
+
+## Add `n` samples of simulated outcomes for the plans kept[k], k in `idx`,
+## to totals[k]. Each sample is one determinization (clone_for) with one
+## sampled plan per enemy, shared by every plan scored in it. `first`: the
+## first sample reuses `base`.
+func _simulate(m, base, i: int, ctx: Dictionary, kept: Array, idx: Array, n: int,
+		totals: Array, first: bool) -> void:
+	for s in range(n):
+		var c = base if (first and s == 0) else m.clone_for(i, rng)
 		ctx["held"] = _held_values(c)
 		var plans := []
 		for p in c.players:
@@ -165,7 +225,7 @@ func plan(m, i: int) -> Array:
 				plans.append([])
 			else:
 				plans.append(_sample_enemy_plan(c, p.index, ctx))
-		for k in range(kept.size()):
+		for k in idx:
 			plans[i] = kept[k]
 			var d = c.clone()
 			var r: Dictionary = d.simulate_turn(plans)
@@ -173,18 +233,56 @@ func plan(m, i: int) -> Array:
 				totals[k] += -WIN
 				continue
 			totals[k] += _eval(d, i, r["hull_before"], ctx)
-	var best := 0
-	var best_s := -INF
-	var noise: float = float(params["noise"])
+
+
+## Final score per kept plan: mean simulated value, less the market cards
+## spent, plus a small pull toward the solo favourite.
+func _plan_scores(kept: Array, kept_solo: Array, totals: Array, n: int, ctx: Dictionary) -> Array:
+	var out := []
 	for k in range(kept.size()):
-		var sc: float = totals[k] / samples - _spend_cost(kept[k], ctx)
-		sc += 0.05 * pre[k][0]   # tie-break toward the solo favourite
-		if noise > 0.0:
-			sc += rng.randfn(0.0, noise)
-		if sc > best_s:
-			best_s = sc
-			best = k
-	return kept[best]
+		out.append(totals[k] / maxi(1, n) - _spend_cost(kept[k], ctx) + 0.05 * float(kept_solo[k]))
+	return out
+
+
+## Scores closer than this are equal. Float sums taken in a different order
+## (port arc cells before starboard ones, say) must not decide between
+## mirror-image plans.
+const TIE_EPS := 1e-6
+
+## Indices of `scores`, best first. Equal scores (within TIE_EPS) come in an
+## order drawn from this bot's rng, never in list order: candidates are built
+## in hand order, where port cards come before their starboard mirrors, so a
+## list-order tie-break made the bot favour port turns: about 63% port-first
+## plans on mirror-symmetric positions, 50% now. (The v0.27 report's Come
+## About Port 36% vs Starboard 19% on map1 is mostly the fixed auto-placed
+## start, not this; see test_mirror_positions_no_port_bias.)
+func _rank(scores: Array) -> Array:
+	var keyed := []
+	for k in range(scores.size()):
+		var v: float = float(scores[k])
+		if not is_inf(v):
+			v = snappedf(v, TIE_EPS)
+		keyed.append([v, rng.randi(), k])
+	keyed.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0]
+		and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
+	var out := []
+	for e in keyed:
+		out.append(e[2])
+	return out
+
+
+## Index of the best score; a tie (within TIE_EPS) is broken by this bot's rng.
+func _pick_best(scores: Array) -> int:
+	var best := -INF
+	for v in scores:
+		best = maxf(best, float(v))
+	var ties := []
+	for k in range(scores.size()):
+		if float(scores[k]) >= best - TIE_EPS:
+			ties.append(k)
+	if ties.size() <= 1:
+		return ties[0] if ties.size() == 1 else 0
+	return ties[rng.randi_range(0, ties.size() - 1)]
 
 
 func _first_three(hand: Array) -> Array:
@@ -218,10 +316,10 @@ func _plan_hand(base, i: int, hand: Array, ctx: Dictionary) -> Array:
 			var p := ["", "", ""]
 			p[slot] = market[k]
 			best = maxf(best, _solo_score(base, i, p, ctx, true))
-		scored.append([best, k])
-	scored.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
+		scored.append(best)
+	var order := _rank(scored)   # ties in rng order, not hand order
 	for k in range(cap):
-		var id: String = market[scored[k][1]]
+		var id: String = market[order[k]]
 		for x in hand:
 			if x == id:
 				keep.append(x)
@@ -320,7 +418,7 @@ func _aggression(m, i: int, ctx: Dictionary) -> void:
 			dmg_w *= 1.0 + float(params["chase"]) * near
 			self_w *= 1.0 - 0.3 * minf(1.0, float(params["chase"])) * near
 	elif lead > 0:
-		var l := minf(4.0, float(lead)) / 4.0
+		var l := minf(FULL_LEAD, float(lead)) / FULL_LEAD
 		dmg_w *= 1.0 + float(params["lead_push"]) * l
 		self_w *= 1.0 - 0.3 * minf(1.0, float(params["lead_push"])) * l
 	ctx["dmg_w"] = dmg_w
@@ -600,9 +698,16 @@ func _sample_enemy_plan(c, j: int, ctx: Dictionary) -> Array:
 ## Rules v0.26: a market card is used once (played -> market discard) and is
 ## always in hand until then, so the value is that of one well-timed use.
 const CARD_VALUE := {
-	"heavy_broadside": 8.0, "crossing_the_t": 7.5, "raking_pass": 5.5, "chain_shot": 3.5,
-	"boarding_party": 3.0, "ramming_speed": 4.5, "hard_to_port": 1.5,
-	"hard_to_starboard": 1.5, "slingshot": 2.0, "head_of_steam": 2.0, "evasive_zigzag": 3.0,
+	# Rules v0.28: Heavy Broadside 3 damage each side, cost 4 (was 4, cost 3,
+	# valued 8.0). At 3 it lands about where Crossing the T and Heavy Gun do
+	# per play (v0.27 report: 1.92 per play at 4 damage, x3/4 = 1.44), with no
+	# coin and a Hold maneuver.
+	"heavy_broadside": 6.5, "crossing_the_t": 7.5, "raking_pass": 5.5, "chain_shot": 3.5,
+	"boarding_party": 3.0, "ramming_speed": 4.5,
+	# Rules v0.28: Hard to Port / Starboard earn 1 coin (were 0). The table is
+	# the maneuver's worth; _card_value adds 0.4 per coin, so they now count
+	# 1.9 (was 1.5), level with Sweeping Turn (same cost, also 1 coin).
+	"hard_to_port": 1.5, "hard_to_starboard": 1.5, "slingshot": 2.0, "head_of_steam": 2.0, "evasive_zigzag": 3.0,
 	"wheel_over": 2.0, "sweeping_turn": 1.5,
 	"lay_mines": 3.0, "smoke_screen": 3.5, "change_orders": 2.0, "feint": 2.5,
 	# v0.24 Gunnery cards.
@@ -832,15 +937,15 @@ func _best_option(m, i: int, opts: Array) -> int:
 				continue
 			_finish_turn(d)
 			totals[k] += _eval(d, i, hull_before, ctx)
-	var best := 0
 	for k in range(opts.size()):
 		var sc: float = totals[k] / samples
 		if float(params["noise"]) > 0.0:
 			sc += rng.randfn(0.0, float(params["noise"]))
 		totals[k] = sc
-		if sc > totals[best] + 0.0001 and k != best:
-			best = k
-	return best
+	# Declining wins unless an option beats it; equal options (a port and a
+	# starboard card, say) are split by rng, not by list order.
+	var k := _pick_best(totals)
+	return k if totals[k] > totals[0] + 0.0001 else 0
 
 
 ## Resolve the rest of the turn on a scratch clone, declining every open choice.
@@ -860,8 +965,8 @@ func place(m, i: int) -> Array:
 	if cells.is_empty():
 		return []
 	var board = m.board
-	var best := []
-	var best_s := -INF
+	var opts := []
+	var scores := []
 	for cell in cells:
 		for f in range(6):
 			var s := 0.0
@@ -879,7 +984,8 @@ func place(m, i: int) -> Array:
 			s -= 0.3 * float(Hex.distance(cell))     # start a bit inward
 			if float(params["noise"]) > 0.0:
 				s += rng.randfn(0.0, float(params["noise"]) * 0.5)
-			if s > best_s:
-				best_s = s
-				best = [cell, f]
-	return best
+			opts.append([cell, f])
+			scores.append(s)
+	# A cell on the line to the centre can face two ways equally well (one
+	# turned to port, one to starboard): split such ties by rng.
+	return opts[_pick_best(scores)]
