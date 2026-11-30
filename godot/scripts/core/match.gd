@@ -12,6 +12,10 @@ extends RefCounted
 ##   -> while is_choosing(): answer_choice() for each pending_choices() entry,
 ##      then resolve_turn() again to continue the turn
 ##   -> market: buy()/finish_shopping() in shopping_order() -> end_turn()
+## Online (rules v0.29) a turn can instead be sealed and resolved slot by slot:
+##   seal_plan() -> resolve_turn() -> per tick reveal_slot() / disclose_steal()
+##   then resolve_turn() (see "sealed turns" below). remove_player() kicks a
+##   player (their Flagship sinks) at any time.
 ## Every successful input is appended to `actions` (a JSON-safe log; see
 ## "Action log" below). Match.from_actions(log) rebuilds the match from it,
 ## and to_dict() is a JSON-safe snapshot of the whole state.
@@ -24,12 +28,16 @@ const PlayerState = preload("res://scripts/core/player_state.gd")
 const TickResolver = preload("res://scripts/core/tick_resolver.gd")
 
 const MARKET_ROW_SIZE := 5
-const LOG_VERSION := 5           # format and rules of the `actions` log (see "Action log"); 5 = rules v0.28 (hull 12, catch-up at 6, Heavy Broadside 3, Hard to Port/Starboard 1 coin)
+const LOG_VERSION := 6           # format and rules of the `actions` log (see "Action log"); 6 = rules v0.29 (sealed slot-by-slot turns, remove_player, one rng draw per boarder)
 const MAX_JSON_INT := 9007199254740992  # 2^53: larger ints don't survive a JSON round trip
 const TURN_LIMIT := 15  # optional rule; see docs/RULES.md "Victory"
 const CATCH_UP_HULL := 6  # +1 coin at income while hull <= this (rules "Income"; v0.28, was 4)
 
-enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT }
+enum Phase { PLANNING, RESOLVED, MARKET, GAME_OVER, CHOOSING, PLACEMENT, REVEALING }
+
+## A plan slot that holds a face-down card this match does not know yet
+## (sealed turns, see seal_plan()). Never a card id.
+const SEALED := "?"
 
 ## Action types that open a player choice after the Act step of their tick.
 ## Rules v0.27: only Change Orders ("replan"); Spy and Scrap were cut.
@@ -69,6 +77,13 @@ var _shopping_done: Dictionary = {}
 var _next_tick: int = 0          # tick to resolve next when a paused turn resumes
 var _choices: Dictionary = {}    # player index -> open choice (see _make_choice)
 var _placed: Array = []          # player indices that placed, in placement order (manual placement)
+# Sealed (slot-by-slot) turns, see seal_plan(). All reset by start_turn() / end_turn().
+var _stepwise := false           # this turn resolves slot by slot (some living plan held SEALED)
+var _seal_ticks: Dictionary = {} # player -> [per slot: -1 sealed while planning, t = filled by Change Orders after tick t]
+var _turn_gains: Array = []      # [player, card, tick]: cards gained by Boarding Party this turn
+var _disclosed: Dictionary = {}  # victim -> cards it disclosed for the tick about to resolve
+var _steal_claims: Array = []    # disclosed steals waiting to be checked against later reveals
+var _steal_probe = null          # dry-run bookkeeping (only ever set on a scratch clone)
 
 
 ## Create a match. player_count 2..6, map "blank" | "map1" | "map2" | "map3".
@@ -94,6 +109,7 @@ func setup(player_count: int, map: String, match_seed: int, card_db = null,
 	_choices.clear()
 	_shopping_done.clear()
 	_next_tick = 0
+	_reset_sealed()
 	replayable = true
 	actions = []
 	use_turn_limit = false  # actions is empty here, so this is never refused
@@ -180,14 +196,27 @@ func placement_order() -> Array:
 	return range(players.size())
 
 
-## Whose turn it is to place, or -1 when not in the placement phase.
+## Whose turn it is to place, or -1 when not in the placement phase. A
+## removed player (remove_player()) who has not placed yet is skipped.
 func current_placer() -> int:
 	if phase != Phase.PLACEMENT:
 		return -1
-	var order := placement_order()
-	if _placed.size() >= order.size():
-		return -1
-	return order[_placed.size()]
+	for i in placement_order():
+		if players[i].alive and not (i in _placed):
+			return i
+	return -1
+
+
+## Placement ends once every living player has placed: the last living
+## player who placed gets the First Buyer token and planning starts.
+func _finish_placement_if_done() -> void:
+	if phase != Phase.PLACEMENT or current_placer() >= 0:
+		return
+	for k in range(_placed.size() - 1, -1, -1):
+		if players[_placed[k]].alive:
+			first_buyer = _placed[k]
+			break
+	phase = Phase.PLANNING
 
 
 ## Legal hexes for player i's Flagship: their home edge minus islands and
@@ -198,7 +227,7 @@ func placement_cells(player_index: int) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if phase != Phase.PLACEMENT or player_index < 0 or player_index >= players.size():
 		return out
-	if player_index in _placed:
+	if player_index in _placed or not players[player_index].alive:
 		return out
 	for c in board.home_cells[players[player_index].color]:
 		if board.is_island(c) or _placed_ship_at(c) >= 0:
@@ -224,9 +253,7 @@ func place_ship(player_index, pos, facing) -> String:
 	_placed.append(i)
 	history.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
 	actions.append({"type": "place", "player": i, "pos": [c.x, c.y], "facing": f})
-	if _placed.size() == players.size():
-		first_buyer = i
-		phase = Phase.PLANNING
+	_finish_placement_if_done()
 	return ""
 
 
@@ -278,7 +305,7 @@ func _is_whole(v) -> bool:
 
 func _placed_ship_at(c: Vector2i) -> int:
 	for j in _placed:
-		if players[j].pos == c:
+		if players[j].alive and players[j].pos == c:
 			return j
 	return -1
 
@@ -305,6 +332,7 @@ func start_turn() -> void:
 	turn += 1
 	for p in alive_players():
 		p.reset_turn_state()
+	_reset_sealed()
 	phase = Phase.PLANNING
 	actions.append({"type": "start_turn", "turn": turn})
 
@@ -312,6 +340,8 @@ func start_turn() -> void:
 func _start_turn_error() -> String:
 	if phase == Phase.CHOOSING:
 		return "choices are still pending; answer them and call resolve_turn()"
+	if phase == Phase.REVEALING:
+		return "the turn is resolving slot by slot; reveal_slot() and resolve_turn()"
 	if phase == Phase.PLACEMENT:
 		return "Flagships are still being placed; see place_ship()"
 	if phase == Phase.GAME_OVER:
@@ -339,7 +369,7 @@ func plan_error(player_index: int, plan: Array) -> String:
 	if player_index < 0 or player_index >= players.size():
 		return "No such player"
 	var p = players[player_index]
-	if phase == Phase.CHOOSING:
+	if phase == Phase.CHOOSING or phase == Phase.REVEALING:
 		return "The turn is resolving"
 	if phase == Phase.PLACEMENT:
 		return "Flagships are still being placed"
@@ -361,6 +391,308 @@ func plan_error(player_index: int, plan: Array) -> String:
 	return ""
 
 
+# ---------------------------------------------------------------- sealed turns
+#
+# Online play reveals plans slot by slot (rules v0.29, docs/ARCHITECTURE.md
+# "Sealed turns"): a player seals which slots hold a card (public) without
+# naming the cards; before each tick the card in that tick's slot is revealed.
+#   start_turn() -> seal_plan(i, [bool, bool, bool]) for each player
+#   -> resolve_turn()        (phase REVEALING, next_tick 0)
+#   -> per tick: reveal_slot(i, card) for every reveal_needed() player,
+#      disclose_steal(v, cards) for every steals_needed() victim,
+#      resolve_turn()        (resolves that tick; may pause for choices)
+# The whole-plan path (submit_plan() + resolve_turn()) is unchanged. A turn is
+# sealed ("stepwise") when some living plan holds a SEALED slot when it starts
+# resolving; then every tick waits for its reveals and every Change Orders
+# answer names only the slot ({"slot": s}): its card is revealed at tick s.
+
+## Seal player i's plan: filled[s] is true when slot s holds a face-down card
+## (public, like face-down cards on a table), false for a drift. The cards are
+## named later, one tick at a time, by reveal_slot(). Replaces any earlier
+## plan or seal of this player this turn. Returns "" or an error.
+func seal_plan(player_index: int, filled: Array) -> String:
+	var err := seal_error(player_index, filled)
+	if err != "":
+		return err
+	var p = players[player_index]
+	for s in range(PlayerState.TICKS):
+		p.plan[s] = SEALED if filled[s] else ""
+	_seal_ticks[player_index] = [-1, -1, -1]
+	actions.append({"type": "seal", "turn": turn, "player": player_index, "filled": filled.duplicate()})
+	return ""
+
+
+## "" if seal_plan(player_index, filled) would succeed now, else its error.
+## No side effects, nothing logged.
+func seal_error(player_index: int, filled) -> String:
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
+	if phase != Phase.PLANNING:
+		return "Not the planning phase"
+	var p = players[player_index]
+	if not p.alive:
+		return "Player is sunk"
+	if typeof(filled) != TYPE_ARRAY or filled.size() != PlayerState.TICKS:
+		return "Seal needs exactly 3 slots"
+	var n := 0
+	for f in filled:
+		if typeof(f) != TYPE_BOOL:
+			return "Sealed slots must be true or false"
+		if f:
+			n += 1
+	if n > p.hand.size():
+		return "Only %d cards in hand" % p.hand.size()
+	return ""
+
+
+## The tick (0..2) the paused turn resolves next: while REVEALING the tick
+## waiting for its reveals, while CHOOSING the tick after the choices; else 0.
+func next_tick() -> int:
+	return _next_tick if (phase == Phase.REVEALING or phase == Phase.CHOOSING) else 0
+
+
+## Players who must still reveal their card for the tick about to resolve
+## (sorted), while REVEALING; [] otherwise.
+func reveal_needed() -> Array:
+	if phase != Phase.REVEALING:
+		return []
+	return _unrevealed(_next_tick)
+
+
+func _unrevealed(t: int) -> Array:
+	var out := []
+	for p in alive_players():
+		if p.plan[t] == SEALED:
+			out.append(p.index)
+	return out
+
+
+## Reveal player i's card for the tick about to resolve (`next_tick`) in a
+## sealed turn. card must be in i's hand now (so a card already played this
+## turn is refused) and must not have been gained (Boarding Party) after the
+## slot was sealed. Returns "" or an error. Once every reveal (and steal
+## disclosure) for the tick is in, resolve_turn() resolves it.
+func reveal_slot(player_index: int, card) -> String:
+	var err := reveal_error(player_index, card)
+	if err != "":
+		return err
+	var t := _next_tick
+	players[player_index].plan[t] = card
+	for cl in _steal_claims:
+		if cl["open"] and cl["victim"] == player_index and t in cl["pending"]:
+			cl["mat"].append(card)
+			cl["pending"].erase(t)
+			if cl["pending"].is_empty():
+				cl["open"] = false  # reveal_error() checked it: the disclosure held
+	actions.append({"type": "reveal_slot", "turn": turn, "tick": t, "player": player_index, "card": card})
+	return ""
+
+
+## "" if reveal_slot(player_index, card) would succeed now, else its error.
+## Also refuses a reveal that contradicts a steal disclosure this player made
+## (see disclose_steal()). No side effects, nothing logged.
+func reveal_error(player_index: int, card) -> String:
+	if phase != Phase.REVEALING:
+		return "Not waiting for reveals"
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
+	var p = players[player_index]
+	if not p.alive:
+		return "Player is sunk"
+	var t := _next_tick
+	if p.plan[t] != SEALED:
+		return "Slot %d is not sealed (a drift, a known card or already revealed)" % t
+	if typeof(card) != TYPE_STRING or card == "" or card == SEALED or not db.has_card(card):
+		return "Reveal a card id"
+	if not (card in p.hand):
+		return "Card %s is not in hand (already played this turn, or not owned)" % card
+	var committed: int = _seal_ticks.get(player_index, [-1, -1, -1])[t]
+	for g in _turn_gains:
+		if g[0] == player_index and g[1] == card and int(g[2]) > committed:
+			return "Card %s was gained after slot %d was sealed" % [card, t]
+	for cl in _steal_claims:
+		if cl["open"] and cl["victim"] == player_index and t in cl["pending"] and cl["pending"].size() == 1:
+			var cand: Array = cl["candidates"].duplicate()
+			for x in cl["mat"] + [card]:
+				cand.erase(x)
+			if TickResolver.pick_steals(cand, cl["draws"]) != cl["cards"]:
+				return "Card %s contradicts the steal disclosure of tick %d" % [card, cl["tick"]]
+	return ""
+
+
+## Victims that must still disclose a Boarding Party steal before the tick
+## about to resolve can resolve (sorted), while REVEALING and once every
+## reveal of that tick is in; [] otherwise. A victim must disclose when it is
+## boarded by a steal card, holds a market card that could be taken, and has
+## a sealed later slot (so nobody else knows which cards are on its mat).
+func steals_needed() -> Array:
+	if phase != Phase.REVEALING or not _unrevealed(_next_tick).is_empty():
+		return []
+	var out: Array = _disclosures_needed(_next_tick).keys()
+	out.sort()
+	return out
+
+
+## What victim i must disclose (pure): the cards its boarders take this tick,
+## in pick order, worked out from i's own full plan (`plan`: 3 Strings, the
+## cards behind its sealed slots; other slots are ignored). [] when no
+## disclosure is needed from i (or nothing can be taken). Only i knows `plan`,
+## so only i's client can call this usefully; feed the result to
+## disclose_steal(i, cards).
+func steal_disclosure(player_index: int, plan: Array) -> Array:
+	if not (player_index in steals_needed()) or plan.size() != PlayerState.TICKS:
+		return []
+	for id in plan:
+		if typeof(id) != TYPE_STRING:
+			return []
+	var probe := _steal_dry_run(_next_tick, player_index, plan)
+	return probe["picks"].get(player_index, []).duplicate()
+
+
+## Disclose which market cards victim i's boarders take this tick (in pick
+## order: the boarders in TickResolver.boarding_order()). Public; checked
+## against i's later reveals (a lie is refused there). Returns "" or an error.
+func disclose_steal(player_index: int, cards) -> String:
+	var err := disclose_error(player_index, cards)
+	if err != "":
+		return err
+	_disclosed[player_index] = cards.duplicate()
+	actions.append({"type": "disclose", "turn": turn, "tick": _next_tick, "player": player_index,
+		"cards": cards.duplicate()})
+	return ""
+
+
+## "" if disclose_steal(player_index, cards) would succeed now, else its
+## error. Checks what can be checked before the later reveals: distinct
+## market cards of i's hand that could be taken (not starters, not known to be
+## on the mat), and a count that fits the number of boarders and of sealed
+## later slots. No side effects, nothing logged.
+func disclose_error(player_index: int, cards) -> String:
+	if phase != Phase.REVEALING:
+		return "Not waiting for reveals"
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
+	if not _unrevealed(_next_tick).is_empty():
+		return "Tick %d is not fully revealed yet" % _next_tick
+	if _disclosed.has(player_index):
+		return "Steal already disclosed"
+	var need := _disclosures_needed(_next_tick)
+	if not need.has(player_index):
+		return "No steal disclosure is needed from this player"
+	if typeof(cards) != TYPE_ARRAY:
+		return "Cards must be an Array"
+	var p = players[player_index]
+	var t := _next_tick
+	var cand := TickResolver.stealable_cards(self, p, t)
+	var f := 0
+	for s in range(t + 1, PlayerState.TICKS):
+		if p.plan[s] == SEALED:
+			f += 1
+	var b: int = need[player_index]
+	var seen := {}
+	for id in cards:
+		if typeof(id) != TYPE_STRING or not (id in cand):
+			return "Card %s can't be taken from this hand" % str(id)
+		if seen.has(id):
+			return "Card %s is listed twice" % id
+		seen[id] = true
+	if cards.size() > mini(b, cand.size()) or cards.size() < mini(b, maxi(0, cand.size() - f)):
+		return "Wrong number of cards taken"
+	return ""
+
+
+## Victims (-> number of boarders) that must disclose before tick t, not yet
+## disclosed. {} unless some living player still has a sealed slot after t.
+func _disclosures_needed(t: int) -> Dictionary:
+	var any := false
+	for p in alive_players():
+		for s in range(t + 1, PlayerState.TICKS):
+			if p.plan[s] == SEALED:
+				any = true
+	if not any:
+		return {}
+	var out := {}
+	var unc: Dictionary = _steal_dry_run(t)["uncertain"]
+	for v in unc:
+		if not _disclosed.has(v):
+			out[v] = unc[v]
+	return out
+
+
+## Resolve tick t on a scratch clone to find the Boarding Party steals:
+## returns {"uncertain": {victim: boarders}, "picks": {victim: cards}}.
+## fill_player's sealed later slots are first filled from fill_plan (for
+## steal_disclosure()). Never changes this match or its rng.
+func _steal_dry_run(t: int, fill_player: int = -1, fill_plan: Array = []) -> Dictionary:
+	var c = clone(false)
+	if fill_player >= 0:
+		var cp = c.players[fill_player]
+		for s in range(t + 1, PlayerState.TICKS):
+			if cp.plan[s] == SEALED:
+				cp.plan[s] = fill_plan[s]
+	c._steal_probe = {"uncertain": {}, "picks": {}}
+	TickResolver.resolve_tick(c, t)
+	return c._steal_probe
+
+
+## True when nobody but victim v can know which market cards it could lose
+## this tick: it holds a candidate and has a sealed later slot.
+func _steal_uncertain(v: int, tick: int) -> bool:
+	var p = players[v]
+	var sealed_later := false
+	for s in range(tick + 1, PlayerState.TICKS):
+		if p.plan[s] == SEALED:
+			sealed_later = true
+	return sealed_later and not TickResolver.stealable_cards(self, p, tick).is_empty()
+
+
+## Called by TickResolver._apply_steals(): the cards victim v's boarders take
+## (in boarding order), given one rng draw per boarder. Computed from the hand
+## when its mat is known; otherwise the victim's disclosure, recorded so its
+## later reveals can check it.
+func _steal_cards(v: int, tick: int, draws: Array) -> Array:
+	var p = players[v]
+	var cand := TickResolver.stealable_cards(self, p, tick)
+	if _steal_probe != null:
+		if _steal_uncertain(v, tick):
+			_steal_probe["uncertain"][v] = draws.size()
+			return []
+		var picks := TickResolver.pick_steals(cand, draws)
+		_steal_probe["picks"][v] = picks.duplicate()
+		return picks
+	if not _steal_uncertain(v, tick):
+		return TickResolver.pick_steals(cand, draws)
+	var cards: Array = _disclosed.get(v, []).duplicate()
+	var pending := []
+	for s in range(tick + 1, PlayerState.TICKS):
+		if p.plan[s] == SEALED:
+			pending.append(s)
+	_steal_claims.append({"tick": tick, "victim": v, "candidates": cand, "draws": draws.duplicate(),
+		"cards": cards.duplicate(), "pending": pending, "mat": [], "open": true})
+	return cards
+
+
+## True when tick t can resolve now: every living player's slot t is known
+## and every needed steal disclosure is in. Always true in whole-plan turns.
+func _tick_ready(t: int) -> bool:
+	return _unrevealed(t).is_empty() and _disclosures_needed(t).is_empty()
+
+
+func _any_sealed() -> bool:
+	for p in alive_players():
+		if SEALED in p.plan:
+			return true
+	return false
+
+
+func _reset_sealed() -> void:
+	_stepwise = false
+	_seal_ticks = {}
+	_turn_gains = []
+	_disclosed = {}
+	_steal_claims = []
+
+
 func all_plans_submitted() -> bool:
 	# A plan of three drifts is legal, so "submitted" is tracked by the caller
 	# (UI/netcode). This helper exists for symmetry and future lock-in state.
@@ -375,11 +707,20 @@ func all_plans_submitted() -> bool:
 ## Answer every pending choice with answer_choice(), then call resolve_turn()
 ## again: it applies all answers together and continues with the next tick.
 ## While some choice is unanswered, calling it returns [] and changes nothing.
+##
+## Sealed turns (seal_plan()): resolving goes one tick at a time. Before tick
+## t, every living player's slot t must be known (reveal_slot()) and every
+## needed steal disclosure in (disclose_steal()); until then the match waits
+## in Phase.REVEALING with next_tick = t, and calling resolve_turn() returns
+## [] and changes nothing (like a choice pause). The first call (from
+## PLANNING) only moves to REVEALING if tick 0 is not ready yet.
 func resolve_turn() -> Array:
 	var events: Array = []
 	var first_tick := 0
 	if phase == Phase.CHOOSING and not pending_choices().is_empty():
 		return events  # waiting for answers: not an error, nothing changes
+	if phase == Phase.REVEALING and not _tick_ready(_next_tick):
+		return events  # waiting for reveals: not an error, nothing changes
 	var err := _resolve_error()
 	if err != "":
 		push_error("resolve_turn(): " + err)
@@ -388,9 +729,22 @@ func resolve_turn() -> Array:
 	if phase == Phase.CHOOSING:
 		_apply_choices(events)
 		first_tick = _next_tick
+	elif phase == Phase.REVEALING:
+		first_tick = _next_tick
+	else:
+		_stepwise = _any_sealed()
 	for t in range(first_tick, PlayerState.TICKS):
+		if not _tick_ready(t):
+			_next_tick = t
+			phase = Phase.REVEALING
+			return events
 		var live_before := alive_players()
 		var tick_events: Array = TickResolver.resolve_tick(self, t)
+		_disclosed.clear()
+		if _stepwise:
+			for e in tick_events:
+				if e["type"] == "steal":
+					_turn_gains.append([e["player"], e["card"], t])
 		events.append_array(tick_events)
 		history.append_array(tick_events)
 		_after_tick(live_before, t)
@@ -401,6 +755,7 @@ func resolve_turn() -> Array:
 			phase = Phase.CHOOSING
 			return events
 	phase = Phase.MARKET if phase != Phase.GAME_OVER else Phase.GAME_OVER
+	_next_tick = 0  # the turn is resolved; both paths end here the same way
 	if phase == Phase.MARKET:
 		_compute_income()
 		_shopping_done.clear()
@@ -415,6 +770,9 @@ func _resolve_error() -> String:
 		Phase.CHOOSING:
 			if not pending_choices().is_empty():
 				return "choices are still pending"
+		Phase.REVEALING:
+			if not _tick_ready(_next_tick):
+				return "waiting for reveals or steal disclosures of tick %d" % _next_tick
 		Phase.MARKET:
 			return "the turn is already resolved (market phase); call end_turn()"
 		Phase.GAME_OVER:
@@ -558,12 +916,28 @@ func plan_after_answer(player_index: int, answer: Dictionary) -> Array:
 ## The plan change of a choice answer `a` (normalised, as stored in the
 ## choice), applied to `plan` in place. Shared by _apply_choices() and
 ## plan_after_answer().
+## A sealed answer ({"slot": s}, sealed turns) leaves SEALED in the slot: its
+## card is revealed at tick s.
 static func _apply_answer_to_plan(plan: Array, kind: String, a: Dictionary) -> void:
 	if kind == "replan" and a.has("slot"):
-		plan[a["slot"]] = a["card"]
+		plan[a["slot"]] = a.get("card", SEALED)
 
 
 func _answer_replan(c: Dictionary, answer: Dictionary) -> String:
+	if c.get("sealed", false):
+		# Sealed turn: name only the slot; the new card stays face down
+		# until reveal_slot() at that tick.
+		if answer.has("card"):
+			return "Sealed turn: answer {\"slot\": s} only; the card is revealed at its tick"
+		var serr := _check_keys(answer, ["slot"])
+		if serr != "":
+			return serr
+		if not answer.is_empty():
+			if not _is_whole(answer["slot"]) or not (_to_int(answer["slot"]) in c["slots"]):
+				return "Can only re-plan a later slot"
+			c["answer"] = {"slot": _to_int(answer["slot"])}
+		c["answered"] = true
+		return ""
 	var err := _check_keys(answer, ["slot", "card"])
 	if err != "":
 		return err
@@ -626,6 +1000,19 @@ func _make_choice(p, t: int, kind: String, id: String) -> Dictionary:
 		return {}
 	var later: Array = range(t + 1, PlayerState.TICKS)
 	var free := _free_hand_cards(p, t)
+	if _stepwise:
+		# Sealed turn: the cards behind sealed later slots are unknown, but
+		# each is a distinct hand card, so the number of free cards is known.
+		# `cards` is then every hand card not known to be in a later slot
+		# (it may include sealed ones); the owner's client knows which.
+		var filled := 0
+		for s in later:
+			if p.plan[s] != "":
+				filled += 1
+		if later.is_empty() or p.hand.size() - filled <= 0:
+			return {}
+		return {"player": p.index, "tick": t, "kind": kind, "card": id, "answered": false, "answer": {},
+			"slots": later, "cards": free, "sealed": true}
 	if later.is_empty() or free.is_empty():
 		return {}
 	return {"player": p.index, "tick": t, "kind": kind, "card": id, "answered": false, "answer": {},
@@ -661,9 +1048,23 @@ func _apply_choices(events: Array) -> void:
 		var out: Array = [{"type": "choice", "turn": turn, "tick": t, "player": i, "kind": c["kind"],
 			"answer": a.duplicate(true), "private_to": i}]
 		_apply_answer_to_plan(p.plan, c["kind"], a)
-		if c["kind"] == "replan" and a.has("slot"):
+		if c["kind"] == "replan" and a.has("slot") and not a.has("card"):
+			# Sealed answer: the slot now holds a new face-down card, sealed
+			# after tick t (cards gained up to tick t may go in it). The card
+			# that was there is back in hand at once (it never left `hand`).
+			# A steal disclosure still waiting for that slot's old card can
+			# no longer be checked.
+			if not _seal_ticks.has(i):
+				_seal_ticks[i] = [-1, -1, -1]
+			_seal_ticks[i][a["slot"]] = t
+			for cl in _steal_claims:
+				if cl["open"] and cl["victim"] == i and a["slot"] in cl["pending"]:
+					cl["open"] = false
+					cl["unverifiable"] = true
+		elif c["kind"] == "replan" and a.has("slot"):
 			out.append({"type": "replan", "tick": t, "player": i, "slot": a["slot"], "card": a["card"],
 				"private_to": i})
+		if c["kind"] == "replan" and a.has("slot"):
 			# Public (rules v0.22): everyone sees that Change Orders was used
 			# and on which slot, never which card.
 			out.append({"type": "replan_slot", "tick": t, "player": i, "slot": a["slot"]})
@@ -713,7 +1114,7 @@ func shopping_order() -> Array:
 
 ## Whose shopping turn it is, or -1 when everyone has finished.
 func current_shopper() -> int:
-	if phase == Phase.CHOOSING or phase == Phase.PLACEMENT:
+	if phase == Phase.CHOOSING or phase == Phase.PLACEMENT or phase == Phase.REVEALING:
 		return -1
 	for i in shopping_order():
 		if not _shopping_done.get(i, false):
@@ -836,6 +1237,7 @@ func end_turn() -> void:
 		# Clean-up empties every command mat, so no slot holds a card until
 		# the next plan (player_view "slots_filled" is all false).
 		p.plan = ["", "", ""]
+	_reset_sealed()
 	# Rules v0.25: played market cards (sunk players' too) are now in the
 	# market discard: reshuffle it if the market deck is empty, then refill
 	# any empty row slots.
@@ -866,10 +1268,62 @@ func _clean_up_played(p) -> void:
 func _end_turn_error() -> String:
 	if phase == Phase.CHOOSING:
 		return "choices are still pending; answer them and call resolve_turn()"
+	if phase == Phase.REVEALING:
+		return "the turn is resolving slot by slot; reveal_slot() and resolve_turn()"
 	if phase == Phase.PLACEMENT:
 		return "Flagships are still being placed; see place_ship()"
 	if phase == Phase.GAME_OVER:
 		return "the game is over"
+	return ""
+
+
+# ---------------------------------------------------------------- removing a player
+#
+# Online play (rules v0.29, "Online play: removed players"): the lobby owner
+# may remove (kick) a stalled player at any time; their Flagship sinks at
+# once. Who may do it is a protocol rule; the engine only checks the target.
+
+## Remove player i from the game now: their Flagship sinks (hull 0) with the
+## usual sunk-player clean-up: their hand leaves the game at once, their
+## unrevealed plan slots are emptied (revealed ones stay on the mat), their
+## open choice is dropped, and at the next clean-up their played market cards
+## go to the market discard and their played starters leave the game.
+## Placement and shopping order skip them. Then the normal win check: if one
+## Flagship (or none) is left afloat, the game is over. History gets a public
+## {"type": "player_removed", "turn", "player"} event (and "game_over" if
+## the game ends). Returns "" or an error (remove_player_error()).
+func remove_player(player_index: int) -> String:
+	var err := remove_player_error(player_index)
+	if err != "":
+		return err
+	var p = players[player_index]
+	p.alive = false
+	p.hull = 0
+	p.hand.clear()
+	var revealed := _revealed_ticks()
+	for s in range(revealed, PlayerState.TICKS):
+		p.plan[s] = ""
+	_choices.erase(player_index)
+	_disclosed.erase(player_index)
+	actions.append({"type": "remove_player", "turn": turn, "player": player_index})
+	history.append({"type": "player_removed", "turn": turn, "player": player_index})
+	var events: Array = []
+	if _check_game_over(events):
+		_choices.clear()
+		return ""
+	_finish_placement_if_done()
+	return ""
+
+
+## "" if remove_player(player_index) would succeed now, else its error. No
+## side effects, nothing logged.
+func remove_player_error(player_index: int) -> String:
+	if phase == Phase.GAME_OVER:
+		return "The game is over"
+	if player_index < 0 or player_index >= players.size():
+		return "No such player"
+	if not players[player_index].alive:
+		return "Player is already sunk"
 	return ""
 
 
@@ -938,7 +1392,7 @@ func preview_plan(player_index: int, plan: Array) -> Array:
 	for id in plan:
 		if typeof(id) != TYPE_STRING or (id != "" and not db.has_card(id)):
 			return []
-	var from_tick := _next_tick if phase == Phase.CHOOSING else 0
+	var from_tick := _next_tick if (phase == Phase.CHOOSING or phase == Phase.REVEALING) else 0
 	return TickResolver.preview_solo(self, players[player_index], plan, from_tick)
 
 
@@ -993,7 +1447,7 @@ func player_view(player_index: int) -> Dictionary:
 		"viewer": me,
 		"config": cfg,
 		"turn": turn, "phase": phase, "phase_name": Phase.keys()[phase],
-		"next_tick": _next_tick if phase == Phase.CHOOSING else 0,
+		"next_tick": _next_tick if (phase == Phase.CHOOSING or phase == Phase.REVEALING) else 0,
 		"first_buyer": first_buyer, "use_turn_limit": use_turn_limit,
 		"current_placer": current_placer(), "placed": _placed.duplicate(),
 		"current_shopper": current_shopper(),
@@ -1004,6 +1458,11 @@ func player_view(player_index: int) -> Dictionary:
 		"market_discard": market_discard.duplicate(),
 		"mines": mine_list,
 		"choices": others_choices,
+		# Sealed turns (v0.29): who must still reveal / disclose before the
+		# tick next_tick resolves (both public).
+		"stepwise": _stepwise,
+		"awaiting_reveal": reveal_needed(),
+		"awaiting_disclosure": steals_needed(),
 		"history": events_for(me, history),
 	}
 	if me >= 0:
@@ -1042,6 +1501,10 @@ func _slots_filled(p) -> Array:
 #   {"type": "buy", "turn", "player", "row", "card"}
 #   {"type": "finish_shopping", "turn", "player"}
 #   {"type": "end_turn", "turn"}
+#   {"type": "seal", "turn", "player", "filled": [b, b, b]}         (v0.29)
+#   {"type": "reveal_slot", "turn", "tick", "player", "card"}       (v0.29)
+#   {"type": "disclose", "turn", "tick", "player", "cards"}         (v0.29)
+#   {"type": "remove_player", "turn", "player"}                     (v0.29)
 # Failed or no-op calls (an error string, push_error refusals, resolve_turn()
 # while answers are missing) record nothing. The log never changes an earlier
 # entry, so it can be streamed. Turn-flow calls are recorded explicitly, so a
@@ -1163,6 +1626,14 @@ func apply_action(a) -> String:
 			return finish_shopping(i)
 		"end_turn":
 			end_turn()
+		"seal":
+			return seal_plan(i, a["filled"])
+		"reveal_slot":
+			return reveal_slot(i, a["card"])
+		"disclose":
+			return disclose_steal(i, a["cards"])
+		"remove_player":
+			return remove_player(i)
 	return ""
 
 
@@ -1178,7 +1649,8 @@ func action_error(a) -> String:
 		if not _is_whole(a["turn"]) or _to_int(a["turn"]) != want:
 			return "Action is for turn %s, the match is on turn %d" % [str(a["turn"]), want]
 	var i := -1
-	if atype in ["place", "plan", "choice", "buy", "finish_shopping"]:
+	if atype in ["place", "plan", "choice", "buy", "finish_shopping", "seal", "reveal_slot", "disclose",
+			"remove_player"]:
 		if not a.has("player") or not _is_whole(a["player"]):
 			return "No such player"
 		i = _to_int(a["player"])
@@ -1219,6 +1691,19 @@ func action_error(a) -> String:
 			return finish_shopping_error(i)
 		"end_turn":
 			return _end_turn_error()
+		"seal":
+			if not a.has("filled"):
+				return "Seal needs exactly 3 slots"
+			return seal_error(i, a["filled"])
+		"reveal_slot", "disclose":
+			if a.has("tick") and phase == Phase.REVEALING \
+					and (not _is_whole(a["tick"]) or _to_int(a["tick"]) != _next_tick):
+				return "Action is for tick %s, the match is on tick %d" % [str(a["tick"]), _next_tick]
+			if atype == "reveal_slot":
+				return reveal_error(i, a.get("card"))
+			return disclose_error(i, a.get("cards"))
+		"remove_player":
+			return remove_player_error(i)
 	return "Unknown action type \"%s\"" % atype
 
 
@@ -1253,9 +1738,27 @@ func to_dict() -> Dictionary:
 		"market_deck": market_deck, "market_row": market_row, "market_discard": market_discard,
 		"mines": mine_list,
 		"placed": _placed, "next_tick": _next_tick, "choices": choice_list, "shopping_done": done,
+		"sealed": _sealed_state(),
 		"rng_seed": str(rng.seed), "rng_state": str(rng.state),
 		"history": history, "actions": actions,
 	})
+
+
+## Sealed-turn bookkeeping (to_dict(), state_hash()); all empty outside a
+## sealed turn and after clean-up. Dictionary keys in seat order.
+func _sealed_state() -> Dictionary:
+	var ticks := []
+	var tk: Array = _seal_ticks.keys()
+	tk.sort()
+	for k in tk:
+		ticks.append([k, _seal_ticks[k]])
+	var disc := []
+	var dk: Array = _disclosed.keys()
+	dk.sort()
+	for k in dk:
+		disc.append([k, _disclosed[k]])
+	return {"stepwise": _stepwise, "seal_ticks": ticks, "gains": _turn_gains, "disclosed": disc,
+		"claims": _steal_claims}
 
 
 ## SHA-256 (64 lowercase hex chars) of everything that affects future play,
@@ -1264,7 +1767,9 @@ func to_dict() -> Dictionary:
 ## (index, colour, hull, alive, pos, facing, status, coin_earned, coin, hand
 ## as a sorted multiset, plan, played), mines (sorted by cell), market deck /
 ## row / discard (in order), open choices (answers included, `cards` sorted),
-## who has finished shopping, the rng state and the history length.
+## who has finished shopping, the sealed-turn bookkeeping (v0.29), the rng
+## state and the history length. In a sealed turn the match holds no secret
+## (sealed slots are SEALED on every client), so it may be compared anytime.
 ## Not covered: the action log, `replayable`, the rng seed (only the state
 ## drives future draws) and history contents. Equal states give equal hashes
 ## on every machine: the input is a canonical string (Dictionary keys sorted,
@@ -1274,7 +1779,7 @@ func to_dict() -> Dictionary:
 func state_hash() -> String:
 	var parts := PackedStringArray()
 	_canon_into(parts, [
-		"tob-state-1", board.map_name, str(db.version), phase, turn, _next_tick, first_buyer,
+		"tob-state-2", board.map_name, str(db.version), phase, turn, _next_tick, first_buyer,
 		use_turn_limit, _placed, str(rng.state), history.size(),
 	])
 	for p in players:
@@ -1302,6 +1807,7 @@ func state_hash() -> String:
 			done.append(_to_int(k))
 	done.sort()
 	_canon_into(parts, done)
+	_canon_into(parts, _sealed_state())
 	return "".join(parts).sha256_text()
 
 
@@ -1414,6 +1920,11 @@ func clone(with_history: bool = false):
 	c._next_tick = _next_tick
 	c._choices = _choices.duplicate(true)
 	c._placed = _placed.duplicate()
+	c._stepwise = _stepwise
+	c._seal_ticks = _seal_ticks.duplicate(true)
+	c._turn_gains = _turn_gains.duplicate(true)
+	c._disclosed = _disclosed.duplicate(true)
+	c._steal_claims = _steal_claims.duplicate(true)
 	return c
 
 
@@ -1488,7 +1999,17 @@ static func _take(ms: Dictionary, id) -> bool:
 ##   read through the clone. history: [] (or events_for(viewer, history) with
 ##   with_history = true or when the game is over).
 ## viewer = -1 redeals every player.
-func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = false):
+## Sealed turns (rules v0.29): this match never knows the cards behind SEALED
+## slots, so they can't leak; in the clone every SEALED slot of another
+## player is treated like an unrevealed slot above (a random hand card while
+## REVEALING or CHOOSING, empty while PLANNING), and the cards revealed for the
+## tick about to resolve stay. The viewer's own SEALED slots take own_plan[s]
+## (the viewer's real cards, which only its client knows; pass them), or are
+## treated like another player's when own_plan is not given. The clone has no
+## SEALED slot left and is an ordinary whole-plan match: its choices take
+## {"slot", "card"} answers (a held sealed answer of the viewer is reset to
+## unanswered) and it needs no reveals or disclosures.
+func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = false, own_plan: Array = []):
 	var c = clone(false)
 	c.rng = RandomNumberGenerator.new()
 	c.rng.seed = (rng.randi() << 32) | rng.randi()
@@ -1500,27 +2021,59 @@ func clone_for(viewer: int, rng: RandomNumberGenerator, with_history: bool = fal
 	var revealed := _revealed_ticks()
 	for p in c.players:
 		if p.index == viewer:
+			_fill_own_sealed(p, revealed, own_plan, rng)
 			continue
 		_redeal(p, players[p.index], revealed, rng)
+	c._reset_sealed()
 	if c.phase == Phase.CHOOSING:
 		for k in c._choices:
-			if k == viewer:
-				continue
 			var ch: Dictionary = c._choices[k]
-			ch["answered"] = false
-			ch["answer"] = {}
+			var sealed: bool = ch.get("sealed", false)
+			ch.erase("sealed")
+			if k == viewer and not sealed:
+				continue  # the viewer's own whole-plan choice stays exactly
+			# Another player's choice, or the viewer's sealed one: a held
+			# {"slot"} answer has no card in a whole-plan clone.
+			if k != viewer or (ch["answer"].has("slot") and not ch["answer"].has("card")):
+				ch["answered"] = false
+				ch["answer"] = {}
 			if ch["kind"] == "replan":
 				ch["cards"] = c._free_hand_cards(c.players[k], int(ch["tick"]))
 	return c
 
 
+## clone_for(): the viewer's own SEALED slots get own_plan[s] when given (a
+## String), else what an unrevealed slot of another player gets.
+func _fill_own_sealed(p, revealed: int, own_plan: Array, rng: RandomNumberGenerator) -> void:
+	if not p.alive:
+		return
+	var free: Array = p.hand.duplicate()
+	for s in range(PlayerState.TICKS):
+		if p.plan[s] != SEALED:
+			free.erase(p.plan[s])
+	for s in range(PlayerState.TICKS):
+		if p.plan[s] != SEALED:
+			continue
+		if own_plan.size() == PlayerState.TICKS and typeof(own_plan[s]) == TYPE_STRING and own_plan[s] != SEALED:
+			p.plan[s] = own_plan[s]
+			free.erase(own_plan[s])
+		elif (phase == Phase.CHOOSING or phase == Phase.REVEALING) and s >= revealed:
+			free.sort()
+			PlayerState.shuffle(free, rng)
+			p.plan[s] = free.pop_back() if not free.is_empty() else ""
+		else:
+			p.plan[s] = ""
+
+
 ## Ticks whose cards are already revealed: 0 while planning, the paused tick
-## + 1 while choosing, all 3 once the turn is resolved.
+## + 1 while choosing, all 3 once the turn is resolved. While REVEALING:
+## next_tick (the tick about to resolve, whose slot may be revealed only for
+## some players: see _redeal()).
 func _revealed_ticks() -> int:
 	match phase:
 		Phase.PLANNING, Phase.PLACEMENT:
 			return 0
-		Phase.CHOOSING:
+		Phase.CHOOSING, Phase.REVEALING:
 			return _next_tick
 	return PlayerState.TICKS
 
@@ -1537,8 +2090,15 @@ func _redeal(p, orig, revealed: int, rng: RandomNumberGenerator) -> void:
 		p.plan = ["", "", ""]
 		return
 	var free: Array = p.hand.duplicate()
+	var keep := {}
+	if phase == Phase.REVEALING and orig.plan[revealed] != SEALED:
+		# Sealed turn: this tick's slot is revealed (or a drift): public.
+		keep[revealed] = true
+		free.erase(orig.plan[revealed])
 	for s in range(revealed, PlayerState.TICKS):
-		if phase != Phase.CHOOSING or orig.plan[s] == "":
+		if keep.has(s):
+			p.plan[s] = orig.plan[s]
+		elif (phase != Phase.CHOOSING and phase != Phase.REVEALING) or orig.plan[s] == "":
 			p.plan[s] = ""
 		else:
 			p.plan[s] = free.pop_back() if not free.is_empty() else ""
@@ -1615,6 +2175,7 @@ func simulate_turn(plans: Array, answer = null, with_events: bool = false) -> Di
 					_answer_by_kind(c, {})
 			_apply_choices(events)
 			phase = Phase.PLANNING
+	_next_tick = 0  # the turn is resolved (same as resolve_turn())
 	if phase != Phase.GAME_OVER:
 		phase = Phase.MARKET
 		_compute_income()

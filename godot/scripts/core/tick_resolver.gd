@@ -584,8 +584,9 @@ static func _push_rams(group: Array, orders: Dictionary, moves: Dictionary, ends
 ## this or a later slot). Victims are handled in seat order; each victim's
 ## boarders pick one after another in seat order clockwise starting from the
 ## victim (the first boarder clockwise after the victim picks first), each
-## taking a different card chosen with Match.rng from the victim's candidates
-## sorted by id (a fixed order, so replays match), until the victim has none
+## taking a different card chosen with Match.rng (v0.29: one draw per boarder,
+## see pick_steals()) from the victim's candidates sorted by id (a fixed
+## order, so replays match), until the victim has none
 ## left: later boarders get nothing (one card and two boarders: the first
 ## boarder gets it). Each steal is a public `steal` event (the card is
 ## revealed). A boarder that sinks this tick still steals (the card then
@@ -602,18 +603,37 @@ static func _apply_steals(m, steals: Array, events: Array, tick: int) -> void:
 	var taken: Array = []  # [thief, victim, card], in pick order
 	for v in victims:
 		var by: Array = boarding_order(m.players.size(), v, thieves[v])
-		var cand := stealable_cards(m, m.players[v], tick)
-		for t in by:
-			if cand.is_empty():
-				break
-			var r: int = m.rng.randi_range(0, cand.size() - 1)
-			taken.append([t, v, cand[r]])
-			cand.remove_at(r)
+		# Rules v0.29 engine: exactly one rng draw per boarder, made before
+		# looking at the hand, so the rng use never depends on the victim's
+		# (possibly sealed) mat. Match._steal_cards() turns the draws into
+		# cards (pick_steals() on the candidates, or a sealed victim's
+		# disclosure).
+		var draws: Array = []
+		for _t in by:
+			draws.append(m.rng.randi())
+		var cards: Array = m._steal_cards(v, tick, draws)
+		for j in range(mini(cards.size(), by.size())):
+			taken.append([by[j], v, cards[j]])
 	for x in taken:
 		m.players[x[1]].hand.erase(x[2])
 	for x in taken:
 		m.players[x[0]].hand.append(x[2])
 		events.append({"type": "steal", "tick": tick, "player": x[0], "from": x[1], "card": x[2]})
+
+
+## The cards the boarders take from the candidates `cand` (sorted by id), one
+## per draw in boarding order: draw u takes the card at index u mod (cards
+## left), until none is left (later boarders get nothing). Pure.
+static func pick_steals(cand: Array, draws: Array) -> Array:
+	var left: Array = cand.duplicate()
+	var out: Array = []
+	for u in draws:
+		if left.is_empty():
+			break
+		var r: int = int(u) % left.size()
+		out.append(left[r])
+		left.remove_at(r)
+	return out
 
 
 ## The order in which boarders pick from victim v (rules v0.27): seat order

@@ -1,4 +1,4 @@
-# Tides of Brass: Prototype Rules v0.28
+# Tides of Brass: Prototype Rules v0.29
 
 A naval battle for 2 to 6 players, each commanding one Flagship. Everyone plans in secret, then every move and shot happens at the same time. Be the last Flagship afloat.
 
@@ -66,3 +66,8 @@ In the market phase, your coin = the coin value of every card you played this tu
 
 ## Victory
 Be the last Flagship afloat. A sunk player is out, and the cards in their hand leave the game for good as soon as they sink, including market cards they bought or stole; those never return to the market. Cards on a sunk Flagship's command mat are cleaned up as usual: its played market cards have already resolved, so they go to the market discard (even one played in the tick it sank); its played starter cards leave the game. If the last Flagships all sink in the same tick, they share the win. Optional limit: after turn 15, the Flagship with the most hull wins; tied Flagships share the win.
+
+## Online play
+Online games follow these rules exactly; face-down cards work as at a table: each of your tick slots is sealed separately and its card is revealed only at its own tick (a card you put into a slot with Change Orders too).
+
+**Online play: removed players.** The lobby owner may remove a stalled player at any time. Their Flagship sinks at once, as if it had taken its last damage at that moment: the cards in their hand leave the game, any cards not yet revealed from their command mat go with them, a decision they still had to make is dropped, and the rest of the game skips them (placing, planning, shopping; if they are removed during setup, the First Buyer token goes to the last player still in the game who placed). Their played cards are cleaned up as usual (see Victory). If only one Flagship is left afloat, it wins.
