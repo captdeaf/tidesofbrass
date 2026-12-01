@@ -1,0 +1,264 @@
+{
+  "sample_rate": 44100,
+  "format": "wav pcm16 mono",
+  "cues": {
+    "cannon_fire": {
+      "files": [
+        "res://assets/audio/sfx/cannon_fire_1.wav",
+        "res://assets/audio/sfx/cannon_fire_2.wav",
+        "res://assets/audio/sfx/cannon_fire_3.wav"
+      ],
+      "duration": 0.85,
+      "peak_db": -3.0,
+      "description": "Single broadside cannon shot. Pick a variant at random."
+    },
+    "cannon_heavy": {
+      "files": [
+        "res://assets/audio/sfx/cannon_heavy.wav"
+      ],
+      "duration": 1.25,
+      "peak_db": -3.0,
+      "description": "Heavy Broadside: rolling triple boom."
+    },
+    "shot_hit": {
+      "files": [
+        "res://assets/audio/sfx/shot_hit.wav"
+      ],
+      "duration": 0.55,
+      "peak_db": -3.0,
+      "description": "Shot strikes a hull: thud and splintering wood."
+    },
+    "shot_miss_splash": {
+      "files": [
+        "res://assets/audio/sfx/shot_miss_splash.wav"
+      ],
+      "duration": 0.8,
+      "peak_db": -3.0,
+      "description": "Shot misses and lands in the water."
+    },
+    "collision": {
+      "files": [
+        "res://assets/audio/sfx/collision.wav"
+      ],
+      "duration": 0.6,
+      "peak_db": -3.0,
+      "description": "Two ships bump: dull hull thud."
+    },
+    "ram": {
+      "files": [
+        "res://assets/audio/sfx/ram.wav"
+      ],
+      "duration": 0.95,
+      "peak_db": -3.0,
+      "description": "Ram: bigger thud with heavy wood crunch."
+    },
+    "island_scrape": {
+      "files": [
+        "res://assets/audio/sfx/island_scrape.wav"
+      ],
+      "duration": 0.85,
+      "peak_db": -3.0,
+      "description": "Hull grinds against an island (low, rocky)."
+    },
+    "reef_scrape": {
+      "files": [
+        "res://assets/audio/sfx/reef_scrape.wav"
+      ],
+      "duration": 0.75,
+      "peak_db": -3.0,
+      "description": "Hull scrapes over a reef (higher, gritty, wet)."
+    },
+    "mine_explode": {
+      "files": [
+        "res://assets/audio/sfx/mine_explode.wav"
+      ],
+      "duration": 1.35,
+      "peak_db": -3.0,
+      "description": "Mine detonates: deep boom and falling water."
+    },
+    "mine_drop": {
+      "files": [
+        "res://assets/audio/sfx/mine_drop.wav"
+      ],
+      "duration": 0.5,
+      "peak_db": -3.0,
+      "description": "Mine dropped overboard: plop and chain clink."
+    },
+    "sink": {
+      "files": [
+        "res://assets/audio/sfx/sink.wav"
+      ],
+      "duration": 1.9,
+      "peak_db": -3.0,
+      "description": "Flagship sinks: creak, gurgling bubbles, final splash."
+    },
+    "current_push": {
+      "files": [
+        "res://assets/audio/sfx/current_push.wav"
+      ],
+      "duration": 0.9,
+      "peak_db": -3.0,
+      "description": "Current pushes a ship: water swoosh."
+    },
+    "move_sail": {
+      "files": [
+        "res://assets/audio/sfx/move_sail.wav"
+      ],
+      "duration": 0.65,
+      "peak_db": -12.0,
+      "description": "Ship moves under sail: soft whoosh (quiet; plays often)."
+    },
+    "turn_creak": {
+      "files": [
+        "res://assets/audio/sfx/turn_creak.wav"
+      ],
+      "duration": 0.6,
+      "peak_db": -3.0,
+      "description": "Ship turns: wooden creak."
+    },
+    "smoke": {
+      "files": [
+        "res://assets/audio/sfx/smoke.wav"
+      ],
+      "duration": 0.55,
+      "peak_db": -3.0,
+      "description": "Smoke cloud: soft puff."
+    },
+    "boarding": {
+      "files": [
+        "res://assets/audio/sfx/boarding.wav"
+      ],
+      "duration": 1.05,
+      "peak_db": -3.0,
+      "description": "Boarding party: scuffle and cutlass clangs."
+    },
+    "steal": {
+      "files": [
+        "res://assets/audio/sfx/steal.wav"
+      ],
+      "duration": 0.32,
+      "peak_db": -3.0,
+      "description": "Card stolen: quick card swipe."
+    },
+    "coin_gain": {
+      "files": [
+        "res://assets/audio/sfx/coin_gain.wav"
+      ],
+      "duration": 0.4,
+      "peak_db": -3.0,
+      "description": "Coin gained (buoy or card coin): two-note blip."
+    },
+    "catch_up_coin": {
+      "files": [
+        "res://assets/audio/sfx/catch_up_coin.wav"
+      ],
+      "duration": 0.5,
+      "peak_db": -3.0,
+      "description": "Catch-up coin: warmer three-note chime."
+    },
+    "buy_card": {
+      "files": [
+        "res://assets/audio/sfx/buy_card.wav"
+      ],
+      "duration": 0.55,
+      "peak_db": -3.0,
+      "description": "Card bought: coins paid, card slides in."
+    },
+    "market_refill": {
+      "files": [
+        "res://assets/audio/sfx/market_refill.wav"
+      ],
+      "duration": 0.42,
+      "peak_db": -3.0,
+      "description": "Market slots refill: three card flips."
+    },
+    "market_shuffle": {
+      "files": [
+        "res://assets/audio/sfx/market_shuffle.wav"
+      ],
+      "duration": 0.85,
+      "peak_db": -3.0,
+      "description": "Market discard shuffled into the deck: riffle."
+    },
+    "ui_click": {
+      "files": [
+        "res://assets/audio/sfx/ui_click.wav"
+      ],
+      "duration": 0.06,
+      "peak_db": -6.0,
+      "description": "UI button press."
+    },
+    "ui_hover": {
+      "files": [
+        "res://assets/audio/sfx/ui_hover.wav"
+      ],
+      "duration": 0.05,
+      "peak_db": -20.0,
+      "description": "UI hover tick (very quiet)."
+    },
+    "card_pick": {
+      "files": [
+        "res://assets/audio/sfx/card_pick.wav"
+      ],
+      "duration": 0.16,
+      "peak_db": -6.0,
+      "description": "Pick up a card while planning."
+    },
+    "card_drop": {
+      "files": [
+        "res://assets/audio/sfx/card_drop.wav"
+      ],
+      "duration": 0.16,
+      "peak_db": -6.0,
+      "description": "Place a card on a mat slot."
+    },
+    "lock_in": {
+      "files": [
+        "res://assets/audio/sfx/lock_in.wav"
+      ],
+      "duration": 0.4,
+      "peak_db": -3.0,
+      "description": "Plan locked in: clunk and confirm tone."
+    },
+    "choice_open": {
+      "files": [
+        "res://assets/audio/sfx/choice_open.wav"
+      ],
+      "duration": 0.35,
+      "peak_db": -6.0,
+      "description": "A choice dialog opens: rising arpeggio."
+    },
+    "turn_start": {
+      "files": [
+        "res://assets/audio/sfx/turn_start.wav"
+      ],
+      "duration": 1.3,
+      "peak_db": -3.0,
+      "description": "New turn: ship's bell, two strikes."
+    },
+    "game_over_win": {
+      "files": [
+        "res://assets/audio/sfx/game_over_win.wav"
+      ],
+      "duration": 1.6,
+      "peak_db": -3.0,
+      "description": "Victory: short brass fanfare."
+    },
+    "game_over_lose": {
+      "files": [
+        "res://assets/audio/sfx/game_over_lose.wav"
+      ],
+      "duration": 1.7,
+      "peak_db": -3.0,
+      "description": "Defeat: falling minor phrase."
+    },
+    "notify": {
+      "files": [
+        "res://assets/audio/sfx/notify.wav"
+      ],
+      "duration": 0.45,
+      "peak_db": -6.0,
+      "description": "General notification chime."
+    }
+  }
+}

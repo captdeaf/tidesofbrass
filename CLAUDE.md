@@ -49,6 +49,10 @@ godot --path godot
 python3 tools/export_data.py
 cd tools/asset_gen && python3 render_cards.py && python3 render_world.py && cd ../..
 python3 tools/export_data.py   # re-slice card images after re-rendering
+
+# Regenerate sound effects (stdlib only), then re-import
+python3 tools/audio_gen/make_sfx.py
+godot --headless --path godot --import
 ```
 
 The Python tools need Pillow (`pip install pillow`) and DejaVu fonts; set `FONT_DIR` if the fonts are not in `/usr/share/fonts/truetype/dejavu/`. On Windows, unzip the DejaVu 2.37 release's `ttf/` folder into `tools/fonts/dejavu/` (git-ignored) and set `FONT_DIR` to that folder.
