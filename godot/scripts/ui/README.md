@@ -8,10 +8,10 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 
 | Scene | Script | What |
 |---|---|---|
-| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | "Tutorial" button and a once-only first-launch "New to Tides of Brass?" box (see "Tutorial"). Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
+| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | "Tutorial" button and a once-only first-launch "New to Tides of Brass?" box (see "Tutorial"). "Settings" opens the Settings screen over the menu (see "Settings"). Applies the saved settings once per run (`Settings.apply_startup()`). Setup: players, map, turn limit, manual placement, seed, seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
-| (none, run with `-s`) | `debug/layout_probe.gd` | Plays the tutorial in a SubViewport at given window sizes (optionally resizing mid-game) and reports any step card, tip, summary or market toast outside the visible rect; `shots=DIR` saves screenshots (windowed run). Used by `tests/unit/test_ui_layout.gd` |
+| (none, run with `-s`) | `debug/layout_probe.gd` | Plays the tutorial in a SubViewport at given window sizes (optionally resizing mid-game) and reports any step card, tip, summary or market toast outside the visible rect; `ui_scale=1.5` emulates the UI scale setting; `screen=settings` checks the setup menu, its Settings screen, the in-game Menu and its Settings screen instead; `shots=DIR` saves screenshots (windowed run). Used by `tests/unit/test_ui_layout.gd` |
 | `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game over direct connect, lobby view (see "Online play") |
 
 `common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_tutorial(tree)`, `goto_debug`). A tutorial config does not overwrite `last_config` (the menu keeps its seats).
@@ -261,8 +261,9 @@ with `pushed` current hops, collisions, mines, arcs, shots, steals, `-N` damage,
 shake + "Current: island / edge" from `move.push_blocked`, sinks, banners),
 then calls `board_view.sync()` and `controller.playback_done()`.
 Bar at the bottom while playing: speed, "Pause each tick", Continue, Skip turn.
-Settings are static (`PlaybackPlayer.speed`, `PlaybackPlayer.step_mode`) and set
-from the setup menu. "Pause each tick" only waits while a human seat's Flagship
+`PlaybackPlayer.speed` / `step_mode` are static live copies of Settings >
+Gameplay (set at startup and from the Settings screen); the bar's buttons and
+keys write back through `Settings`. "Pause each tick" only waits while a human seat's Flagship
 is still afloat (bot-only tables never block). While it plays, the board's hover
 label describes ships and mines from the state being animated (`hover_state()`),
 never the already resolved match.
@@ -284,6 +285,13 @@ arrive in pick order, clockwise from the victim, since v0.27). Unknown event
 types are skipped.
 `end_screen.gd`: results, Rematch, Main menu, and each player's hand size
 (hover for their known cards).
+Menu (top-left) opens `game_menu.gd`, a CanvasLayer (layer 20) added to the
+game node: Resume / Settings / Leave game (asks first unless the game is
+over; online: `controller.leave()`). Settings shows the shared Settings
+screen in place of the menu panel; Esc steps back. The game keeps running and
+keeps its state underneath; keys don't reach it while the menu is open. Live
+setting changes are forwarded (`hud._on_setting_changed`: playback bar,
+tutorial tips).
 
 ## Market (`market/market_panel.gd`, U5)
 
@@ -325,7 +333,7 @@ docs/ARCHITECTURE.md "Transport (ENet)"). The lobby owner hosts on a UDP port
 
 | Script | What |
 |---|---|
-| `online/online_launcher.gd` | `OnlineLauncher`: `enet_host(port)` (returns `[transport, error]`; a port in use gets a plain message), `enet_join(address, credentials)` (`"host:port"`, `"[v6]:port"`, bare host = default port), `lan_addresses()` (this PC's private IPv4 addresses, 192.168 first), `load_setting` / `save_setting` (`user://online_settings.cfg`: last join address, host port), `make_session(t, address)` (a NetSession that imports stored secrets on `game_started` and remembers the address joined), `close_session(s)` (a host also removes its UPnP mapping, kept polled by an `UpnpCloser` node until the router answers), scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree, address)` (a second client in its own OS window, same process, joining over real ENet) |
+| `online/online_launcher.gd` | `OnlineLauncher`: `enet_host(port)` (returns `[transport, error]`; a port in use gets a plain message), `enet_join(address, credentials)` (`"host:port"`, `"[v6]:port"`, bare host = default port), `lan_addresses()` (this PC's private IPv4 addresses, 192.168 first), `load_setting` / `save_setting` (wrappers over `Settings`, section "online": last join address, host port), `make_session(t, address)` (a NetSession that imports stored secrets on `game_started` and remembers the address joined), `close_session(s)` (a host also removes its UPnP mapping, kept polled by an `UpnpCloser` node until the router answers), scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree, address)` (a second client in its own OS window, same process, joining over real ENet) |
 | `online/lobby_screen.gd` | Lobby. Start page: host form (players, map, seats Human-open / bot kinds, turn limit, placement, seed, UDP port, "Host game") and join form (address, "Join", and "Rejoin game in progress" when this PC has saved credentials for that address). Joining page: connecting / "Could not connect" (reason) / "The host refused to let you in" (reason), with Try again and Cancel. Lobby page: seats, who is connected, Start for the lobby owner, Leave; the lobby owner also sees "Players join at" (LAN addresses with the port, Copy buttons), "Try to open port (UPnP)" with its result (success adds the internet address; failure says to forward UDP <port> or use the LAN address) and "Open another client window" |
 | `online/online_controller.gd` | `OnlineController`: the controller seam driven by a `NetSession`. Presentation queue (playback segments, turn starts, game over shown in order while the session moves on), requests from `s.input_needed(seat)`, Change Orders options from `s.choice_options(seat)`, secrets saved after every lock-in / answer, the rejoin record saved at the start, `kick(i)`, `leave()`, `status_text()` for the HUD. Connection to the host (ENet clients): `connection_state()` (`""` / `"lost"` / `"reconnecting"` / `"failed"`), automatic `reconnect()` attempts (`auto_reconnect_tries` = 2, `reconnect_delay_ms` = 2000), `reconnect()` for the button, `host_gone()` (the rejoin token was refused: the host's game was restarted) |
 | `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen (also "Connection to host lost" with Reconnect, the retry countdown, and why the game can't go on if the host's game is gone; while a removal is agreed: who it waits for, "Cancel removal" and "Remove <player> instead" for the lobby owner), frozen screen (D3, see "Frozen games"), fatal error screens (desync, an unattributable violation), the lobby owner's view of other clients' freeze reports, notices |
@@ -334,8 +342,8 @@ docs/ARCHITECTURE.md "Transport (ENet)"). The lobby owner hosts on a UDP port
 `game_scene.gd` goes online when its config holds `"net_session"`: it swaps the
 GameController node for an OnlineController and adds the OnlineOverlay; every
 other panel is the hot-seat one. No handoff covers online (one human per
-machine). The HUD hides Rematch (`can_rematch`), its Menu button calls
-`controller.leave()`, and while nothing local is asked it shows
+machine). The HUD hides Rematch (`can_rematch`), its Menu > Leave game calls
+`controller.leave()` (Settings > Clear saved online data is disabled online), and while nothing local is asked it shows
 `controller.status_text()` ("Planning: waiting for Blue", "Revealing tick 2",
 "Paused: ..."). `match_replaced(m)` (a rejoin rebuilt the match from the log)
 makes the scene re-point the board view, the playback and the HUD log.
@@ -406,7 +414,7 @@ turns Rematch off. Everything else is the normal hot-seat game.
 | `tutorial/tutorial_opponent.gd` | Blue's bot object (normal bot API, run by the controller like any bot seat, on `clone_for` copies, results applied with `submit_plan` / `buy` / `place_ship`, so the game stays replayable). Plays the script while `positions_match` holds at the start of each scripted turn; the first mismatch (or Skip tutorial, `drop_script()`) drops it for good: from then on it is an Easy bot |
 | `tutorial/tutorial_steps.gd` | **The step cards, as data** (format below). Edit the text here |
 | `tutorial/tutorial_director.gd` | Evaluates the steps and draws the overlay on its own CanvasLayer (4): step card at the left under the HUD strips (Next, Hide tips, Skip tutorial with a confirm), tip card under it (or at the right, under the log, when the bottom panel leaves no room), a pulsing outline around the target (arrow only on small targets), "Show tutorial tips" while hidden, and the end summary (Setup menu, Tutorial again, Results). Sets "Pause each tick" on for turns 1-3 and restores the player's setting afterwards (or on Skip / exit) |
-| `tutorial/tutorial_prefs.gd` | `user://tutorial.cfg`: `offered` (first-launch box shown), `finished`. Tests set `TutorialPrefs.path` |
+| `tutorial/tutorial_prefs.gd` | Wrappers over `Settings`: `offered` (first-launch box shown), `finished` (section "tutorial"), `tips_shown()` / `set_tips_shown()` (gameplay/tutorial_tips: the director starts with tips hidden when off; Hide tips / Show tutorial tips write it). Tests set `Settings.path` |
 
 **Why map1 / seed 1** (found by simulating every plan pair, scratch scripts):
 the starting market row is Heavy Broadside, Opening Salvo Starboard, Opening
@@ -485,6 +493,38 @@ plan_free_3, choice (turn 3); on_your_own (turn 4+); end (summary). Tips:
 currents, islands / reefs / edge, collision, catch-up coin, Change Orders
 (if not met in turn 3), boarding, mines.
 
+## Settings (M5)
+
+`common/settings.gd` is the one store for player settings, `user://settings.cfg`
+(ConfigFile). Sections: `display` (window_mode windowed / fullscreen /
+borderless, window_size preset, vsync, ui_scale 75-150), `gameplay`
+(playback_speed normal / fast / instant, pause_each_tick, tutorial_tips,
+confirm_lock_in), `audio` (master / music / sfx 0-100, mute), `online`
+(host_port, last_address), `tutorial` (offered, finished). Read and write only
+through `Settings.get_value` / `set_value` (or the TutorialPrefs /
+OnlineLauncher wrappers). The first run migrates `user://tutorial.cfg` and
+`user://online_settings.cfg` into it and removes them.
+Apply: `apply_display(window)` (mode, size, VSync, `content_scale_factor` =
+UI scale on top of the canvas_items stretch), `apply_audio()` (bus dB from
+percent, 0 % = -80 dB; mute = Master bus mute; buses Master / Music / SFX from
+`scenes/default_bus_layout.tres`, `ensure_buses()` adds missing ones),
+`apply_gameplay()` (PlaybackPlayer statics). `apply_startup(tree)` runs once,
+from the setup menu.
+Script runs (`-s`: tests, probe, sim) never use the player's file: with the
+default path they use `user://settings_script_run.cfg` (emptied on first use),
+skip migration and skip `apply_startup`. `godot --path godot --
+settings_file=PATH` runs the game on another file.
+
+`settings/settings_screen.gd`: the screen (menu overlay, or inside the in-game
+menu). Two columns: Display, Gameplay | Audio, Online; "Reset to defaults"
+(only the on-screen settings; tutorial flags and the last address stay) and
+Back / Esc. Each change is saved and applied at once (`change_setting(key,
+value)`, signal `setting_changed`). "Clear saved online data" asks, then
+`SecretStore.clear_all()` (all of `user://net_secrets`); disabled during an
+online game (`online_game`). Controls are in `controls["section/key"]`.
+Confirm lock-in: the planning panel asks "Lock in these orders?" even with
+all three ticks planned.
+
 ## Shared helpers (`common/`)
 
 - `card_view.gd`: `CardView.make(id, width)` (TextureRect with the card art),
@@ -524,6 +564,17 @@ UPnP result text, a version refusal, the rejoin record saved and erased);
 port in use and a join to a closed port ("Could not connect", Try again,
 Cancel); connection lost -> Reconnect (and an automatic retry) -> resume,
 then a restarted client using "Rejoin game in progress".
+
+`godot/tests/unit/test_ui_settings.gd`: defaults; round trip through the file
+(and the TutorialPrefs / OnlineLauncher wrappers, the screen's controls, junk
+values clamped); Reset to defaults keeps the remembered values; migration of
+the old files; volume -> bus dB and mute; playback speed and pause each tick
+reach PlaybackPlayer (and the bar writes back); UI scale -> content scale,
+no startup apply in script runs; Clear saved online data (and not during an
+online game); the in-game menu and its Settings open and close without
+changing the match or the planning panel; confirm before lock-in.
+`godot/tests/unit/test_ui_layout.gd` also runs the probe's settings mode at
+100 %, 150 % and 75 % UI scale and the tutorial at 150 %.
 
 `godot/tests/unit/test_ui_tutorial.gd`: the tutorial with the real panels
 (stub board, synchronous bots): a player following every step (every main

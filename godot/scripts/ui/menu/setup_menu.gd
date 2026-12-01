@@ -1,18 +1,21 @@
 extends Control
 ## Main menu / game setup: players, map, seats (Human / Easy / Normal / Hard /
-## Random bot; remembered for the session), options, seed,
-## playback speed (1x / 2x / Instant) and "Pause each tick" (these two set
-## PlaybackPlayer's static settings at once; they last for the session).
+## Random bot; remembered for the session), options and seed.
 ## "Start game" builds the config for GameController.setup() and switches to
 ## the game scene; "Play online" opens the online lobby (online/lobby_screen.gd);
-## "Debug viewer" opens the old bot-vs-bot viewer. "Tutorial" starts the
-## guided first game (scripts/ui/tutorial/); on the very first launch a small
-## box suggests it once (remembered in user://tutorial.cfg, TutorialPrefs).
+## "Settings" opens the Settings screen over the menu (settings/settings_screen.gd;
+## playback speed and pause each tick live there now); "Debug viewer" opens
+## the old bot-vs-bot viewer. "Tutorial" starts the guided first game
+## (scripts/ui/tutorial/); on the very first launch a small box suggests it
+## once (remembered in the settings file, TutorialPrefs).
+## The menu is the main scene: its _ready applies the saved settings once per
+## run (Settings.apply_startup(): window, UI scale, audio, playback).
 
 const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
-const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
+const SettingsScreen = preload("res://scripts/ui/settings/settings_screen.gd")
 const GameController = preload("res://scripts/ui/game/game_controller.gd")
 const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
 const TutorialPrefs = preload("res://scripts/ui/tutorial/tutorial_prefs.gd")
@@ -28,6 +31,9 @@ const SEAT_ITEMS := [
 ]
 
 const MAPS := ["blank", "map1", "map2", "map3"]
+## Map preview size on a 1920x1080 canvas; smaller canvases (UI scale) shrink it.
+const PREVIEW_SIZE := Vector2(620, 690)
+const PREVIEW_MIN_W := 240.0
 
 var board  # for seat sets and colours (data/board.json)
 var seat_kinds: Array = ["human", "normal", "normal", "normal", "normal", "normal"]
@@ -37,17 +43,20 @@ var map_opt: OptionButton
 var turn_limit_box: CheckBox
 var manual_box: CheckBox
 var seed_edit: LineEdit
-var speed_opt: OptionButton
-var step_box: CheckBox
 var seats_box: VBoxContainer
 var map_preview: TextureRect
+var _left_panel: PanelContainer
 var start_button: Button
 var tutorial_button: Button
 ## The first-launch "try the tutorial" box (null once closed or never shown).
 var offer: Control
+## The Settings screen while open (null otherwise).
+var settings_screen: Control
 
 
 func _ready() -> void:
+	if is_inside_tree():
+		Settings.apply_startup(get_tree())
 	# Seat kinds of the last game started (this session), e.g. back from a game.
 	var last: Array = SceneRouter.last_config.get("seats", [])
 	for i in range(mini(last.size(), seat_kinds.size())):
@@ -59,14 +68,22 @@ func _ready() -> void:
 	bg.color = Color(0.06, 0.08, 0.12)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	# Scrolls only if the window is too small (e.g. 6 seats at 150 % UI scale).
+	var scroll := ScrollContainer.new()
+	scroll.name = "Scroll"
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(scroll)
 	var centre := CenterContainer.new()
-	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(centre)
+	centre.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	centre.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(centre)
 	var outer := HBoxContainer.new()
+	outer.name = "Outer"
 	outer.add_theme_constant_override("separation", 48)
 	centre.add_child(outer)
 
 	var panel := UiTheme.panel()
+	_left_panel = panel
 	outer.add_child(panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
@@ -109,22 +126,6 @@ func _ready() -> void:
 	seed_edit.placeholder_text = "random"
 	seed_edit.custom_minimum_size = Vector2(240, 0)
 	_row(grid, "Seed", seed_edit)
-	speed_opt = OptionButton.new()
-	speed_opt.name = "PlaybackSpeed"
-	speed_opt.add_item("1x", PlaybackPlayer.Speed.NORMAL)
-	speed_opt.add_item("2x", PlaybackPlayer.Speed.FAST)
-	speed_opt.add_item("Instant", PlaybackPlayer.Speed.INSTANT)
-	speed_opt.select(speed_opt.get_item_index(PlaybackPlayer.speed))
-	speed_opt.tooltip_text = "How fast each turn is played back (also keys 1 / 2 / 3 while it plays)"
-	speed_opt.item_selected.connect(func(k): PlaybackPlayer.speed = speed_opt.get_item_id(k))
-	_row(grid, "Playback", speed_opt)
-	step_box = CheckBox.new()
-	step_box.name = "PauseEachTick"
-	step_box.text = "Pause each tick (Space continues)"
-	step_box.button_pressed = PlaybackPlayer.step_mode
-	step_box.tooltip_text = "Wait for Continue between ticks. Ignored in all-bot games."
-	step_box.toggled.connect(func(on): PlaybackPlayer.step_mode = on)
-	_row(grid, "", step_box)
 
 	var sl := Label.new()
 	sl.text = "Seats"
@@ -156,6 +157,12 @@ func _ready() -> void:
 	online.custom_minimum_size = Vector2(0, 56)
 	online.pressed.connect(func(): OnlineLauncher.goto_lobby(self))
 	buttons.add_child(online)
+	var st := Button.new()
+	st.name = "Settings"
+	st.text = "Settings"
+	st.tooltip_text = "Display, gameplay, audio and online settings"
+	st.pressed.connect(open_settings)
+	buttons.add_child(st)
 	var dbg := Button.new()
 	dbg.name = "DebugViewer"
 	dbg.text = "Debug viewer"
@@ -169,8 +176,10 @@ func _ready() -> void:
 	map_preview = TextureRect.new()
 	map_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	map_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	map_preview.custom_minimum_size = Vector2(620, 690)
+	map_preview.custom_minimum_size = PREVIEW_SIZE
 	outer.add_child(map_preview)
+	resized.connect(_fit_preview)
+	_fit_preview.call_deferred()
 
 	_rebuild_seats()
 	_update_preview()
@@ -224,6 +233,21 @@ func _show_offer() -> void:
 	ButtonStyle.apply(later)
 	later.pressed.connect(close_offer)
 	row.add_child(later)
+
+
+func open_settings() -> Control:
+	if settings_screen == null:
+		settings_screen = SettingsScreen.new()
+		settings_screen.closed.connect(close_settings)
+		add_child(settings_screen)
+	return settings_screen
+
+
+func close_settings() -> void:
+	if settings_screen != null:
+		settings_screen.visible = false
+		settings_screen.queue_free()   # deferred: may run inside its own input callback
+		settings_screen = null
 
 
 func close_offer() -> void:
@@ -290,6 +314,18 @@ func set_seat(i: int, kind: String) -> void:
 	var opt := seats_box.find_child("Seat%d" % i, true, false) as OptionButton
 	if opt != null and opt.selected != seat_index(kind):
 		opt.select(seat_index(kind))
+
+
+## Shrink the map preview to the room left of the setup panel (hidden when
+## there is too little), so the menu fits at large UI scales.
+func _fit_preview() -> void:
+	if map_preview == null or _left_panel == null:
+		return
+	var room_w := size.x - _left_panel.get_combined_minimum_size().x - 48.0 - 40.0
+	var room_h := size.y - 40.0
+	var w := minf(PREVIEW_SIZE.x, minf(room_w, room_h * PREVIEW_SIZE.x / PREVIEW_SIZE.y))
+	map_preview.visible = w >= PREVIEW_MIN_W
+	map_preview.custom_minimum_size = Vector2(w, w * PREVIEW_SIZE.y / PREVIEW_SIZE.x).floor() 		if map_preview.visible else Vector2.ZERO
 
 
 func _update_preview() -> void:

@@ -64,6 +64,8 @@ var _tip_turn := 0
 ## The player pressed Skip tutorial.
 var skipped := false
 ## "Hide tips": cards and highlights hidden (the steps still progress).
+## Starts from Settings > Gameplay > "Show tutorial tips"; the Hide tips /
+## Show tutorial tips buttons write that setting back.
 var tips_hidden := false
 var game_ended := false
 ## Seen in public events so far: "pushed", "collision", "terrain", "mine",
@@ -135,6 +137,7 @@ func setup(ctrl, bv) -> void:
 	for n in ["PlanningPanel", "ChoicePanel"]:
 		if panels.has(n) and panels[n].has_signal("plan_changed"):
 			panels[n].plan_changed.connect(_on_plan_changed)
+	tips_hidden = not TutorialPrefs.tips_shown()
 	# Pause between ticks during the scripted turns, so each tick can be read.
 	_prev_step_mode = PlaybackPlayer.step_mode
 	PlaybackPlayer.step_mode = true
@@ -531,8 +534,10 @@ func skip_tutorial() -> void:
 	_refresh_view()
 
 
-func set_tips_hidden(on: bool) -> void:
+func set_tips_hidden(on: bool, remember: bool = true) -> void:
 	tips_hidden = on
+	if remember:
+		TutorialPrefs.set_tips_shown(not on)
 	_refresh_view()
 
 

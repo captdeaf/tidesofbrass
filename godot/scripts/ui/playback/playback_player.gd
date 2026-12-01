@@ -35,16 +35,20 @@ extends Node
 ## Skip turn.
 ## Keys while playing: Space = Continue, Enter = Skip turn, 1 / 2 / 3 = speed,
 ## P = toggle pause each tick.
-## Settings are static so they survive scene changes (set them from tests or
-## the menu: `PlaybackPlayer.speed = PlaybackPlayer.Speed.INSTANT`).
+## `speed` and `step_mode` are the live copies of Settings > Gameplay
+## (scripts/ui/common/settings.gd: apply_gameplay() sets them at startup and
+## from the Settings screen); the bar's buttons and keys write back to the
+## settings file. Tests may set the statics directly (not saved):
+## `PlaybackPlayer.speed = PlaybackPlayer.Speed.INSTANT`.
 
 const Hex = preload("res://scripts/core/hex.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
 
 enum Speed { NORMAL, FAST, INSTANT }
 
-## Playback speed for every game in this session.
+## Playback speed (live copy of the setting).
 static var speed: int = Speed.NORMAL
 ## Wait for Continue between ticks (only when at least one human is seated).
 static var step_mode := false
@@ -216,6 +220,7 @@ func continue_playback() -> void:
 
 func set_speed(s: int) -> void:
 	speed = s
+	Settings.set_playback_speed(s)
 	if speed == Speed.INSTANT and playing:
 		_skip = true
 	_refresh_bar()
@@ -1127,6 +1132,7 @@ func _build_ui() -> void:
 
 func _on_step_toggled(on: bool) -> void:
 	step_mode = on
+	Settings.set_value("gameplay", "pause_each_tick", on)
 	_refresh_bar()
 
 
@@ -1159,8 +1165,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_3:
 			set_speed(Speed.INSTANT)
 		KEY_P:
-			step_mode = not step_mode
-			_refresh_bar()
+			_on_step_toggled(not step_mode)
 		_:
 			return
 	get_viewport().set_input_as_handled()

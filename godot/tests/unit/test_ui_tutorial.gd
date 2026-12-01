@@ -13,6 +13,7 @@ const TutorialDirector = preload("res://scripts/ui/tutorial/tutorial_director.gd
 const TutorialScript = preload("res://scripts/ui/tutorial/tutorial_script.gd")
 const TutorialSteps = preload("res://scripts/ui/tutorial/tutorial_steps.gd")
 const TutorialPrefs = preload("res://scripts/ui/tutorial/tutorial_prefs.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
 const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
 const RandomBot = preload("res://scripts/ai/random_bot.gd")
 const Bots = preload("res://scripts/ai/bots.gd")
@@ -84,7 +85,14 @@ class Rig:
 
 
 func _rig(overrides: Dictionary = {}) -> Rig:
-	TutorialPrefs.path = PREFS
+	Settings.path = PREFS
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(PREFS))   # tips shown, nothing remembered
+	return _rig_keep(overrides)
+
+
+## _rig() without clearing the settings file first.
+func _rig_keep(overrides: Dictionary = {}) -> Rig:
+	Settings.path = PREFS
 	var r := Rig.new()
 	r.game = Node.new()
 	r.ctrl = GameController.new()
@@ -402,6 +410,30 @@ func test_ui_tutorial_hide_tips() -> bool:
 	return true
 
 
+## Settings > Gameplay > "Show tutorial tips": off -> the tutorial starts with
+## its cards hidden (the steps still progress); Hide tips / Show tutorial tips
+## write the setting back (one store, scripts/ui/common/settings.gd).
+func test_ui_tutorial_tips_setting() -> bool:
+	var r := _rig()
+	check(TutorialPrefs.tips_shown(), "tips shown by default")
+	check(not r.dir.tips_hidden, "default: tips shown")
+	r.dir.set_tips_hidden(true)
+	check(not TutorialPrefs.tips_shown(), "Hide tips saved")
+	check_eq(bool(Settings.get_value("gameplay", "tutorial_tips")), false, "in the settings file")
+	r.free_all()
+	# _rig() clears the file; _rig_keep() keeps the setting (off) this time.
+	TutorialPrefs.set_tips_shown(false)
+	r = _rig_keep()
+	r.ctrl.start()
+	check(r.dir.tips_hidden, "setting off: starts hidden")
+	check(not r.dir._card.visible and r.dir._show_btn.visible, "card hidden, Show tutorial tips button")
+	r.dir.set_tips_hidden(false)
+	check(TutorialPrefs.tips_shown(), "Show tutorial tips saved")
+	check(r.dir._card.visible, "card back")
+	r.free_all()
+	return true
+
+
 ## No hidden info: two games identical in public up to turn 2's planning,
 ## where Blue's (still secret) turn-2 plans differ. Everything the tutorial
 ## showed until the reveal is identical.
@@ -451,7 +483,7 @@ func test_ui_tutorial_game_replays() -> bool:
 
 ## The setup menu suggests the tutorial once, on the first launch.
 func test_ui_tutorial_first_launch_offer() -> bool:
-	TutorialPrefs.path = PREFS
+	Settings.path = PREFS
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(PREFS))
 	var m1 = SetupMenu.new()
 	m1._ready()

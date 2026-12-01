@@ -19,6 +19,7 @@ const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
 const OnlineOverlay = preload("res://scripts/ui/online/online_overlay.gd")
 const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
 const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
 const PlanPreview = preload("res://scripts/ui/board/plan_preview.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const LobbyScreen = preload("res://scripts/ui/online/lobby_screen.gd")
@@ -106,7 +107,7 @@ class Client:
 
 func _init() -> void:
 	SecretStore.base_dir = SECRET_DIR
-	OnlineLauncher.settings_path = SETTINGS
+	Settings.path = SETTINGS
 
 
 func _clean_secrets() -> void:

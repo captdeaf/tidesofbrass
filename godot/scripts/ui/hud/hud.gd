@@ -2,6 +2,9 @@ extends Control
 ## In-game HUD (M2 task U6).
 ##   Top-left:  turn (and turn limit), phase and whose action it is, Menu
 ##              button; under it one strip per player (player_strip.gd).
+##   Menu:      the in-game menu (game_menu.gd: Resume / Settings / Leave
+##              game), a layer added to the game node; the game keeps its
+##              state. Leave game asks first unless the game is over.
 ##   Top-right: scrollable event log (event_log.gd), collapsible.
 ##   End:       end screen (end_screen.gd) with Rematch / Main menu.
 ## Seams used: controller.state_changed, waiting_changed, events_logged,
@@ -22,6 +25,7 @@ const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 const PlayerStrip = preload("res://scripts/ui/hud/player_strip.gd")
 const EventLog = preload("res://scripts/ui/hud/event_log.gd")
 const EndScreen = preload("res://scripts/ui/hud/end_screen.gd")
+const GameMenu = preload("res://scripts/ui/hud/game_menu.gd")
 
 const MARGIN := 12
 const LEFT_MIN_W := 380
@@ -40,6 +44,8 @@ var _strips: Array = []          # PlayerStrip per player index
 var _log: EventLog
 var _end: EndScreen
 var _confirm: ConfirmationDialog
+## The in-game menu (created on first open).
+var game_menu: CanvasLayer = null
 var _refresh_queued := false
 var _sunk_turn := {}             # player index -> turn it sank
 var _ended_by_limit := false
@@ -182,10 +188,50 @@ func rematch() -> void:
 
 
 func _on_menu_pressed() -> void:
+	open_game_menu()
+
+
+## The in-game menu layer, added to the game node (next to the controller)
+## so it draws over every panel and gets keys before the game.
+func open_game_menu() -> CanvasLayer:
+	if game_menu == null:
+		game_menu = GameMenu.new()
+		game_menu.online_game = controller != null and controller.has_method("leave")
+		game_menu.leave_pressed.connect(_on_leave_pressed)
+		game_menu.setting_changed.connect(_on_setting_changed)
+		var host: Node = controller.get_parent() if controller != null and controller.get_parent() != null else self
+		host.add_child(game_menu)
+	game_menu.open()
+	return game_menu
+
+
+func close_game_menu() -> void:
+	if game_menu != null:
+		game_menu.close()
+
+
+func _on_leave_pressed() -> void:
+	close_game_menu()
 	if controller == null or controller.finished:
 		goto_menu()
-	else:
+	elif is_inside_tree():
 		_confirm.popup_centered()
+
+
+## Live changes from the in-game Settings screen.
+func _on_setting_changed(key: String, value) -> void:
+	var game: Node = controller.get_parent() if controller != null else null
+	if game == null:
+		return
+	match key:
+		"gameplay/playback_speed", "gameplay/pause_each_tick":
+			var pb := game.get_node_or_null("Panels/Playback")
+			if pb != null and pb.has_method("_refresh_bar"):
+				pb._refresh_bar()
+		"gameplay/tutorial_tips":
+			var t := game.get_node_or_null("UI/Root/Tutorial")
+			if t != null and t.has_method("set_tips_hidden") and not t.skipped:
+				t.set_tips_hidden(not bool(value), false)
 
 
 # ---------------------------------------------------------------- refresh

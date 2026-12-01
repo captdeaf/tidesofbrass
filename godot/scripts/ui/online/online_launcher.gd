@@ -1,7 +1,8 @@
 extends RefCounted
 ## Online plumbing for the UI (M4 U2): creates ENet transports and sessions,
 ## moves between menu, lobby and game, opens extra local client windows and
-## keeps the player's online settings (last address, port) in user://.
+## keeps the player's online settings (last address, port) in the settings
+## file (scripts/ui/common/settings.gd, section "online").
 ## Use via: const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
 ##
 ## Online play is direct connect over ENet (scripts/net/enet_transport.gd,
@@ -21,6 +22,7 @@ const EnetTransport = preload("res://scripts/net/enet_transport.gd")
 const LoopbackTransport = preload("res://scripts/net/loopback_transport.gd")
 const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
 
 const LOBBY_SCENE := "res://scenes/online_lobby.tscn"
 const GAME_SCENE := "res://scenes/game.tscn"
@@ -28,8 +30,6 @@ const DEFAULT_PORT := EnetTransport.DEFAULT_PORT
 ## Joiners the host's transport admits (the session refuses extras itself).
 const MAX_CLIENTS := 5
 
-## The player's online settings file (tests point it elsewhere).
-static var settings_path := "user://online_settings.cfg"
 ## Client windows opened so far (for titles).
 static var windows_opened := 0
 
@@ -98,18 +98,16 @@ static func is_private_ipv4(a: String) -> bool:
 
 # ---------------------------------------------------------------- settings
 
+## "host_port" / "last_address" (Settings, section "online"; tests point
+## Settings.path elsewhere). `default` is used only for keys Settings does
+## not know.
 static func load_setting(key: String, default):
-	var c := ConfigFile.new()
-	if c.load(settings_path) != OK:
-		return default
-	return c.get_value("online", key, default)
+	var v = Settings.get_value("online", key)
+	return default if v == null else v
 
 
 static func save_setting(key: String, value) -> void:
-	var c := ConfigFile.new()
-	c.load(settings_path)
-	c.set_value("online", key, value)
-	c.save(settings_path)
+	Settings.set_value("online", key, value)
 
 
 # ---------------------------------------------------------------- sessions

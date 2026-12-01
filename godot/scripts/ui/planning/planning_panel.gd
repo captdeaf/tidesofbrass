@@ -13,7 +13,8 @@ extends Control
 ##     or right-click a planned card -> back to hand.
 ##   - Hovering a card shows it large above the tray.
 ##   - "Lock in" calls controller.submit_plan(); with empty slots it first asks
-##     to confirm (empty slots drift Straight 1). Errors are shown in red.
+##     to confirm (empty slots drift Straight 1); with Settings > Gameplay >
+##     "Confirm before lock-in" on it always asks. Errors are shown in red.
 ##   - "Hide" collapses the tray to a bar so the board under it can be seen.
 ##
 ## Seam: controller.plan_requested(i) -> controller.submit_plan(i, [id, id, id]).
@@ -30,6 +31,7 @@ extends Control
 ## The info line shows hull, hand size and coin (player_view(i)); there are
 ## no player decks or discards since rules v0.26.
 
+const Settings = preload("res://scripts/ui/common/settings.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
@@ -86,6 +88,7 @@ var _clear_btn: Button
 var _collapse: Button
 var _confirm_row: HBoxContainer
 var _confirm_label: Label
+var _confirm_yes: Button
 var _normal_row: HBoxContainer
 var _big: TextureRect
 var _hand_slots: Array = []
@@ -258,6 +261,7 @@ func _ready() -> void:
 	_confirm_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 	_confirm_row.add_child(_confirm_label)
 	var yes := Button.new()
+	_confirm_yes = yes
 	yes.name = "ConfirmLock"
 	yes.text = "Lock in anyway"
 	yes.pressed.connect(_submit)
@@ -534,10 +538,16 @@ func _on_lock() -> void:
 		if slots[t] == "":
 			empty.append(str(t + 1))
 	if empty.is_empty():
-		_submit()
+		if not Settings.confirm_lock_in():
+			_submit()
+			return
+		_confirm_label.text = "Lock in these orders?"
+		_confirm_yes.text = "Lock in"
+		_show_confirm(true)
 		return
 	var which := "Tick %s is" % empty[0] if empty.size() == 1 else "Ticks %s are" % ", ".join(PackedStringArray(empty))
 	_confirm_label.text = "%s empty: your ship drifts Straight 1 there. Lock in anyway?" % which
+	_confirm_yes.text = "Lock in anyway"
 	_show_confirm(true)
 
 

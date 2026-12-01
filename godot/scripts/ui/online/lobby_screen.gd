@@ -156,13 +156,14 @@ func _ready() -> void:
 func _build_start() -> Control:
 	var h := HBoxContainer.new()
 	h.name = "StartPage"
-	h.add_theme_constant_override("separation", 32)
+	# Both panels fit a 1280 px wide canvas (150 % UI scale).
+	h.add_theme_constant_override("separation", 24)
 	# ---- host
 	var hp := UiTheme.panel()
 	h.add_child(hp)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
-	v.custom_minimum_size = Vector2(640, 0)
+	v.custom_minimum_size = Vector2(620, 0)
 	hp.add_child(v)
 	v.add_child(_heading("Host a game"))
 	var grid := GridContainer.new()

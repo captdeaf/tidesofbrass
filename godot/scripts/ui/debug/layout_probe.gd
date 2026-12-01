@@ -20,11 +20,17 @@ extends SceneTree
 ##                   the toast changes (needs a windowed run, not --headless)
 ##   max_frames=N    give up after N frames per game (default 60000)
 ##   time_scale=X    Engine.time_scale while playing (default 6)
+##   ui_scale=X      Settings > UI scale as a factor (1.5 = 150 %): the canvas
+##                   shrinks by X, like the root window's content_scale_factor
+##   screen=settings instead of the tutorial: per size, open the Settings
+##                   screen from the setup menu, then in a hot-seat game the
+##                   in-game Menu and its Settings screen, and check every
+##                   visible control of them lies inside the visible rect
 ## Output: one "OFFSCREEN|..." line per (size, control, step) found off the
 ## visible rect, then "PROBE_DONE|games=..|checks=..|unfinished=..".
 
 const TutorialScript = preload("res://scripts/ui/tutorial/tutorial_script.gd")
-const TutorialPrefs = preload("res://scripts/ui/tutorial/tutorial_prefs.gd")
+const Settings = preload("res://scripts/ui/common/settings.gd")
 const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
 const Bots = preload("res://scripts/ai/bots.gd")
 
@@ -41,6 +47,8 @@ var cycle := 0
 var shots := ""
 var max_frames := 60000
 var time_scale := 6.0
+var ui_scale := 1.0
+var screen := "tutorial"
 
 var checks := 0
 var offscreen := {}     # "size|name|step" -> line
@@ -68,9 +76,12 @@ func _initialize() -> void:
 			"shots": shots = kv[1]
 			"max_frames": max_frames = int(kv[1])
 			"time_scale": time_scale = float(kv[1])
+			"ui_scale": ui_scale = maxf(0.25, float(kv[1]))
+			"screen": screen = kv[1]
 	if sizes.is_empty():
 		sizes = DEFAULT_SIZES.duplicate()
-	TutorialPrefs.path = "user://layout_probe_prefs.cfg"
+	Settings.path = "user://layout_probe_settings.cfg"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))   # defaults
 	PlaybackPlayer.speed = PlaybackPlayer.Speed.FAST
 	Engine.time_scale = time_scale
 	_main.call_deferred()
@@ -78,6 +89,16 @@ func _initialize() -> void:
 
 func _main() -> void:
 	var games := 0
+	if screen == "settings":
+		for sz in sizes:
+			await _probe_settings(sz)
+		var ks := offscreen.keys()
+		ks.sort()
+		for k in ks:
+			print(offscreen[k])
+		print("PROBE_DONE|games=0|checks=%d|offscreen=%d|unfinished=" % [checks, ks.size()])
+		quit(0)
+		return
 	if cycle > 0:
 		games += 1
 		await _play_game(sizes)
@@ -100,19 +121,22 @@ static func parse_size(s: String) -> Vector2i:
 
 ## The canvas (visible rect) a window of `win` px shows with the project's
 ## stretch settings (canvas_items, aspect expand, base 1920x1080).
-static func canvas_for(win: Vector2i, mode: String) -> Vector2:
+## `scale` is the UI scale factor (content_scale_factor).
+static func canvas_for(win: Vector2i, mode: String, scale: float = 1.0) -> Vector2:
 	if mode != "expand":
-		return Vector2(win)
-	var k := minf(win.x / DESIGN.x, win.y / DESIGN.y)
+		return (Vector2(win) / scale).round()
+	var k := minf(win.x / DESIGN.x, win.y / DESIGN.y) * scale
 	return (Vector2(win) / k).round()
 
 
 func _set_size(s: String) -> void:
 	var win := parse_size(s)
-	_canvas = canvas_for(win, stretch)
+	_canvas = canvas_for(win, stretch, ui_scale)
 	_size_tag = "%s/%s" % [s, stretch]
+	if not is_equal_approx(ui_scale, 1.0):
+		_size_tag += "/ui%d" % roundi(ui_scale * 100)
 	_sv.size = win
-	if stretch == "expand":
+	if stretch == "expand" or not is_equal_approx(ui_scale, 1.0):
 		_sv.size_2d_override = Vector2i(_canvas)
 		_sv.size_2d_override_stretch = true
 	else:
@@ -326,3 +350,70 @@ func _save_shot(step: String) -> void:
 	DirAccess.make_dir_recursive_absolute(shots)
 	var fn := "%s/%s_%05d_%s.png" % [shots, _size_tag.replace("/", "_"), Time.get_ticks_msec() % 100000, step.replace("+", "_").replace("|", "_")]
 	img.save_png(fn)
+
+
+# ---------------------------------------------------------------- settings screen
+
+func _wait(n: int) -> void:
+	for _k in range(n):
+		await process_frame
+
+
+## Every visible Control under `top` (itself included) must lie inside the
+## visible rect; full-screen dims and containers are checked too.
+func _check_tree(top: Control, step: String) -> void:
+	var vr := Rect2(Vector2.ZERO, _canvas)
+	var all: Array = [top]
+	all.append_array(top.find_children("*", "Control", true, false))
+	for c in all:
+		if not (c as Control).is_visible_in_tree():
+			continue
+		checks += 1
+		var r: Rect2 = c.get_global_rect()
+		if not vr.grow(0.5).encloses(r):
+			var path := str(top.get_path_to(c))
+			var key := "%s|%s|%s" % [_size_tag, path, step]
+			if not offscreen.has(key):
+				offscreen[key] = "OFFSCREEN|%s|%s|%s|rect=%s|visible=%s" % [_size_tag, path, step, str(r), str(vr)]
+	if shots != "":
+		await _save_shot(step)
+
+
+func _probe_settings(sz: String) -> void:
+	_sv = SubViewport.new()
+	_sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sv.handle_input_locally = true
+	get_root().add_child(_sv)
+	_set_size(sz)
+	# From the setup menu.
+	var menu: Control = load("res://scenes/menu.tscn").instantiate()
+	_sv.add_child(menu)
+	await _wait(SETTLE)
+	menu.close_offer()
+	await _wait(SETTLE)
+	await _check_tree(menu.find_child("Outer", true, false), "menu")
+	var st: Control = menu.open_settings()
+	await _wait(SETTLE * 2)
+	await _check_tree(st.panel, "menu_settings")
+	menu.queue_free()
+	await _wait(2)
+	# In a hot-seat game: the Menu, then Settings.
+	_game = load("res://scenes/game.tscn").instantiate()
+	_game.config = {"player_count": 2, "map": "map1", "seats": ["human", "normal"],
+		"manual_placement": true, "threaded_bots": false, "seed": 7}
+	_sv.add_child(_game)
+	await _wait(30)
+	var hud = _game.get_node("UI/Root/Hud")
+	var gm = hud.open_game_menu()
+	await _wait(SETTLE * 2)
+	await _check_tree(gm.menu_panel.find_child("Panel", true, false), "game_menu")
+	gm.open_settings()
+	await _wait(SETTLE * 2)
+	await _check_tree(gm.settings.panel, "game_settings")
+	gm.close()
+	await _wait(2)
+	print("SETTINGS|%s|checks=%d" % [_size_tag, checks])
+	_sv.queue_free()
+	_sv = null
+	_game = null
+	await process_frame

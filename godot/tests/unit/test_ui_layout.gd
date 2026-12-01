@@ -9,6 +9,10 @@ extends "res://tests/test_case.gd"
 ## test runs scripts/ui/debug/layout_probe.gd in a headless Godot subprocess:
 ## it plays the whole tutorial (following every step) in a SubViewport of
 ## each size and reports every visible notification that crosses an edge.
+## M5 settings: the setup menu, its Settings screen, the in-game Menu and its
+## Settings screen must be on screen at 1280x720 and at 150 % UI scale
+## (probe screen=settings, ui_scale=1.5 shrinks the canvas like the root
+## window's content_scale_factor), and the tutorial's notifications too.
 ## The bug this guards: the market toast drifted half its width to the left
 ## on every show / hide (reset_size() with GROW_DIRECTION_BOTH) until it was
 ## off the left of the screen by turn 7.
@@ -59,4 +63,43 @@ func test_ui_layout_tutorial_notifications_on_screen() -> bool:
 func test_ui_layout_resized_mid_game_on_screen() -> bool:
 	var res := _probe(["stretch=disabled", "cycle=7", "sizes=1280x720,1920x1080,1366x768,2560x1440"])
 	_check_probe(res, 1, "resize")
+	return true
+
+
+## Settings probe result: every size probed, enough controls checked, none
+## off screen. (With aspect expand the smallest canvas at 150 % is
+## 1920x1080 / 1.5 = 1280x720, whatever the window size.)
+func _check_settings_probe(res: Dictionary, sizes: int, what: String) -> void:
+	check_eq(res["code"], 0, "%s: probe exit code" % what)
+	var done: String = res["done"]
+	check(done != "", "%s: probe finished (output: %s)" % [what, str(res["text"]).right(600)])
+	if done == "":
+		return
+	var n := int(done.get_slice("checks=", 1).get_slice("|", 0))
+	check(n >= 120 * sizes, "%s: enough controls checked (%d)" % [what, n])
+	check_eq(str(res["text"]).count("SETTINGS|"), sizes, "%s: every size probed" % what)
+	check(res["offscreen"].is_empty(), "%s: off screen:
+          %s" % [what, "
+          ".join(res["offscreen"])])
+
+
+func test_ui_layout_settings_on_screen_1280x720() -> bool:
+	var res := _probe(["screen=settings", "stretch=expand", "sizes=1280x720,1920x1080,900x1400"])
+	_check_settings_probe(res, 3, "settings 100%")
+	return true
+
+
+func test_ui_layout_settings_on_screen_ui_scale_150() -> bool:
+	var res := _probe(["screen=settings", "stretch=expand", "ui_scale=1.5", "sizes=1280x720,2560x1440,3440x1440"])
+	_check_settings_probe(res, 3, "settings 150%")
+	res = _probe(["screen=settings", "stretch=expand", "ui_scale=0.75", "sizes=1280x720"])
+	_check_settings_probe(res, 1, "settings 75%")
+	return true
+
+
+## The whole tutorial at 150 % UI scale (the smallest canvas the settings
+## allow: 1280x720) keeps every notification on screen.
+func test_ui_layout_tutorial_at_ui_scale_150() -> bool:
+	var res := _probe(["stretch=expand", "ui_scale=1.5", "sizes=1280x720"])
+	_check_probe(res, 1, "ui150")
 	return true

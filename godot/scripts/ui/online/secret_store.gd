@@ -26,6 +26,7 @@ extends RefCounted
 ##   save_rejoin(s, address, creds)   when the game starts (OnlineController)
 ##   rejoin_record(address)           {} or the record (younger than REJOIN_MAX_AGE)
 ##   forget_rejoin(address)           after the host refused the token
+## Settings > Online: clear_all() removes every file (secrets and rejoin records).
 ## Use via: const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
 
 ## Folder for the files (tests may point it elsewhere).
@@ -195,3 +196,27 @@ static func _write_rejoin(recs: Dictionary) -> void:
 		return
 	f.store_string(JSON.stringify(recs))
 	f.close()
+
+
+# ---------------------------------------------------------------- clear all
+
+## Number of files stored (secrets and the rejoin records).
+static func file_count() -> int:
+	var d := DirAccess.open(base_dir)
+	return d.get_files().size() if d != null else 0
+
+
+## Settings > Online > "Clear saved online data": remove every stored secret
+## file and the rejoin records (the whole base_dir). Returns the number of
+## files removed. Never during an online game (its secrets are needed to
+## reveal what this client committed).
+static func clear_all() -> int:
+	var d := DirAccess.open(base_dir)
+	if d == null:
+		return 0
+	var n := 0
+	for f in d.get_files():
+		if d.remove(f) == OK:
+			n += 1
+	DirAccess.remove_absolute(base_dir)
+	return n
