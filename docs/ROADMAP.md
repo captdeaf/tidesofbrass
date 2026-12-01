@@ -68,8 +68,10 @@ Designer decisions: plain networking (Godot ENet, direct connect by IP and port;
 
 ## M5 — Content and polish
 
+Designer decisions: the tutorial goes first; store-page assets are dropped for now (Steam is cut; revisit when a store is chosen).
+
 | Task | Owner | Done when |
 |---|---|---|
-| Final art direction pass, audio, settings menu, tutorial | godot-ui + content-pipeline | Vertical slice |
-| Steam page assets and trailer capture from real playback | content-pipeline | Assets exported |
+| T1: Tutorial: a guided first game vs a scripted, then Easy, bot on a fixed seed; step-by-step prompts that point at the UI (placement, planning and drifts, preview and arcs, playback, hull and catch-up, coin and the market, Change Orders, winning); skippable, replayable from the menu | godot-ui | A new player finishes it without outside help |
+| Final art direction pass, audio, settings menu | godot-ui + content-pipeline | Vertical slice |
 | Build-your-own map (RULES Setup step 1): place islands, reefs, currents and trade buoys in turn (no port buoy since v0.24); deferred from M2 by the designer | rules-engine + godot-ui | Players can build a map and play on it |
