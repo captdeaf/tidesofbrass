@@ -12,15 +12,25 @@ extends Control
 ##     "Your orders": this player's own real cards for the turn once locked
 ##     in (NetSession.own_plan(), where the match shows "?"), marking the
 ##     ticks already played and the one being revealed.
+##     The lobby owner also sees other clients' freeze reports
+##     (NetSession.reports(), unverified) with Remove buttons.
 ##   Paused screen (full, blocks input): who is disconnected; Remove buttons
-##     for the lobby owner; "Removing <player>..." while a kick is agreed.
+##     for the lobby owner; "Removing a player..." while a kick is agreed,
+##     naming who the removal still waits for, with "Cancel removal" and
+##     "Remove <player> instead" for the lobby owner.
+##   Frozen screen (designer ruling D3, full, blocks input): a client broke
+##     the protocol. "Game frozen: <Colour> sent an invalid move" / "either
+##     <A> or <B> lied" / "<Colour>'s sealed cards were lost" (plainly told
+##     to the player whose cards they are), the reason in small text; the
+##     lobby owner gets "Remove <Colour>" per suspect seat, the kick progress
+##     (Cancel removal) and the reports of other clients; the others read
+##     "Waiting for the lobby owner". It goes away when the freeze lifts.
 ##     On an ENet client whose connection to the host dropped it reads
 ##     "Connection to host lost": the reason, the automatic retries, a
 ##     Reconnect button, and what it means if the host's game has closed
 ##     (the game can't continue without the lobby owner).
-##   Error screen: desync (with the turn), protocol violation (who did
-##     what), lost secrets (the lobby owner must remove this player), with
-##     Leave and Hide.
+##   Error screen (fatal only): desync (with the turn), a protocol failure
+##     nobody can be blamed for, refused; with Leave and Hide.
 ##   Notices (top centre, a few seconds): a player was removed, play resumed.
 ##
 ## Privacy: shows only this client's own cards; other players appear as
@@ -61,6 +71,17 @@ var _pause_title: Label
 var _pause_text: Label
 var _pause_buttons: VBoxContainer
 var reconnect_button: Button
+var _frozen: Control
+var _frozen_title: Label
+var _frozen_text: Label
+var _frozen_reason: Label
+var _frozen_buttons: VBoxContainer
+var _frozen_kick: Label
+var _frozen_cancel: Button
+var _frozen_reports: Label
+var _pause_kick: Label
+var _pause_cancel: Button
+var _reports_box: VBoxContainer
 var _error: Control
 var _error_title: Label
 var _error_text: Label
@@ -89,6 +110,7 @@ func _ready() -> void:
 	_build_status()
 	_build_notice()
 	_build_pause()
+	_build_frozen()
 	_build_error()
 
 
@@ -127,6 +149,11 @@ func _build_status() -> void:
 	_kick_status.custom_minimum_size = Vector2(BOX_W - 30.0, 0)
 	_kick_status.visible = false
 	v.add_child(_kick_status)
+	_reports_box = VBoxContainer.new()
+	_reports_box.name = "Reports"
+	_reports_box.add_theme_constant_override("separation", 4)
+	_reports_box.visible = false
+	v.add_child(_reports_box)
 	_orders = VBoxContainer.new()
 	_orders.name = "YourOrders"
 	_orders.add_theme_constant_override("separation", 2)
@@ -212,7 +239,11 @@ func _build_pause() -> void:
 	_pause_buttons = VBoxContainer.new()
 	_pause_buttons.name = "KickButtons"
 	_pause_buttons.add_theme_constant_override("separation", 8)
+	_pause_kick = _small_label("KickProgress", 18, COL_WAIT)
+	parts[3].add_child(_pause_kick)
 	parts[3].add_child(_pause_buttons)
+	_pause_cancel = _cancel_button()
+	parts[3].add_child(_pause_cancel)
 	reconnect_button = Button.new()
 	reconnect_button.name = "Reconnect"
 	reconnect_button.text = "Reconnect"
@@ -228,6 +259,58 @@ func _build_pause() -> void:
 	ButtonStyle.apply(leave)
 	leave.pressed.connect(_on_leave)
 	parts[3].add_child(leave)
+
+
+func _small_label(node_name: String, font_size: int, col: Color) -> Label:
+	var l := Label.new()
+	l.name = node_name
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(700, 0)
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", col)
+	l.visible = false
+	return l
+
+
+func _cancel_button() -> Button:
+	var b := Button.new()
+	b.name = "CancelKick"
+	b.text = "Cancel removal"
+	b.tooltip_text = "Drop the removal: everyone goes on where they are"
+	ButtonStyle.apply(b)
+	b.pressed.connect(cancel_kick)
+	b.visible = false
+	return b
+
+
+func _build_frozen() -> void:
+	var parts := _full_screen("FrozenScreen", 0.8)
+	_frozen = parts[0]
+	_frozen_title = parts[1]
+	_frozen_text = parts[2]
+	_frozen_title.add_theme_font_size_override("font_size", 34)
+	_frozen_title.add_theme_color_override("font_color", COL_WAIT)
+	_frozen_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_frozen_title.custom_minimum_size = Vector2(700, 0)
+	var v: VBoxContainer = parts[3]
+	_frozen_reason = _small_label("Reason", 15, COL_MUTED)
+	v.add_child(_frozen_reason)
+	_frozen_kick = _small_label("KickProgress", 18, COL_WAIT)
+	v.add_child(_frozen_kick)
+	_frozen_buttons = VBoxContainer.new()
+	_frozen_buttons.name = "RemoveButtons"
+	_frozen_buttons.add_theme_constant_override("separation", 8)
+	v.add_child(_frozen_buttons)
+	_frozen_cancel = _cancel_button()
+	v.add_child(_frozen_cancel)
+	_frozen_reports = _small_label("Reports", 16, UiTheme.TEXT)
+	v.add_child(_frozen_reports)
+	var leave := Button.new()
+	leave.name = "Leave"
+	leave.text = "Leave game"
+	ButtonStyle.apply(leave)
+	leave.pressed.connect(_on_leave)
+	v.add_child(leave)
 
 
 func _build_error() -> void:
@@ -277,6 +360,7 @@ func refresh() -> void:
 	if _status_box.visible:
 		_fill_status(s)
 	_fill_pause(s)
+	_fill_frozen(s)
 	_fill_error(s)
 
 
@@ -332,7 +416,7 @@ func _fill_status(s) -> void:
 		st_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(st_l)
 		if controller.is_host() and i != controller.seat and (i in waiting or i in missing) \
-				and not s.kick_in_progress() and s.state == NetSession.State.PLAYING:
+				and not s.kick_in_progress() and not s.frozen() and s.state == NetSession.State.PLAYING:
 			var waited := (now - int(since.get(step + str(i), now))) / 1000.0
 			if i in missing or waited >= stall_seconds:
 				h.add_child(_kick_button(i, "Remove"))
@@ -341,6 +425,7 @@ func _fill_status(s) -> void:
 		_rows.add_child(h)
 	if _stall_pending or _notice_left > 0.0:
 		set_process(true)
+	_fill_reports_box(s)
 	_fill_orders(s)
 
 
@@ -387,6 +472,8 @@ func phase_text() -> String:
 	var m = s.m
 	if s.kick_in_progress():
 		return "Removing a player..."
+	if s.frozen():
+		return "Game frozen"
 	if s.paused:
 		return "Paused"
 	match s.phase():
@@ -433,12 +520,16 @@ func _fill_orders(s) -> void:
 
 func _fill_pause(s) -> void:
 	var lost: bool = s.state == NetSession.State.PLAYING and controller.connection_state() != ""
-	var on: bool = lost or (s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress()))
+	var on: bool = lost or (s.state == NetSession.State.PLAYING and not s.frozen()
+		and (s.paused or s.kick_in_progress()))
 	_pause.visible = on
 	reconnect_button.visible = lost
-	for c in _pause_buttons.get_children():
-		_pause_buttons.remove_child(c)
-		c.queue_free()
+	_clear(_pause_buttons)
+	if not on or lost:
+		_pause_kick.visible = false
+		_pause_cancel.visible = false
+	else:
+		_fill_kick_progress(s, _pause_kick, _pause_cancel, _pause_buttons, [])
 	if not on:
 		return
 	if lost:
@@ -501,6 +592,166 @@ The game is paused for everyone until you are back. Press Reconnect when your ne
 	_pause_text.text = t
 
 
+func _clear(box: Node) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
+
+
+## The kick being agreed: who is removed and (lobby owner) who it still waits
+## for, with "Cancel removal" and "Remove <player> instead" for those silent
+## members' seats (retargets the removal). `skip`: seats with a button already.
+func _fill_kick_progress(s, label: Label, cancel: Button, buttons: Container, skip: Array) -> void:
+	var on: bool = s.state == NetSession.State.PLAYING and s.kick_in_progress()
+	label.visible = on
+	cancel.visible = false
+	if not on:
+		return
+	var target: int = controller.kick_seat()
+	var t := ("Removing %s..." % controller.player_name(target)) if target >= 0 \
+		else "The lobby owner is removing a player..."
+	if controller.is_host():
+		var waiting: Array = s.kick_waiting_for()
+		if not waiting.is_empty():
+			var names := PackedStringArray()
+			for p in waiting:
+				names.append(controller.peer_name(int(p)))
+			t += " Waiting for %s to report where their game is. If they never answer, cancel the removal or remove them instead." % ", ".join(names)
+			cancel.visible = true
+			for p in waiting:
+				for i in controller.seats_of_peer(int(p)):
+					if i != target and not (i in skip) and s.m.players[i].alive and s.m.remove_player_error(i) == "":
+						buttons.add_child(_kick_button(i, "Remove %s instead" % controller.player_name(i)))
+	label.text = t
+
+
+## The frozen screen (D3).
+func _fill_frozen(s) -> void:
+	var on: bool = s.state == NetSession.State.PLAYING and s.frozen() and controller.connection_state() == ""
+	_frozen.visible = on
+	_clear(_frozen_buttons)
+	if not on:
+		_frozen_kick.visible = false
+		_frozen_cancel.visible = false
+		return
+	var seats: Array = s.offender_seats()
+	var kind: String = s.freeze_kind()
+	var mine: bool = controller.seat >= 0 and controller.seat in seats
+	var who := _or_names(seats)
+	_frozen_title.text = frozen_title()
+	var t := ""
+	if kind == "secret_lost" and mine:
+		t = ("This game was restarted without the cards you had sealed, so it can't reveal them, and the "
+			+ "other players can't go on without them. The lobby owner has to remove you: your Flagship "
+			+ "sinks, and you can keep watching the game.")
+	elif kind == "secret_lost":
+		t = ("%s's game was restarted without the cards it had sealed, so it can't reveal them. The game "
+			+ "can't go on until the lobby owner removes %s (their Flagship sinks).") % [who, who]
+	elif seats.size() >= 2:
+		t = ("One of them showed different moves to different players, and nobody can tell which. "
+			+ "Nothing of it was applied. Removing either one lets the rest play on (their Flagship sinks).")
+		if mine:
+			t += " You are one of the two: if your game is unmodified, the other one lied."
+	else:
+		t = ("%s's game sent a move the rules or the protocol do not allow (a modified or broken game). "
+			+ "Nothing of it was applied. Removing %s lets the rest play on (their Flagship sinks).") % [who, who]
+	var missing: Array = s.missing_seats()
+	if not missing.is_empty():
+		t += "\n\n%s %s disconnected." % [_and_names(missing), "is" if missing.size() == 1 else "are"]
+	if controller.is_host():
+		t += "\n\nAs the lobby owner, remove %s to go on." % ("one of them" if seats.size() >= 2 else who)
+	else:
+		t += "\n\nWaiting for the lobby owner."
+	_frozen_text.text = t
+	_frozen_reason.text = "Details: " + s.freeze_reason()
+	_frozen_reason.visible = s.freeze_reason() != ""
+	if controller.is_host():
+		var target: int = controller.kick_seat()
+		for i in seats:
+			if s.m.players[i].alive and i != target:
+				var b := _kick_button(i, "Remove %s" % controller.player_name(i))
+				b.add_theme_font_size_override("font_size", 22)
+				_frozen_buttons.add_child(b)
+	_fill_kick_progress(s, _frozen_kick, _frozen_cancel, _frozen_buttons, seats)
+	var rep_lines := _report_lines(s)
+	_frozen_reports.visible = not rep_lines.is_empty()
+	_frozen_reports.text = "Reports from other players (not checked):\n" + "\n".join(rep_lines)
+
+
+## The frozen screen's title.
+func frozen_title() -> String:
+	var s = controller.s
+	var seats: Array = s.offender_seats()
+	if s.freeze_kind() == "secret_lost":
+		if controller.seat >= 0 and controller.seat in seats:
+			return "Game frozen: your sealed cards were lost"
+		return "Game frozen: %s's sealed cards were lost" % _or_names(seats)
+	if seats.size() >= 2:
+		return "Game frozen: either %s lied" % _or_names(seats)
+	return "Game frozen: %s sent an invalid move" % _or_names(seats)
+
+
+func _or_names(seats: Array) -> String:
+	var names := PackedStringArray()
+	for i in seats:
+		names.append(controller.player_name(int(i)))
+	return " or ".join(names)
+
+
+func _and_names(seats: Array) -> String:
+	var names := PackedStringArray()
+	for i in seats:
+		names.append(controller.player_name(int(i)))
+	return ", ".join(names)
+
+
+## Lobby owner: one line per freeze report of another client (unverified).
+func _report_lines(s) -> PackedStringArray:
+	var out := PackedStringArray()
+	if not controller.is_host():
+		return out
+	for r in s.reports():
+		var line := "%s's game froze, blaming %s" % [controller.peer_name(int(r["peer"])), _or_names(r["seats"])]
+		if str(r["reason"]) != "":
+			line += ": " + str(r["reason"])
+		out.append(line)
+	return out
+
+
+## Lobby owner, not frozen itself: other clients' freeze reports in the
+## status box, with Remove buttons for the seats they blame.
+func _fill_reports_box(s) -> void:
+	_clear(_reports_box)
+	var show: bool = controller.is_host() and not s.frozen() and not s.reports().is_empty() \
+		and s.state == NetSession.State.PLAYING
+	_reports_box.visible = show
+	if not show:
+		return
+	var title := Label.new()
+	title.text = "Another player's game froze (not checked):"
+	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_color_override("font_color", COL_BAD)
+	_reports_box.add_child(title)
+	var l := Label.new()
+	l.name = "ReportText"
+	l.text = "\n".join(_report_lines(s))
+	l.add_theme_font_size_override("font_size", 15)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(BOX_W - 30.0, 0)
+	_reports_box.add_child(l)
+	if s.kick_in_progress():
+		return
+	var done := []
+	for r in s.reports():
+		for x in r["seats"]:
+			var i := int(x)
+			if not (i in done) and i < s.m.players.size() and s.m.players[i].alive:
+				done.append(i)
+				var b := _kick_button(i, "Remove %s" % controller.player_name(i))
+				b.name = "ReportKick%d" % i
+				_reports_box.add_child(b)
+
+
 func _fill_error(s) -> void:
 	var kind: String = controller.error_kind()
 	_error.visible = kind != "" and not error_hidden
@@ -513,10 +764,7 @@ func _fill_error(s) -> void:
 			_error_text.text = "This client's game no longer matches the other players' game, so it stopped.\n\n%s" % s.error
 		"violation":
 			_error_title.text = "Protocol violation"
-			_error_text.text = "Another client sent something the rules or the protocol do not allow, so the game stopped.\n\n%s" % s.error
-		"secret_lost":
-			_error_title.text = "Your sealed cards are lost"
-			_error_text.text = "This client was restarted without the cards it had sealed, so it can't reveal them. The other players are waiting: the lobby owner has to remove you.\n\n%s" % s.error
+			_error_text.text = "Something happened that the protocol does not allow and no single player can be blamed for (a malformed removal from the lobby owner's game, or a failure inside this game), so the game stopped.\n\n%s" % s.error
 		_:
 			_error_title.text = "Can't play"
 			_error_text.text = s.error
@@ -526,6 +774,13 @@ func _fill_error(s) -> void:
 
 func kick(i: int) -> void:
 	var err: String = controller.kick(i)
+	_kick_status.text = err
+	_kick_status.visible = err != ""
+	refresh()
+
+
+func cancel_kick() -> void:
+	var err: String = controller.cancel_kick()
 	_kick_status.text = err
 	_kick_status.visible = err != ""
 	refresh()

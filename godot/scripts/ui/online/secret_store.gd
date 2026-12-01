@@ -5,8 +5,13 @@ extends RefCounted
 ## (docs/ARCHITECTURE.md, "Pause and rejoin"). Never sent anywhere.
 ##
 ## One JSON file per (session, seat): user://net_secrets/<session key>_seat<k>.json.
-## The session key is a digest of the lobby owner's peer id, the seed and the
-## map, so files of another game are never imported.
+## The session key is a digest of the lobby owner's peer id, the seed, the
+## map and the session nonce, so files of another game are never imported,
+## not even of an earlier game with the same seed and map. The nonce is a
+## random string the lobby owner puts in the session (stamp_session(), right
+## after NetSession.host()); the session travels whole to every joiner (lobby,
+## welcome and start messages), so they all get it.
+##   stamp_session(s)   lobby owner, after host() (LobbyScreen)
 ##   save(s, secrets)   after every lock-in and answer (OnlineController)
 ##   load_into(s)       on game_started, before the first reveal (OnlineLauncher)
 ##   erase(s)           at the end of the game (also drops its rejoin record)
@@ -29,9 +34,29 @@ static var base_dir := "user://net_secrets"
 const REJOIN_MAX_AGE := 3 * 24 * 3600
 
 
+## The session key ("tob-secrets|host|seed|map|nonce", hashed).
 static func session_key(session: Dictionary) -> String:
-	return ("tob-secrets|%s|%s|%s" % [str(session.get("host", "")), str(session.get("seed", "")),
-		str(session.get("map", ""))]).sha256_text().substr(0, 20)
+	return ("tob-secrets|%s|%s|%s|%s" % [str(session.get("host", "")), str(session.get("seed", "")),
+		str(session.get("map", "")), str(session.get(NONCE_KEY, ""))]).sha256_text().substr(0, 20)
+
+
+## Session field holding the per-game random nonce.
+const NONCE_KEY := "nonce"
+
+
+## A fresh random nonce (32 hex chars; never touches game state).
+static func new_nonce() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+
+## Lobby owner, right after NetSession.host(): put a fresh nonce in the
+## session (unless it has one) before anyone joins. Returns the nonce.
+static func stamp_session(s, nonce: String = "") -> String:
+	if s == null or s.session.is_empty():
+		return ""
+	if str(s.session.get(NONCE_KEY, "")) == "":
+		s.session[NONCE_KEY] = nonce if nonce != "" else new_nonce()
+	return str(s.session[NONCE_KEY])
 
 
 static func path_for(session: Dictionary, seat: int) -> String:

@@ -15,7 +15,8 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 
 ## Bump when a message shape or a commit preimage changes.
 ## 2: sealed slot-by-slot turns (rules v0.29), kick.
-const PROTOCOL_VERSION := 2
+## 3: removal epochs on disclose and hash, the `sealed` check, `blame`.
+const PROTOCOL_VERSION := 3
 
 ## Message types.
 const HELLO := "hello"        # joiner -> all: versions (join, and resync after a reconnect)
@@ -27,18 +28,24 @@ const COMMIT := "commit"      # plan: {step, turn, seat, slots [h, h, h]}; choic
 const SEAL := "seal"          # {step, turn, seat, filled [b, b, b], salts [drift salt or ""], seen}
 const REVEAL := "reveal"      # Change Orders answer: {step, turn, seat, input, salt, seen}
 const SLOT := "slot"          # one slot's card at its tick: {step, turn, seat, card, salt}
-const DISCLOSE := "disclose"  # Boarding Party victim: {step, turn, seat, cards}
+const DISCLOSE := "disclose"  # Boarding Party victim: {step, turn, seat, epoch, cards}
 const PLACE := "place"        # {seat, cell [q, r], facing}
 const BUY := "buy"            # {turn, seat, n, row, card}
 const FINISH := "finish"      # {turn, seat, n}
-const HASH := "hash"          # {turn, peer, hash, actions}
+const HASH := "hash"          # {turn, peer, hash, actions, epoch}
+const SEALED := "sealed"      # every client, once every seal of a turn is in: {turn, peer, seals {"<seat>": digest}}
 const RESUMED := "resumed"    # rejoiner -> all after replay: {peer, actions, hash}
 const KICK := "kick"          # host -> all: {id, seat, from}: freeze and report your position
 const KICK_ACK := "kick_ack"  # member -> host: {id, peer, actions, log (entries from `from` on)}
 const KICK_GO := "kick_go"    # host -> all: {id, seat, at, from, log, cancel}: catch up to `at`, remove the seat
+const BLAME := "blame"        # member -> host: {seats, reason}: this client froze on a violation by these seats
 
 ## Types that carry a game input or a hash (pooled by key, see key_of()).
-const INPUT_TYPES := [COMMIT, SEAL, REVEAL, SLOT, DISCLOSE, PLACE, BUY, FINISH, HASH]
+const INPUT_TYPES := [COMMIT, SEAL, REVEAL, SLOT, DISCLOSE, PLACE, BUY, FINISH, HASH, SEALED]
+## Bounds that keep a hostile member from growing anyone's memory.
+const MAX_SHOP_N := 64       # buys + finish of one seat in one market
+const MAX_CARD_ID := 96      # characters of a card id
+const MAX_EPOCH_AHEAD := 2   # removal epochs a message may be ahead of the receiver
 ## Inputs that open a secret: held unopened until their step may be opened.
 const SECRET_TYPES := [SEAL, REVEAL, SLOT]
 
@@ -156,8 +163,11 @@ static func slot_key(step: String, seat: int) -> String:
 	return "v|%s|%d" % [step, seat]
 
 
-static func disclose_key(step: String, seat: int) -> String:
-	return "d|%s|%d" % [step, seat]
+## epoch: Match.removals_this_turn() when the disclosure was made. A removal
+## while REVEALING drops every disclosure of the pending tick and the victims
+## disclose again under the next epoch (a new key, not an equivocation).
+static func disclose_key(step: String, seat: int, epoch: int) -> String:
+	return "d|%s|%d|%d" % [step, seat, epoch]
 
 
 static func place_key(seat: int) -> String:
@@ -168,8 +178,19 @@ static func shop_key(turn: int, seat: int, n: int) -> String:
 	return "s|%d|%d|%d" % [turn, seat, n]
 
 
-static func hash_key(turn: int, peer: int) -> String:
-	return "h|%d|%d" % [turn, peer]
+## epoch: the number of removals in the log when the hash was taken (a client
+## that rewound to a removal point hashes that turn again, under a new epoch).
+static func hash_key(turn: int, peer: int, epoch: int) -> String:
+	return "h|%d|%d|%d" % [turn, peer, epoch]
+
+
+static func sealed_key(turn: int, peer: int) -> String:
+	return "S|%d|%d" % [turn, peer]
+
+
+## Digest of one seal (filled flags and drift salts) as listed in `sealed`.
+static func seal_digest(seal_msg: Dictionary) -> String:
+	return ("tob-seal|%s|%s" % [JSON.stringify(seal_msg.get("filled")), JSON.stringify(seal_msg.get("salts"))]).sha256_text()
 
 
 ## The turn a pooled message belongs to (placement: 0).
@@ -223,19 +244,21 @@ static func shape_error(msg: Dictionary) -> String:
 		REVEAL:
 			if not _hex(msg.get("salt"), 32):
 				return "bad salt"
-			if not msg.has("input"):
-				return "no input"
+			if normalize_answer(msg.get("input")) == null:
+				return "bad input"
 			return _seen_error(msg.get("seen"))
 		SLOT:
-			if typeof(msg.get("card")) != TYPE_STRING or msg["card"] == "":
+			if not _card_ok(msg.get("card")) or msg["card"] == "":
 				return "bad card"
 			return "" if _hex(msg.get("salt"), 32) else "bad salt"
 		DISCLOSE:
+			if not is_whole(msg.get("epoch")) or whole(msg.get("epoch")) < 0:
+				return "bad epoch"
 			var c = msg.get("cards")
-			if typeof(c) != TYPE_ARRAY:
+			if typeof(c) != TYPE_ARRAY or c.size() > 8:
 				return "bad cards"
 			for id in c:
-				if typeof(id) != TYPE_STRING:
+				if not _card_ok(id):
 					return "bad cards"
 			return ""
 		PLACE:
@@ -250,9 +273,9 @@ static func shape_error(msg: Dictionary) -> String:
 				return "bad turn"
 			if not _seat_ok(msg.get("seat")):
 				return "bad seat"
-			if not is_whole(msg.get("n")) or whole(msg.get("n")) < 0:
+			if not is_whole(msg.get("n")) or whole(msg.get("n")) < 0 or whole(msg.get("n")) >= MAX_SHOP_N:
 				return "bad sequence number"
-			if t == BUY and (not is_whole(msg.get("row")) or typeof(msg.get("card")) != TYPE_STRING):
+			if t == BUY and (not is_whole(msg.get("row")) or not _card_ok(msg.get("card"))):
 				return "bad buy"
 			return ""
 		HASH:
@@ -260,15 +283,61 @@ static func shape_error(msg: Dictionary) -> String:
 				return "bad turn"
 			if peer_of(msg.get("peer")) < 0:
 				return "bad peer"
+			if not is_whole(msg.get("actions")) or whole(msg.get("actions")) < 0:
+				return "bad log size"
+			if not is_whole(msg.get("epoch")) or whole(msg.get("epoch")) < 0:
+				return "bad epoch"
 			return "" if _hex(msg.get("hash"), 64) else "bad state hash"
+		SEALED:
+			if not is_whole(turn) or whole(turn) < 1:
+				return "bad turn"
+			if peer_of(msg.get("peer")) < 0:
+				return "bad peer"
+			return _seen_error(msg.get("seals"))
 	return "unknown input type %s" % t
 
 
+## Fields each input type keeps when pooled: anything else is dropped, so
+## unknown fields are never stored or relayed.
+const _FIELDS := {
+	COMMIT: ["t", "step", "turn", "seat", "slots", "hash", "slot"],
+	SEAL: ["t", "step", "turn", "seat", "filled", "salts", "seen"],
+	REVEAL: ["t", "step", "turn", "seat", "input", "salt", "seen"],
+	SLOT: ["t", "step", "turn", "seat", "card", "salt"],
+	DISCLOSE: ["t", "step", "turn", "seat", "epoch", "cards"],
+	PLACE: ["t", "seat", "cell", "facing"],
+	BUY: ["t", "turn", "seat", "n", "row", "card"],
+	FINISH: ["t", "turn", "seat", "n"],
+	HASH: ["t", "turn", "peer", "hash", "actions", "epoch"],
+	SEALED: ["t", "turn", "peer", "seals"],
+}
+
+
+## A well-formed input (shape_error() == "") reduced to its known fields. A
+## plan commit has no answer fields and vice versa.
+static func strip(msg: Dictionary) -> Dictionary:
+	var out := {}
+	for k in _FIELDS.get(str(msg.get("t")), []):
+		if msg.has(k):
+			out[k] = msg[k]
+	if str(msg.get("t")) == COMMIT:
+		if step_kind(str(msg["step"])) == "plan":
+			out.erase("hash")
+			out.erase("slot")
+		else:
+			out.erase("slots")
+	return out
+
+
+static func _card_ok(v) -> bool:
+	return typeof(v) == TYPE_STRING and v.length() <= MAX_CARD_ID
+
+
 static func _seen_error(v) -> String:
-	if typeof(v) != TYPE_DICTIONARY:
+	if typeof(v) != TYPE_DICTIONARY or v.size() > 6:
 		return "bad commit list"
 	for k in v:
-		if not str(k).is_valid_int() or not _hex(v[k], 64):
+		if not str(k).is_valid_int() or not _seat_ok(str(k).to_int()) or not _hex(v[k], 64):
 			return "bad commit list"
 	return ""
 
@@ -293,13 +362,15 @@ static func key_of(msg: Dictionary) -> String:
 		SLOT:
 			return slot_key(msg["step"], whole(msg["seat"]))
 		DISCLOSE:
-			return disclose_key(msg["step"], whole(msg["seat"]))
+			return disclose_key(msg["step"], whole(msg["seat"]), whole(msg["epoch"]))
 		PLACE:
 			return place_key(whole(msg["seat"]))
 		BUY, FINISH:
 			return shop_key(whole(msg["turn"]), whole(msg["seat"]), whole(msg["n"]))
 		HASH:
-			return hash_key(whole(msg["turn"]), peer_of(msg["peer"]))
+			return hash_key(whole(msg["turn"]), peer_of(msg["peer"]), whole(msg["epoch"]))
+		SEALED:
+			return sealed_key(whole(msg["turn"]), peer_of(msg["peer"]))
 	return ""
 
 

@@ -115,6 +115,6 @@ func test_lock_in_state_for_ui() -> bool:
 			"seat 1's client knows its sealed cards")
 		check_eq(host.own_plan(1), [], "the host does not")
 	pump(ctx, 20000)
-	check(phases.has("revealing"), "phase() reported revealing: %s" % phases.keys())
+	check(phases.has("revealing"), "phase() reported revealing: %s" % [phases.keys()])
 	check_matches_reference(ctx, "ui state game")
 	return true

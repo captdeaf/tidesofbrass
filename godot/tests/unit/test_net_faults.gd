@@ -1,5 +1,6 @@
 extends "res://tests/net_test_case.gd"
-## Lockstep faults (M4): commit-reveal cheating in sealed turns, invalid
+## Lockstep faults (M4): commit-reveal cheating in sealed turns (D3: the game
+## freezes naming the offender, the host removes it, the rest play on), invalid
 ## and forged inputs, version mismatch at join, desync detection, and
 ## disconnects that pause the game until the player rejoins by log replay
 ## (mid-planning, mid-reveal, mid-choice, mid-shopping).
@@ -42,32 +43,47 @@ func _check_paused(ctx: Dictionary, p: int, label: String) -> void:
 		check_eq(ctx["sessions"][q].error, "", "%s: peer %d no error while paused" % [label, q])
 
 
-# ---------------------------------------------------------------- commit-reveal
+# ---------------------------------------------------------------- commit-reveal (D3: freeze, kick, play on)
 
-func test_sealed_reveal_that_differs_from_commit_is_rejected() -> bool:
+## Designer ruling D3: a violation freezes the game on every client that
+## sees it, naming the offender; nothing that failed its check is applied;
+## the lobby owner removes the offender and the others play on, ending equal
+## to a reference game in which that seat was removed at that point.
+func test_sealed_reveal_that_differs_from_commit_freezes_then_kick_plays_on() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	# Peer 2 reveals a different card for its turn-2 slots than it committed.
 	ctx["hub"].mutate = func(from, _to, msg):
 		if from == 2 and str(msg.get("t")) == Protocol.SLOT and int(msg["turn"]) == 2:
 			msg["card"] = "heave_to__hold" if msg["card"] != "heave_to__hold" else "full_ahead__s2"
 		return msg
-	pump(ctx, 20000)
+	var host = ctx["sessions"][HOST]
+	var seen := []
+	host.frozen_changed.connect(func(on, seats, _why): seen.append([on, seats]))
+	pump(ctx, 20000, func(): return host.frozen() and ctx["sessions"][3].frozen() and ctx["hub"].idle())
+	check_frozen(ctx, [HOST, 3], 1, "does not match its commit", "bad reveal")
+	check_eq(host.offender_seats(), [1], "exactly the cheater is named")
+	check_eq(host.offender_peers(), [2], "and its peer")
+	check_eq(host.error_kind, "", "no fatal error")
+	check_eq(host.input_needed(0), "", "nothing is asked while frozen")
+	var turn: int = host.m.turn
+	var tick: int = host.m.next_tick()
 	for p in [HOST, 3]:
 		var s = ctx["sessions"][p]
-		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
-		check(s.error.contains("does not match its commit") and s.error.contains("seat 1"), "peer %d: %s" % [p, s.error])
-		var tick: int = s.m.next_tick()
 		var applied := 0
 		for a in s.m.actions:
-			if str(a["type"]) == "reveal_slot" and int(a["turn"]) == 2 and int(a["tick"]) == tick:
+			if str(a["type"]) == "reveal_slot" and int(a["turn"]) == turn and int(a["tick"]) == tick:
 				applied += 1
 		check_eq(applied, 0, "peer %d applied no card of that tick" % p)
+	check_eq(host.kick(1), "", "the lobby owner removes the offender")
+	pump(ctx, 20000)
+	check_eq(seen, [[true, [1]], [false, []]], "frozen_changed on, then off")
+	check_matches_reference(ctx, "bad reveal, kicked", {"seat": 1, "turn": turn, "tick": tick, "at": "reveals"})
 	return true
 
 
 ## A drift slot whose salt does not open its commitment (the player sealed a
 ## card slot as empty after seeing the others' commits).
-func test_seal_that_differs_from_commit_is_rejected() -> bool:
+func test_seal_that_differs_from_commit_freezes_then_kick_plays_on() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	ctx["hub"].mutate = func(from, _to, msg):
 		if from == 2 and str(msg.get("t")) == Protocol.SEAL and int(msg["turn"]) == 2:
@@ -77,16 +93,18 @@ func test_seal_that_differs_from_commit_is_rejected() -> bool:
 					msg["salts"][k] = "0".repeat(32)
 					break
 		return msg
-	pump(ctx, 20000)
+	var host = ctx["sessions"][HOST]
+	pump(ctx, 20000, func(): return host.frozen() and ctx["sessions"][3].frozen() and ctx["hub"].idle())
+	check_frozen(ctx, [HOST, 3], 1, "sealed slot", "bad seal")
 	for p in [HOST, 3]:
-		var s = ctx["sessions"][p]
-		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
-		check(s.error.contains("sealed slot") and s.error.contains("does not match its commit"), "peer %d: %s" % [p, s.error])
-		check_eq(_logged(s, "seal", 2), 0, "peer %d applied no turn-2 seal" % p)
+		check_eq(_logged(ctx["sessions"][p], "seal", 2), 0, "peer %d applied no turn-2 seal" % p)
+	check_eq(host.kick(1), "", "kick the offender")
+	pump(ctx, 20000)
+	check_matches_reference(ctx, "bad seal, kicked", {"seat": 1, "turn": 2, "at": "seals"})
 	return true
 
 
-func test_invalid_plan_is_rejected() -> bool:
+func test_invalid_plan_freezes_then_kick_plays_on() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	var st := {"on": true}
 	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan"
@@ -96,42 +114,55 @@ func test_invalid_plan_is_rejected() -> bool:
 	var cheat = ctx["sessions"][2]
 	check(cheat.submit_plan(["no_such_card", "", ""], 1) != "", "the honest API refuses it")
 	cheat._commit_plan(1, ["no_such_card", "", ""])
-	pump(ctx, 2000)
+	var host = ctx["sessions"][HOST]
+	pump(ctx, 2000, func(): return host.frozen() and ctx["sessions"][3].frozen() and ctx["hub"].idle())
+	check_frozen(ctx, [HOST, 3], 1, "invalid card for tick 1", "invalid plan")
 	for p in [HOST, 3]:
-		var s = ctx["sessions"][p]
-		check_eq(s.error_kind, "violation", "peer %d stopped with a violation" % p)
-		check(s.error.contains("invalid card for tick 1") and s.error.contains("seat 1"), "peer %d: %s" % [p, s.error])
-		check_eq(_logged(s, "reveal_slot", 1), 0, "peer %d applied no card" % p)
+		check_eq(_logged(ctx["sessions"][p], "reveal_slot", 1), 0, "peer %d applied no card" % p)
+	check_eq(host.kick(1), "", "kick the offender")
+	pump(ctx, 20000)
+	check_clients_agree(ctx, "invalid plan, kicked")
 	return true
 
 
+## Peer 2 shows peer 3 a different commit than everyone else. Nobody can
+## tell whether peer 2 equivocated or peer 3 lies about what it saw, so a
+## client may name both seats; removing either lifts the freeze.
 func test_equivocating_commits_are_detected() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
-	# Peer 2 shows peer 3 a different commit than everyone else.
 	ctx["hub"].mutate = func(from, to, msg):
 		if from == 2 and to == 3 and str(msg.get("t")) == Protocol.COMMIT and str(msg["step"]) == "1:plan":
 			msg["slots"][2] = "other".sha256_text()
 		return msg
-	pump(ctx, 2000)
-	check_eq(ctx["sessions"][3].error_kind, "violation", "peer 3 stops")
-	var e3: String = ctx["sessions"][3].error
-	check(e3.contains("does not match its commit") or e3.contains("different commits"), "peer 3: " + e3)
-	check_eq(ctx["sessions"][HOST].error_kind, "violation", "host stops")
-	check(ctx["sessions"][HOST].error.contains("different commits"), "host: " + ctx["sessions"][HOST].error)
+	var host = ctx["sessions"][HOST]
+	pump(ctx, 2000, func(): return host.frozen() and ctx["sessions"][3].frozen() and ctx["hub"].idle())
+	for p in [HOST, 3]:
+		var s = ctx["sessions"][p]
+		check(s.frozen(), "peer %d froze" % p)
+		check(1 in s.offender_seats(), "peer %d suspects seat 1: %s (%s)" % [p, s.offender_seats(), s.freeze_reason()])
+		check(s.freeze_reason().contains("different commits") or s.freeze_reason().contains("does not match its commit"),
+			"peer %d: %s" % [p, s.freeze_reason()])
+	check(host.freeze_reason().contains("different commits"), "host: " + host.freeze_reason())
 	for p in ctx["sessions"]:
 		check_eq(_logged(ctx["sessions"][p], "seal", 1), 0, "peer %d applied no seal" % p)
+	check_eq(host.kick(1), "", "kick the equivocator")
+	pump(ctx, 20000)
+	check_clients_agree(ctx, "equivocation, kicked")
 	return true
 
 
-func test_input_for_a_seat_you_do_not_own_is_rejected() -> bool:
+func test_input_for_a_seat_you_do_not_own_freezes_naming_the_sender() -> bool:
 	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
 	pump(ctx, 2000, func(): return ctx["sessions"][HOST].m.turn == 1)
 	var h := "x".sha256_text()
 	ctx["sessions"][3].transport.send_all({"t": Protocol.COMMIT, "step": "1:plan", "turn": 1, "seat": 0,
 		"slots": [h, h, h]})
-	pump(ctx, 50, func(): return ctx["sessions"][HOST].state == NetSession.State.FAILED)
-	check(ctx["sessions"][HOST].error.contains("does not own"), "host: " + ctx["sessions"][HOST].error)
-	check(ctx["sessions"][2].error.contains("does not own"), "peer 2: " + ctx["sessions"][2].error)
+	pump(ctx, 50, func(): return ctx["sessions"][HOST].frozen() and ctx["sessions"][2].frozen())
+	check_frozen(ctx, [HOST, 2], 2, "does not own", "forged seat")
+	check_eq(ctx["sessions"][HOST].offender_peers(), [3], "the sender is named")
+	check_eq(ctx["sessions"][HOST].kick(2), "", "kick it")
+	pump(ctx, 20000)
+	check_clients_agree(ctx, "forged seat, kicked")
 	return true
 
 
@@ -331,11 +362,29 @@ func test_rejoin_mid_revealing_restarted_client_with_stored_secrets() -> bool:
 	return true
 
 
+## Without its secrets the restarted client freezes ("secret_lost", its own
+## seat named) and tells the host; the others wait for that seat; the host
+## removes it, and the restarted client thaws and watches to the end.
 func test_rejoin_mid_revealing_without_secrets_is_reported() -> bool:
 	var ctx := _rejoin_mid_revealing("lose")
 	var fresh = ctx["sessions"][2]
-	check_eq(fresh.error_kind, "secret_lost", "the restarted client can't reveal: " + fresh.error)
-	check(fresh.error.contains("seat 1"), "names the seat: " + fresh.error)
-	check_eq(ctx["sessions"][HOST].error, "", "the others just wait (the host may kick)")
-	check_eq(ctx["sessions"][HOST].waiting_for(), [1], "waiting for seat 1")
+	check(fresh.frozen(), "the restarted client froze")
+	check_eq(fresh.freeze_kind(), "secret_lost", "it can't reveal: " + fresh.freeze_reason())
+	check_eq(fresh.offender_seats(), [1], "its own seat is named")
+	check(fresh.freeze_reason().contains("seat 1"), "names the seat: " + fresh.freeze_reason())
+	check_eq(fresh.error, "", "no fatal error")
+	var host = ctx["sessions"][HOST]
+	check_eq(host.error, "", "the others just wait (the host may kick)")
+	check(not host.frozen(), "the host is not frozen")
+	check_eq(host.waiting_for(), [1], "waiting for seat 1")
+	var rep: Array = host.reports()
+	check_eq(rep.size(), 1, "the host got the frozen client's report")
+	if rep.size() == 1:
+		check_eq(rep[0]["peer"], 2, "from peer 2")
+		check_eq(rep[0]["seats"], [1], "naming seat 1")
+	check_eq(host.kick(1), "", "the host removes it")
+	pump(ctx, 20000)
+	check(not fresh.frozen(), "the restarted client thawed")
+	check_eq(host.reports(), [], "reports cleared by the removal")
+	check_clients_agree(ctx, "lost secrets, kicked")
 	return true

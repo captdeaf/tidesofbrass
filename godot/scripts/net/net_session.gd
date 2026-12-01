@@ -50,7 +50,15 @@ signal paused_changed(paused: bool, missing: Array)
 ## The lobby owner removed `seat` (its Flagship sank), on every client.
 signal player_kicked(seat: int)
 signal desync_detected(turn: int, message: String)
+## A seat broke the protocol (bad reveal, seal or disclosure, invalid or
+## malformed input, equivocation). The game freezes (see frozen_changed);
+## it does not end.
 signal protocol_violation(message: String)
+## frozen: nothing advances until the lobby owner removes one of `seats`
+## (the suspects: usually one; two when it can't be told which of them
+## cheated). reason: what happened. Emitted again (false, [], "") when the
+## freeze lifts.
+signal frozen_changed(frozen: bool, seats: Array, reason: String)
 signal game_over(winners: Array)
 
 var transport
@@ -62,8 +70,10 @@ var is_host := false
 var session: Dictionary = {}
 var m = null
 var paused := false
-## Why the game stopped ("" while fine). error_kind: "refused" | "desync" |
-## "violation" | "secret_lost".
+## Why the game stopped for good ("" while fine). error_kind: "refused" |
+## "desync" (state hashes or logs differ, nobody to blame) | "violation"
+## (only the lobby owner's own kick messages, or an internal failure). A
+## violation by a player freezes the game instead (frozen()).
 var error := ""
 var error_kind := ""
 ## Versions this client announces (tests may change them).
@@ -71,6 +81,12 @@ var local_versions: Dictionary = Protocol.local_versions()
 ## turn -> this client's Match.state_hash() after that turn's clean-up (or at
 ## game over). Read-only.
 var hashes: Dictionary = {}
+## Host: a connected peer that holds no seat is cut after this long (it has
+## to say hello and take a seat first).
+var stranger_timeout_ms := 10000
+
+const MAX_EARLY_PER_PEER := 256
+const MAX_EARLY := 1024
 
 var _bots := {}          # seat -> bot object (seats this client runs)
 var _pool := {}          # key -> {"from": peer, "msg": Dictionary} (opened inputs)
@@ -80,7 +96,14 @@ var _sealed := {}        # key -> {"from", "msg"}: secret inputs held unopened (
 ##   "<turn>:choice:<tick>|<seat>" -> {"input": {} | {"slot": s}, "salt", "card", "slot_salt"}
 var _secrets := {}
 var _outbox: Array = []  # input messages this client authored (resent after a rejoin)
-var _peer_hashes := {}   # turn -> {peer: hash}
+var _peer_hashes := {}   # turn -> {peer: {epoch: hash}}
+var _hash_epochs := {}   # turn -> removals in the log when this client took hashes[turn]
+var _frozen := {}        # {} or {kind: "violation" | "secret_lost", reason, seats}
+var _reports := {}       # host: peer -> {seats, reason} from blame messages
+var _strangers := {}     # host: connected peer without a seat -> cut deadline (msec)
+var _reserved := {}      # host: seats reserved for a peer at host() (kept when it leaves the lobby)
+var _early_count := {}   # peer -> inputs queued in _early
+var _kick_next := {}     # a kick that arrived while the previous removal was still being applied
 var _connected := {}     # peer -> true
 var _missing := {}       # peer -> true: members with a ship afloat who are not connected
 var _early: Array = []   # [from, msg] inputs received before the match exists
@@ -104,6 +127,9 @@ func _init(t) -> void:
 	transport.peer_disconnected.connect(_on_peer_disconnected)
 	for p in transport.peers():
 		_connected[p] = true
+	# A star transport (ENet) relays only what the host's session allows.
+	if transport.has_method("set_relay_filter"):
+		transport.set_relay_filter(_may_relay)
 
 
 func local_id() -> int:
@@ -113,6 +139,7 @@ func local_id() -> int:
 ## Deliver network events and advance. Call every frame.
 func poll() -> void:
 	transport.poll()
+	_cut_strangers()
 	_advance()
 
 
@@ -148,6 +175,7 @@ func host(cfg: Dictionary) -> String:
 			peer = Protocol.peer_str(local_id())
 		elif reserved.has(i):
 			peer = Protocol.peer_str(int(reserved[i]))
+			_reserved[i] = true
 		seats.append({"kind": kind, "peer": peer})
 	session = local_versions.duplicate()
 	session.merge({"seed": str(int(cfg["seed"])), "map": map, "player_count": kinds.size(),
@@ -269,14 +297,19 @@ func finish_shopping(seat: int = -1) -> String:
 ## (kicking the missing player ends the pause). Every client first stops
 ## where it is and reports its position; the host then names the point
 ## where the removal applies and every client applies it there. Returns "" or
-## an error; player_kicked(seat) is emitted when it is applied.
+## an error; player_kicked(seat) is emitted when it is applied. Allowed while
+## frozen (removing an offender lifts the freeze). While a removal is still
+## waiting for reports (kick_waiting_for() not empty), kick(other seat)
+## retargets it (e.g. to the member that does not answer) and cancel_kick()
+## drops it.
 func kick(seat: int) -> String:
 	if not is_host:
 		return "Only the lobby owner can remove a player"
 	if state != State.PLAYING or m == null:
 		return "The game is not running"
 	if not _kick.is_empty():
-		return "A removal is already in progress"
+		if _kick_host.is_empty() or _kick_host["sent"] or int(_kick_host["seat"]) == seat:
+			return "A removal is already in progress"
 	var err: String = m.remove_player_error(seat)
 	if err != "":
 		return err
@@ -291,11 +324,32 @@ func kick(seat: int) -> String:
 	return ""
 
 
+## Lobby owner: drop a removal that is still waiting for reports (a member
+## that never answers would otherwise hold it forever). Everyone is released
+## where it is. "" or an error.
+func cancel_kick() -> String:
+	if not is_host:
+		return "Only the lobby owner can remove a player"
+	if _kick_host.is_empty() or _kick_host["sent"]:
+		return "No removal is waiting"
+	var at: int = m.actions.size()
+	var go := {"t": Protocol.KICK_GO, "id": _kick_host["id"], "seat": _kick_host["seat"], "at": at, "from": at,
+		"log": [], "cancel": true}
+	_kick_host["sent"] = true
+	_last_go = go
+	transport.send_all(go)
+	_kick["go"] = go
+	_advance()
+	return ""
+
+
 # ---------------------------------------------------------------- state for the UI
 
 ## "idle" | "joining" | "lobby" | "placement" | "planning" | "revealing" |
-## "choosing" | "shopping" | "over" | "failed".
+## "choosing" | "shopping" | "frozen" | "over" | "failed".
 func phase() -> String:
+	if state == State.PLAYING and not _frozen.is_empty():
+		return "frozen"
 	match state:
 		State.IDLE:
 			return "idle"
@@ -408,7 +462,7 @@ func choice_options(seat: int = -1) -> Dictionary:
 ## Reveals and steal disclosures are sent automatically.
 func input_needed(seat: int = -1) -> String:
 	seat = _seat_arg(seat)
-	if state != State.PLAYING or paused or m == null or seat < 0:
+	if state != State.PLAYING or paused or m == null or seat < 0 or not _frozen.is_empty():
 		return ""
 	if seat_owner(seat) != local_id() or seat_kind(seat) != HUMAN:
 		return ""
@@ -457,7 +511,7 @@ func waiting_for() -> Array:
 					out.append(s)
 			if m.reveal_needed().is_empty():
 				for s in m.steals_needed():
-					if not _has(Protocol.disclose_key(id, s)):
+					if not _has(Protocol.disclose_key(id, s, m.removals_this_turn())):
 						out.append(s)
 			return out
 	var cid := _current_commit_step()
@@ -516,6 +570,69 @@ func kick_in_progress() -> bool:
 	return not _kick.is_empty()
 
 
+## Host: members whose report the pending removal still waits for (sorted);
+## [] when none is pending or it has been decided. Retarget with kick(seat)
+## or drop it with cancel_kick() if one of them never answers.
+func kick_waiting_for() -> Array:
+	var out := []
+	if is_host and not _kick_host.is_empty() and not _kick_host["sent"]:
+		for p in _kick_awaited():
+			if not _kick_host["acks"].has(p):
+				out.append(p)
+	return out
+
+
+## True while a protocol violation holds the game (D3): nothing is applied
+## until the lobby owner removes one of offender_seats(). The others' state
+## stays in step: an input that failed its check is never applied.
+func frozen() -> bool:
+	return not _frozen.is_empty()
+
+
+## The suspect seats of the freeze, sorted ([] when not frozen). One seat
+## when the culprit is certain; two when one of two players lied and it
+## can't be told which (removing either lifts the freeze).
+func offender_seats() -> Array:
+	var out: Array = _frozen.get("seats", []).duplicate()
+	out.sort()
+	return out
+
+
+## Peers owning the offender seats.
+func offender_peers() -> Array:
+	var out := []
+	for s in offender_seats():
+		var p := seat_owner(s)
+		if p >= 0 and not (p in out):
+			out.append(p)
+	out.sort()
+	return out
+
+
+## What froze the game ("" when not frozen).
+func freeze_reason() -> String:
+	return str(_frozen.get("reason", ""))
+
+
+## "violation" (another seat broke the protocol) | "secret_lost" (this
+## client can't reveal its own sealed cards: the host must remove its seat)
+## | "" when not frozen.
+func freeze_kind() -> String:
+	return str(_frozen.get("kind", ""))
+
+
+## Host: freezes other clients reported (blame messages; unverified claims,
+## for the lobby owner's information): [{peer, seats, reason}], by peer.
+## Cleared when a removal is applied.
+func reports() -> Array:
+	var out := []
+	var ps: Array = _reports.keys()
+	ps.sort()
+	for p in ps:
+		out.append({"peer": p, "seats": _reports[p]["seats"].duplicate(), "reason": _reports[p]["reason"]})
+	return out
+
+
 ## This client's own unrevealed secrets (per-slot cards and salts, Change
 ## Orders answers and their new slot cards), so a client that restarts
 ## mid-turn can still reveal what it committed. Store them locally, never
@@ -533,6 +650,14 @@ func import_secrets(s: Dictionary) -> void:
 
 func _on_peer_connected(peer: int) -> void:
 	_connected[peer] = true
+	# Host: a peer without a seat must say hello and take one in time.
+	if is_host and state != State.IDLE and not _known_peer(peer):
+		_strangers[peer] = Time.get_ticks_msec() + stranger_timeout_ms
+	# A joiner whose link to the host dropped in the lobby asks again (its
+	# seat may have been freed meanwhile).
+	if not is_host and state == State.LOBBY and peer == _host_peer():
+		state = State.JOINING
+		transport.send_to(peer, _hello())
 	# A player we were missing is back: ask for (or offer) a resync.
 	if (state == State.PLAYING or state == State.OVER) and _missing.has(peer):
 		transport.send_to(peer, _hello())
@@ -541,6 +666,9 @@ func _on_peer_connected(peer: int) -> void:
 
 func _on_peer_disconnected(peer: int) -> void:
 	_connected.erase(peer)
+	_strangers.erase(peer)
+	if is_host and state == State.LOBBY:
+		_free_lobby_seats(peer)
 	if state == State.PLAYING and peer in members() and _owns_living(peer):
 		_missing[peer] = true
 		_update_paused()
@@ -548,20 +676,86 @@ func _on_peer_disconnected(peer: int) -> void:
 	state_changed.emit()
 
 
+## Host, lobby: a joiner left before the start; its seats (unless reserved
+## for it at host()) are free again for a new joiner.
+func _free_lobby_seats(peer: int) -> void:
+	if peer == local_id():
+		return
+	var freed := false
+	for i in range(session.get("seats", []).size()):
+		if seat_owner(i) == peer and seat_kind(i) == HUMAN and not _reserved.has(i):
+			session["seats"][i]["peer"] = ""
+			freed = true
+	if freed:
+		transport.send_all({"t": Protocol.LOBBY, "session": session})
+		lobby_changed.emit(session.duplicate(true))
+
+
+## A peer this client listens to: a seat owner, or the lobby owner.
+func _known_peer(peer: int) -> bool:
+	return peer in members() or (peer == _host_peer() and peer >= 0)
+
+
+## Seats owned by `peer`.
+func _peer_seats(peer: int) -> Array:
+	var out := []
+	for i in range(session.get("seats", []).size()):
+		if seat_owner(i) == peer:
+			out.append(i)
+	return out
+
+
+## Host transport hook (EnetTransport relay): only seat owners' messages are
+## relayed to the others; a stranger reaches the host alone (to say hello).
+func _may_relay(from: int, _to: int, _msg: Dictionary) -> bool:
+	return _known_peer(from)
+
+
+## Host: cut a transport peer (it holds no seat).
+func _cut(peer: int) -> void:
+	_strangers.erase(peer)
+	if peer != local_id() and transport.has_method("drop_peer"):
+		transport.drop_peer(peer)
+
+
+## Host: cut connected peers that never took a seat in time.
+func _cut_strangers() -> void:
+	if not is_host or _strangers.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	for p in _strangers.keys():
+		if _known_peer(p):
+			_strangers.erase(p)
+		elif now > int(_strangers[p]):
+			push_warning("NetSession: cutting peer %d: it took no seat" % p)
+			_cut(p)
+
+
 func _on_message(from: int, msg: Dictionary) -> void:
 	if state == State.FAILED:
 		return
 	var t := str(msg.get("t", ""))
+	# Only seat owners (and the lobby owner) are heard, except a hello (to
+	# join) and anything while joining (the seats are not known yet; each
+	# handler checks the sender itself).
+	var heard := t == Protocol.HELLO or _known_peer(from) or state == State.JOINING
+	if not heard:
+		push_warning("NetSession: ignoring %s from peer %d, who holds no seat" % [t.left(20), from])
+		if is_host:
+			_cut(from)
+		return
 	match t:
 		Protocol.HELLO:
 			_on_hello(from, msg)
 		Protocol.REFUSE:
 			_on_refuse(from, msg)
 		Protocol.WELCOME:
+			msg["_via"] = from
 			_on_welcome(from, msg)
 		Protocol.LOBBY:
-			if state == State.LOBBY and not is_host and from == Protocol.peer_of(session.get("host")):
-				session = msg.get("session", session)
+			if state == State.LOBBY and not is_host and from == Protocol.peer_of(session.get("host")) \
+					and typeof(msg.get("session")) == TYPE_DICTIONARY:
+				session = msg["session"]
 				lobby_changed.emit(session.duplicate(true))
 				state_changed.emit()
 		Protocol.START:
@@ -574,11 +768,13 @@ func _on_message(from: int, msg: Dictionary) -> void:
 			_on_kick_ack(from, msg)
 		Protocol.KICK_GO:
 			_on_kick_go(from, msg)
+		Protocol.BLAME:
+			_on_blame(from, msg)
 		_:
 			if t in Protocol.INPUT_TYPES:
-				_on_input(from, msg, false)
+				_on_input(from, msg)
 			else:
-				push_warning("NetSession: ignoring unknown message type %s from peer %d" % [t, from])
+				push_warning("NetSession: ignoring unknown message type %s from peer %d" % [t.left(20), from])
 	_advance()
 
 
@@ -587,6 +783,8 @@ func _on_hello(from: int, msg: Dictionary) -> void:
 	if state == State.LOBBY and is_host:
 		if verr != "":
 			transport.send_to(from, {"t": Protocol.REFUSE, "reason": verr})
+			if not _known_peer(from):
+				_cut(from)
 			return
 		var seat := -1
 		for i in range(session["seats"].size()):
@@ -600,7 +798,9 @@ func _on_hello(from: int, msg: Dictionary) -> void:
 					break
 		if seat < 0:
 			transport.send_to(from, {"t": Protocol.REFUSE, "reason": "The game is full"})
+			_cut(from)
 			return
+		_strangers.erase(from)
 		transport.send_to(from, {"t": Protocol.WELCOME, "session": session, "started": false})
 		transport.send_all({"t": Protocol.LOBBY, "session": session})
 		lobby_changed.emit(session.duplicate(true))
@@ -612,9 +812,13 @@ func _on_hello(from: int, msg: Dictionary) -> void:
 		return
 	if verr != "":
 		transport.send_to(from, {"t": Protocol.REFUSE, "reason": verr})
+		if is_host and not _known_peer(from):
+			_cut(from)
 		return
 	if not (from in members()):
 		transport.send_to(from, {"t": Protocol.REFUSE, "reason": "This game has already started"})
+		if is_host:
+			_cut(from)
 		return
 	var pool := []
 	for k in _pool:
@@ -629,7 +833,7 @@ func _on_hello(from: int, msg: Dictionary) -> void:
 func _on_refuse(from: int, msg: Dictionary) -> void:
 	if state != State.JOINING:
 		return
-	_fail("refused", "Join refused by peer %d: %s" % [from, str(msg.get("reason", "?"))])
+	_fail("refused", "Join refused by peer %d: %s" % [from, str(msg.get("reason", "?")).left(300)])
 	join_refused.emit(error)
 
 
@@ -639,12 +843,20 @@ func _on_welcome(from: int, msg: Dictionary) -> void:
 		return
 	var verr := Protocol.version_error(s, local_versions)
 	if state == State.JOINING:
+		# A lobby admission comes from the lobby owner it names; a resync
+		# from a seat owner of the game it describes.
+		var started := bool(msg.get("started", false))
+		if not started and from != Protocol.peer_of(s.get("host")):
+			return
 		if verr != "":
 			_fail("refused", "Can't join: " + verr)
 			join_refused.emit(error)
 			return
 		session = s
-		if bool(msg.get("started", false)):
+		if started:
+			if typeof(msg.get("log")) != TYPE_ARRAY or (not (from in members()) and from != _host_peer()):
+				session = {}
+				return
 			_begin_match(msg.get("log", []), msg)
 		else:
 			state = State.LOBBY
@@ -656,7 +868,7 @@ func _on_welcome(from: int, msg: Dictionary) -> void:
 	if not bool(msg.get("started", false)) or not (from in members()):
 		return
 	if not _same_session(s):
-		_violation("Peer %d sent a resync for a different game" % from)
+		_violation("Peer %d sent a resync for a different game" % from, _peer_seats(from))
 		return
 	_resync(msg)
 
@@ -680,8 +892,10 @@ func _on_resumed(from: int, msg: Dictionary) -> void:
 		return
 	if _missing.erase(from):
 		_update_paused()
-	if Protocol.whole(msg.get("actions")) == m.actions.size() and str(msg.get("hash")) != m.state_hash():
-		_desync(m.turn, "Desync after peer %d rejoined (turn %d): its replayed state differs from this client's" % [from, m.turn])
+	if Protocol.whole(msg.get("actions")) == m.actions.size() and str(msg.get("hash")) != m.state_hash() \
+			and not _kicked_peer(from):
+		_violation("Peer %d rejoined with a game state that differs from this client's (turn %d)" % [from, m.turn],
+			_peer_seats(from))
 		return
 	for out in _live_outbox():
 		transport.send_to(from, out)
@@ -692,6 +906,20 @@ func _on_resumed(from: int, msg: Dictionary) -> void:
 			"from": _kick_host["from"]})
 	elif is_host and not _last_go.is_empty():
 		transport.send_to(from, _last_go)
+
+
+## Host: another client froze and names the seats it blames (shown to the
+## lobby owner by reports(); not verified).
+func _on_blame(from: int, msg: Dictionary) -> void:
+	if not is_host or not (from in members()) or typeof(msg.get("seats")) != TYPE_ARRAY:
+		return
+	var seats := []
+	for s in msg["seats"]:
+		var i := Protocol.whole(s)
+		if i >= 0 and i < session["seats"].size() and not (i in seats) and seats.size() < 6:
+			seats.append(i)
+	_reports[from] = {"seats": seats, "reason": str(msg.get("reason", "")).left(300)}
+	state_changed.emit()
 
 
 # ---------------------------------------------------------------- kick (lobby owner removes a player)
@@ -711,6 +939,9 @@ func _on_kick(from: int, msg: Dictionary) -> void:
 	var seat := Protocol.whole(msg.get("seat"))
 	var from_i := Protocol.whole(msg.get("from"))
 	if id == "" or seat < 0 or from_i < 1 or _kicks_done.has(id):
+		return
+	if not _kick.is_empty() and _kick["id"] != id and not _kick["go"].is_empty():
+		_kick_next = msg  # the previous removal is still being applied here
 		return
 	if _kick.is_empty() or _kick["id"] != id:
 		_kick = {"id": id, "seat": seat, "from": from_i, "go": {}}
@@ -748,8 +979,13 @@ func _kick_awaited() -> Array:
 	return out
 
 
-## Host: once every awaited member has reported, catch up to the furthest
-## position, then tell everyone where the removal applies.
+## Host: once every awaited member has reported, catch up as far as the
+## reported logs go, but only with entries the host can verify from its own
+## pool (the inputs it holds, their commitments and seat ownership), then
+## tell everyone where the removal applies. An entry it can't verify (a
+## forged one, or one whose input has not reached the host yet) stops the
+## catch-up there; clients past that point rewind. kick_go only ever carries
+## the host's own log.
 func _kick_check() -> void:
 	if not is_host or _kick_host.is_empty() or _kick_host["sent"] or state != State.PLAYING:
 		return
@@ -758,34 +994,168 @@ func _kick_check() -> void:
 		if not _kick_host["acks"].has(p):
 			return
 	var from_i: int = _kick_host["from"]
-	var best: Array = m.actions.slice(from_i)
+	var furthest: int = m.actions.size()
 	var min_pos: int = m.actions.size()
 	for p in awaited:
 		var a: Dictionary = _kick_host["acks"][p]
 		min_pos = mini(min_pos, Protocol.whole(a["actions"]))
-		if a["log"].size() > best.size():
-			best = a["log"]
-	for p in awaited:
-		var log: Array = _kick_host["acks"][p]["log"]
-		for i in range(log.size()):
-			if not Protocol.same_entry(log[i], best[i]):
-				_desync(m.turn, "Desync found while removing a player: peer %d's log differs at entry %d" % [p, from_i + i])
-				return
-	for i in range(m.actions.size() - from_i, best.size()):
-		var err := _apply_entry(best[i])
-		if err != "":
-			_violation("Can't catch up to remove a player: entry %d (%s): %s" % [from_i + i, str(best[i].get("type")), err])
-			return
+		furthest = maxi(furthest, from_i + a["log"].size())
+	while m.actions.size() < furthest and m.remove_player_error(int(_kick_host["seat"])) == "":
+		var i: int = m.actions.size() - from_i
+		var applied := false
+		var why := ""
+		for p in awaited:
+			var log: Array = _kick_host["acks"][p]["log"]
+			if i < 0 or i >= log.size():
+				continue
+			why = _verify_entry(log[i])
+			if why != "":
+				push_warning("NetSession: not taking peer %d's log entry %d for the removal: %s" % [p, from_i + i, why])
+				continue
+			var err := _apply_entry(log[i])
+			if err != "":
+				push_warning("NetSession: peer %d's log entry %d failed: %s" % [p, from_i + i, err])
+				continue
+			applied = true
+			break
+		if not applied:
+			break
 	var at: int = m.actions.size()
 	var seat: int = _kick_host["seat"]
 	var cancel: bool = m.remove_player_error(seat) != ""
-	min_pos = mini(min_pos, at)
+	min_pos = clampi(min_pos, _previous_turn_start(), at)
 	var go := {"t": Protocol.KICK_GO, "id": _kick_host["id"], "seat": seat, "at": at, "from": min_pos,
 		"log": Match.to_json_safe(m.actions.slice(min_pos, at)), "cancel": cancel}
 	_kick_host["sent"] = true
 	_last_go = go
 	transport.send_all(go)
 	_kick["go"] = go
+
+
+## Log index of the previous turn's start_turn (1 if none): how far back a
+## kick_go's catch-up log reaches. Honest clients are never further behind
+## (the next turn's seals wait for the previous turn's hashes).
+func _previous_turn_start() -> int:
+	var seen := 0
+	for k in range(m.actions.size() - 1, 0, -1):
+		if str(m.actions[k]["type"]) == "start_turn":
+			seen += 1
+			if seen == 2:
+				return k
+	return 1
+
+
+## Host: "" if log entry `e` (from a member's kick_ack) is exactly the next
+## engine input this client's own driver would apply from its own pool, else
+## why not. Never trusts the entry's content beyond comparing it.
+func _verify_entry(e) -> String:
+	if typeof(e) != TYPE_DICTIONARY:
+		return "not a log entry"
+	var err: String = m.action_error(e)
+	if err != "":
+		return err
+	_open_held()
+	var type := str(e.get("type", ""))
+	var p := Protocol.whole(e.get("player"))
+	match type:
+		"start_turn":
+			return "" if _needs_start_turn() else "no turn to start"
+		"end_turn":
+			return "" if m.phase == Match.Phase.MARKET and m.current_shopper() < 0 else "shopping is not over"
+		"resolve_turn":
+			if m.phase == Match.Phase.PLANNING:
+				if _needs_start_turn():
+					return "the turn has not started"
+				for s in _step_seats(Protocol.plan_step(m.turn)):
+					if not _logged_this_turn("seal", s):
+						return "a seal is missing"
+			return ""
+		"place":
+			if p != m.current_placer():
+				return "not this seat's turn to place"
+			var q = _pool.get(Protocol.place_key(p))
+			if q == null:
+				return "no placement from that seat here"
+			if not Protocol.same_entry(q["msg"]["cell"], e.get("pos")) or not Protocol.same_entry(q["msg"]["facing"], e.get("facing")):
+				return "differs from the seat's placement"
+		"seal":
+			var id := Protocol.plan_step(m.turn)
+			var seats := _step_seats(id)
+			var next := -1
+			for s in seats:
+				if not _pool.has(Protocol.commit_key(id, s)) or not _pool.has(Protocol.seal_key(id, s)):
+					return "a commit or seal is missing here"
+				var why := _seal_check(id, s)
+				if why != "":
+					return why
+				if next < 0 and not _logged_this_turn("seal", s):
+					next = s
+			if p != next:
+				return "out of order"
+			if not Protocol.same_entry(_pool[Protocol.seal_key(id, p)]["msg"]["filled"], e.get("filled")):
+				return "differs from the seat's seal"
+		"reveal_slot":
+			var need: Array = m.reveal_needed()
+			if need.is_empty() or p != need[0]:
+				return "out of order"
+			var id := Protocol.tick_step(m.turn, m.next_tick())
+			for s in need:
+				if not _pool.has(Protocol.slot_key(id, s)):
+					return "a card of this tick is missing here"
+				var why := _slot_check(id, s, m.next_tick())
+				if why != "":
+					return why
+			if str(_pool[Protocol.slot_key(id, p)]["msg"]["card"]) != str(e.get("card")):
+				return "differs from the seat's card"
+		"disclose":
+			var steals: Array = m.steals_needed()
+			if steals.is_empty() or p != steals[0]:
+				return "out of order"
+			var id := Protocol.tick_step(m.turn, m.next_tick())
+			var ep: int = m.removals_this_turn()
+			for v in steals:
+				var q = _pool.get(Protocol.disclose_key(id, v, ep))
+				if q == null:
+					return "a disclosure is missing here"
+				var why: String = m.disclose_error(v, q["msg"]["cards"])
+				if why != "":
+					return why
+			if not Protocol.same_entry(_pool[Protocol.disclose_key(id, p, ep)]["msg"]["cards"], e.get("cards")):
+				return "differs from the seat's disclosure"
+		"choice":
+			var id := _choice_id()
+			var next := -1
+			var input := {}
+			for s in _step_seats(id):
+				if m.choice_for(s)["answered"]:
+					continue
+				var r := _checked_answer(id, s)
+				if r["error"] != "":
+					return r["error"]
+				if next < 0:
+					next = s
+					input = r["input"]
+			if p != next:
+				return "out of order"
+			if not Protocol.same_entry(Protocol.normalize_answer(e.get("answer")), input):
+				return "differs from the seat's answer"
+		"buy", "finish_shopping":
+			var i: int = m.current_shopper()
+			if p != i:
+				return "not this seat's turn to shop"
+			var q = _pool.get(Protocol.shop_key(m.turn, i, _shop_count(i)))
+			if q == null:
+				return "no such purchase here"
+			var msg: Dictionary = q["msg"]
+			if type == "buy":
+				if str(msg["t"]) != Protocol.BUY or Protocol.whole(msg["row"]) != Protocol.whole(e.get("row")) \
+						or str(msg["card"]) != str(e.get("card")):
+					return "differs from the seat's purchase"
+			elif str(msg["t"]) != Protocol.FINISH:
+				return "differs from the seat's purchase"
+		_:
+			return "the lobby owner does not take %s entries from other clients" % type.left(20)
+	return ""
 
 
 ## Member: where the removal applies.
@@ -802,7 +1172,8 @@ func _on_kick_go(from: int, msg: Dictionary) -> void:
 	var at := Protocol.whole(msg.get("at"))
 	var from_i := Protocol.whole(msg.get("from"))
 	if seat < 0 or at < 1 or from_i < 1 or from_i > at or msg["log"].size() != at - from_i:
-		_violation("Malformed kick_go from the lobby owner")
+		_fail("violation", "Malformed kick_go from the lobby owner")
+		protocol_violation.emit(error)
 		return
 	for i in range(from_i, mini(at, m.actions.size())):
 		if not Protocol.same_entry(msg["log"][i - from_i], m.actions[i]):
@@ -815,8 +1186,9 @@ func _on_kick_go(from: int, msg: Dictionary) -> void:
 
 
 ## Apply a pending kick_go: catch up to `at` (one log entry per call), then
-## remove the seat. True if anything changed. Runs even while paused (a
-## removal of the missing player is what ends the pause).
+## remove the seat. True if anything changed. Runs even while paused or
+## frozen (a removal of the missing player or of an offender is what ends
+## the pause or the freeze). A cancel releases this client where it is.
 func _kick_step() -> bool:
 	if _kick.is_empty() or _kick["go"].is_empty():
 		return false
@@ -824,11 +1196,13 @@ func _kick_step() -> bool:
 	var at := Protocol.whole(go["at"])
 	var from_i := Protocol.whole(go["from"])
 	var seat := Protocol.whole(go["seat"])
-	var cancel := bool(go.get("cancel", false))
+	if bool(go.get("cancel", false)):
+		_end_kick(seat, false)
+		return true
 	var size: int = m.actions.size()
 	if size > at:
 		var e: Dictionary = m.actions[at]
-		if cancel or (str(e["type"]) == "remove_player" and int(e["player"]) == seat):
+		if str(e["type"]) == "remove_player" and int(e["player"]) == seat:
 			_end_kick(seat, false)  # already applied (it came with a resync log)
 			return true
 		# This client went past the removal point (it was not asked to stop):
@@ -838,9 +1212,7 @@ func _kick_step() -> bool:
 			_desync(m.turn, "Can't rewind to the removal point: %s" % r["error"])
 			return false
 		m = r["match"]
-		for t in hashes.keys():
-			if t >= m.turn:
-				hashes.erase(t)
+		_after_replace(at)
 		return true
 	if size < at:
 		if size < from_i:
@@ -850,13 +1222,10 @@ func _kick_step() -> bool:
 			_desync(m.turn, "Can't catch up to the removal point (entry %d): %s" % [size, err])
 			return false
 		return true
-	if cancel:
-		_end_kick(seat, false)
-		return true
 	var err: String = m.remove_player(seat)
 	if err != "":
-		_violation("Can't remove %s: %s" % [_seat_name(seat), err])
-		return false
+		_end_kick(seat, false)  # it sank on its own meanwhile
+		return true
 	_end_kick(seat, true)
 	return true
 
@@ -868,48 +1237,91 @@ func _end_kick(seat: int, applied: bool) -> void:
 		_kick_host = {}
 	_recompute_missing()
 	if applied:
+		_reports.clear()
 		player_kicked.emit(seat)
+		_unfreeze_if_cleared()
 	state_changed.emit()
+	if not _kick_next.is_empty():
+		var nxt := _kick_next
+		_kick_next = {}
+		_on_kick(_host_peer(), nxt)
+
+
+## m was replaced by a replay that shares its first `shared` log entries
+## with the old match (a rewind to a removal point, or a resync log). Hashes
+## of turns that did not end inside the shared part are void: drop them and
+## this client's hash messages for them (a new hash for such a turn carries a
+## new removal epoch, so it never conflicts with the old one).
+func _after_replace(shared: int) -> void:
+	var keep := {}
+	for k in range(mini(shared, m.actions.size())):
+		var a: Dictionary = m.actions[k]
+		if str(a["type"]) == "end_turn":
+			keep[int(a["turn"])] = true
+	for t in hashes.keys():
+		if not keep.has(t):
+			hashes.erase(t)
+			_hash_epochs.erase(t)
+	var ob := []
+	for msg in _outbox:
+		if str(msg["t"]) == Protocol.HASH and not keep.has(Protocol.turn_of(msg)):
+			continue
+		ob.append(msg)
+	_outbox = ob
+	if not m.is_over():
+		_over_emitted = false
 
 
 # ---------------------------------------------------------------- inputs from the network
 
-## Pool a game input or a state hash. relay: it came inside a welcome (the
-## original sender is recorded there).
-func _on_input(from: int, msg: Dictionary, relay: bool) -> void:
+## Pool a game input, a state hash or a `sealed` check. via: the provider
+## whose welcome relayed it (-1: it came from `from` directly); a bad relayed
+## input is blamed on both.
+func _on_input(from: int, msg: Dictionary, via: int = -1) -> void:
 	if m == null:
-		_early.append([from, msg])
+		_queue_early(from, msg)
 		return
+	if not _known_peer(from):
+		push_warning("NetSession: ignoring %s from peer %d, who holds no seat" % [str(msg.get("t")).left(20), from])
+		return
+	var suspects := _peer_seats(from)
+	if via >= 0 and via != from:
+		for s in _peer_seats(via):
+			if not (s in suspects):
+				suspects.append(s)
 	var serr := Protocol.shape_error(msg)
 	if serr != "":
-		_violation("Malformed %s from peer %d: %s" % [str(msg.get("t")), from, serr])
+		_violation("Malformed %s from peer %d: %s" % [str(msg.get("t")).left(20), from, serr], suspects)
 		return
+	msg = Protocol.strip(msg)
 	var t := str(msg["t"])
 	# Authenticity: only a seat's owner may speak for it (the host for bots).
-	if t == Protocol.HASH:
+	if t == Protocol.HASH or t == Protocol.SEALED:
 		if Protocol.peer_of(msg["peer"]) != from:
-			_violation("Peer %d sent a state hash in another peer's name" % from)
+			_violation("Peer %d sent a %s message in another peer's name" % [from, t], suspects)
 			return
+		if _kicked_peer(from):
+			return  # a removed player's client may have run past the removal: not compared
 	else:
 		var seat := Protocol.whole(msg["seat"])
 		if seat >= m.players.size():
-			_violation("Peer %d sent an input for seat %d, which does not exist" % [from, seat])
+			_violation("Peer %d sent an input for seat %d, which does not exist" % [from, seat], suspects)
 			return
 		if seat_owner(seat) != from:
-			_violation("Peer %d sent an input for seat %d (%s), which it does not own" % [from, seat, _seat_name(seat)])
+			_violation("Peer %d sent an input for seat %d (%s), which it does not own" % [from, seat, _seat_name(seat)], suspects)
 			return
-	if _is_stale(msg):
+	if _is_stale(msg) or _too_far(msg):
 		return
 	var key := Protocol.key_of(msg)
 	var entry := {"from": from, "msg": msg}
 	var old = _pool.get(key, _sealed.get(key))
 	if old != null:
 		if not Protocol.same_entry(old["msg"], msg):
-			_violation("%s sent two different %s messages for the same step (%s)" % [_who(msg, from), t, key])
+			_violation("%s sent two different %s messages for the same step (%s)" % [_who(msg, from), t, key], suspects)
 		return
 	if t == Protocol.HASH:
 		_pool[key] = entry
-		_check_hash(Protocol.whole(msg["turn"]), from, str(msg["hash"]))
+		_check_hash(Protocol.whole(msg["turn"]), from, str(msg["hash"]), Protocol.whole(msg["epoch"]))
 		return
 	if t in Protocol.SECRET_TYPES and not _may_open(msg):
 		# A seal, answer or card can arrive before this client may open it
@@ -919,6 +1331,36 @@ func _on_input(from: int, msg: Dictionary, relay: bool) -> void:
 		return
 	_pool[key] = entry
 	state_changed.emit()
+
+
+## Before the match exists: inputs that overtook the start (or a resync)
+## wait here. Only from seat owners once the seats are known, at most
+## MAX_EARLY_PER_PEER per peer and MAX_EARLY in all.
+func _queue_early(from: int, msg: Dictionary) -> void:
+	if state != State.JOINING and state != State.LOBBY:
+		return
+	if state == State.LOBBY and not _known_peer(from):
+		return
+	var n: int = _early_count.get(from, 0)
+	if n >= MAX_EARLY_PER_PEER or _early.size() >= MAX_EARLY:
+		push_warning("NetSession: dropping an early input from peer %d (queue full)" % from)
+		return
+	_early_count[from] = n + 1
+	_early.append([from, msg])
+
+
+## True for an input too far ahead to be honest (it would only grow memory):
+## more than one turn ahead, or a removal epoch beyond the number of seats.
+func _too_far(msg: Dictionary) -> bool:
+	var t := str(msg["t"])
+	if t == Protocol.PLACE:
+		return false
+	var far: bool = Protocol.turn_of(msg) > m.turn + 1
+	if t == Protocol.HASH or t == Protocol.DISCLOSE:
+		far = far or Protocol.whole(msg["epoch"]) > m.players.size()
+	if far:
+		push_warning("NetSession: dropping a %s for turn %d (this client is on turn %d)" % [t, Protocol.turn_of(msg), m.turn])
+	return far
 
 
 ## Where this client is inside the current turn: placement -1, planning 0,
@@ -955,7 +1397,12 @@ func _may_open(msg: Dictionary) -> bool:
 func _is_stale(msg: Dictionary) -> bool:
 	var t := str(msg["t"])
 	if t == Protocol.HASH:
-		return false
+		return Protocol.whole(msg["turn"]) < m.turn - 2  # only the last turns are ever compared
+	if t == Protocol.SEALED:
+		return Protocol.whole(msg["turn"]) < m.turn
+	if t == Protocol.DISCLOSE and Protocol.whole(msg["turn"]) == m.turn \
+			and Protocol.whole(msg["epoch"]) < m.removals_this_turn():
+		return true  # made before a removal reset this tick's disclosures
 	if t == Protocol.PLACE:
 		return m.phase != Match.Phase.PLACEMENT or Protocol.whole(msg["seat"]) < m.current_placer()
 	var turn := Protocol.whole(msg["turn"])
@@ -998,8 +1445,9 @@ func _begin_match(log: Array, welcome: Dictionary = {}) -> void:
 	game_started.emit()
 	var early := _early
 	_early = []
+	_early_count = {}
 	for e in early:
-		_on_input(e[0], e[1], false)
+		_on_input(e[0], e[1])
 	if not welcome.is_empty():
 		_after_resync(welcome)
 	_advance()
@@ -1007,16 +1455,20 @@ func _begin_match(log: Array, welcome: Dictionary = {}) -> void:
 
 ## Mid-game welcome to a client that already has a match (it reconnected).
 func _resync(msg: Dictionary) -> void:
-	var theirs: Array = msg.get("log", [])
+	if typeof(msg.get("log")) != TYPE_ARRAY:
+		return
+	var theirs: Array = msg["log"]
 	var ours: Array = m.actions
 	var k := mini(theirs.size(), ours.size())
 	var take_theirs := theirs.size() > ours.size()
+	var shared := k
 	for i in range(k):
 		if not Protocol.same_entry(theirs[i], ours[i]):
 			# A removal applied while this client was away (it had gone past
 			# the removal point) is the lobby owner's call: take that log.
 			if typeof(theirs[i]) == TYPE_DICTIONARY and str(theirs[i].get("type")) == "remove_player":
 				take_theirs = true
+				shared = i
 				break
 			_desync(m.turn, "Desync: the resync log differs from this client's at entry %d" % i)
 			return
@@ -1027,6 +1479,7 @@ func _resync(msg: Dictionary) -> void:
 			_desync(m.turn, "Can't replay the resync log: %s" % r["error"])
 			return
 		m = r["match"]
+		_after_replace(shared)
 		if m.is_over():
 			state = State.PLAYING  # _advance() reports the end
 		for seat in kicked_seats():
@@ -1039,9 +1492,13 @@ func _resync(msg: Dictionary) -> void:
 
 
 func _merge_welcome(msg: Dictionary) -> void:
-	for e in msg.get("pool", []):
+	var via := Protocol.whole(msg.get("_via"), -1)
+	var pool = msg.get("pool", [])
+	if typeof(pool) != TYPE_ARRAY:
+		return
+	for e in pool:
 		if typeof(e) == TYPE_DICTIONARY and typeof(e.get("msg")) == TYPE_DICTIONARY:
-			_on_input(Protocol.peer_of(e.get("from")), e["msg"], true)
+			_on_input(Protocol.peer_of(e.get("from")), e["msg"], via)
 
 
 func _after_resync(msg: Dictionary) -> void:
@@ -1075,7 +1532,7 @@ func _backfill_hashes() -> void:
 		if not hashes.has(t):
 			var r := Match.replay(m.actions, null, k + 1)
 			if r["match"] != null:
-				_record_hash(t, r["match"].state_hash(), k + 1)
+				_record_hash(t, r["match"].state_hash(), k + 1, _removals(k + 1))
 		return
 
 
@@ -1092,7 +1549,7 @@ func _advance() -> void:
 			break
 		if _kick_step():
 			continue
-		if paused or not _kick.is_empty():
+		if paused or not _kick.is_empty() or not _frozen.is_empty():
 			break
 		if not _step_once() and not _again:
 			break
@@ -1139,7 +1596,7 @@ func _placement_step() -> bool:
 		var msg: Dictionary = _pool[key]["msg"]
 		var err: String = m.place_error(i, msg["cell"], msg["facing"])
 		if err != "":
-			_violation("Invalid placement for %s: %s" % [_seat_name(i), err])
+			_violation("Invalid placement for %s: %s" % [_seat_name(i), err], [i])
 			return false
 		m.place_ship(i, msg["cell"], msg["facing"])
 		state_changed.emit()
@@ -1189,7 +1646,12 @@ func _plan_step() -> bool:
 	for s in seats:
 		var err := _seal_check(id, s)
 		if err != "":
-			_violation(err)
+			_violation(err, _seal_suspects(id, s, err))
+			return false
+	match _sealed_gate(id, seats):
+		"sent":
+			return true
+		"wait", "bad":
 			return false
 	for s in seats:
 		if not _logged_this_turn("seal", s):
@@ -1197,6 +1659,47 @@ func _plan_step() -> bool:
 			state_changed.emit()
 			return true
 	return _resolve()
+
+
+## Every client lists the seals it holds (digests) in a `sealed` message
+## and applies them only once every connected member's list agrees with its
+## own: a seat that sealed differently towards different players is caught
+## here, before anything is applied. "ok" | "sent" | "wait" | "bad".
+func _sealed_gate(id: String, seats: Array) -> String:
+	var mine := {}
+	for s in seats:
+		mine[str(s)] = Protocol.seal_digest(_pool[Protocol.seal_key(id, s)]["msg"])
+	if not _pool.has(Protocol.sealed_key(m.turn, local_id())):
+		_send({"t": Protocol.SEALED, "turn": m.turn, "peer": Protocol.peer_str(local_id()), "seals": mine})
+		return "sent"
+	for p in members():
+		if p == local_id() or not _connected.has(p) or _kicked_peer(p):
+			continue
+		var q = _pool.get(Protocol.sealed_key(m.turn, p))
+		if q == null:
+			return "wait"
+		for s in seats:
+			if str(q["msg"]["seals"].get(str(s), "")) != mine[str(s)]:
+				var who := [s]
+				for x in _peer_seats(p):
+					if not (x in who):
+						who.append(x)
+				_violation("The seal of %s for turn %d differs between clients: peer %d holds another one (%s sealed differently towards different players, or peer %d lied)" \
+					% [_seat_name(s), m.turn, p, _seat_name(s), p], who)
+				return "bad"
+	return "ok"
+
+
+## Who to blame for a failed seal check: a `seen` mismatch can be the
+## sealer lying or another seat equivocating its commit.
+func _seal_suspects(id: String, s: int, err: String) -> Array:
+	var out := [s]
+	if err.contains("saw different commits"):
+		var seen: Dictionary = _pool[Protocol.seal_key(id, s)]["msg"]["seen"]
+		for x in _step_seats(id):
+			if str(seen.get(str(x), "")) != Protocol.seen_entry(_pool[Protocol.commit_key(id, x)]["msg"]) and not (x in out):
+				out.append(x)
+	return out
 
 
 func _seal_check(id: String, s: int) -> String:
@@ -1235,30 +1738,34 @@ func _tick_step() -> bool:
 		for s in need:
 			var err := _slot_check(id, s, k)
 			if err != "":
-				_violation(err)
+				_violation(err, [s])
 				return false
 		m.reveal_slot(need[0], _pool[Protocol.slot_key(id, need[0])]["msg"]["card"])
 		state_changed.emit()
 		return true
 	var steals: Array = m.steals_needed()
 	if not steals.is_empty():
+		# Disclosures are keyed by the removal epoch: a removal while revealing
+		# drops them all and the victims disclose again.
+		var ep: int = m.removals_this_turn()
 		for v in steals:
-			if seat_owner(v) == local_id() and not _has(Protocol.disclose_key(id, v)):
+			if seat_owner(v) == local_id() and not _has(Protocol.disclose_key(id, v, ep)):
 				var own := own_plan(v)
 				if own.is_empty():
 					_lost(v, "steal disclosure")
 					return false
-				_send({"t": Protocol.DISCLOSE, "step": id, "turn": m.turn, "seat": v, "cards": m.steal_disclosure(v, own)})
+				_send({"t": Protocol.DISCLOSE, "step": id, "turn": m.turn, "seat": v, "epoch": ep,
+					"cards": m.steal_disclosure(v, own)})
 				return true
 		for v in steals:
-			if not _pool.has(Protocol.disclose_key(id, v)):
+			if not _pool.has(Protocol.disclose_key(id, v, ep)):
 				return false
 		for v in steals:
-			var err: String = m.disclose_error(v, _pool[Protocol.disclose_key(id, v)]["msg"]["cards"])
+			var err: String = m.disclose_error(v, _pool[Protocol.disclose_key(id, v, ep)]["msg"]["cards"])
 			if err != "":
-				_violation("%s sent an invalid steal disclosure (turn %d, tick %d): %s" % [_seat_name(v), m.turn, k + 1, err])
+				_violation("%s sent an invalid steal disclosure (turn %d, tick %d): %s" % [_seat_name(v), m.turn, k + 1, err], [v])
 				return false
-		m.disclose_steal(steals[0], _pool[Protocol.disclose_key(id, steals[0])]["msg"]["cards"])
+		m.disclose_steal(steals[0], _pool[Protocol.disclose_key(id, steals[0], ep)]["msg"]["cards"])
 		state_changed.emit()
 		return true
 	return _resolve()
@@ -1310,29 +1817,41 @@ func _choice_step() -> bool:
 	for s in seats:
 		if m.choice_for(s)["answered"]:
 			continue
-		var rev: Dictionary = _pool[Protocol.reveal_key(id, s)]["msg"]
-		var input = Protocol.normalize_answer(rev["input"])
-		if input == null:
-			_violation("%s revealed a malformed Change Orders answer (turn %d)" % [_seat_name(s), m.turn])
+		var r := _checked_answer(id, s)
+		if r["error"] != "":
+			_violation(r["error"], r["suspects"])
 			return false
-		var want: String = _pool[Protocol.commit_key(id, s)]["msg"]["hash"]
-		if Protocol.commit_hash(id, s, input, str(rev["salt"])) != want:
-			_violation("%s revealed a Change Orders answer that does not match its commit (turn %d)" % [_seat_name(s), m.turn])
-			return false
-		if not _seen_ok(id, rev["seen"]):
-			_violation("%s saw different commits for turn %d (a peer sent different commits to different players)" % [_seat_name(s), m.turn])
-			return false
-		var err: String = m.answer_error(s, input)
-		if err != "":
-			_violation("%s revealed an invalid Change Orders answer (turn %d): %s" % [_seat_name(s), m.turn, err])
-			return false
-		inputs[s] = input
+		inputs[s] = r["input"]
 	for s in seats:
 		if inputs.has(s):
 			m.answer_choice(s, inputs[s])
 			state_changed.emit()
 			return true
 	return _resolve()
+
+
+## Seat s's pooled Change Orders reveal of step `id`, checked against its
+## commit, its `seen` list and the rules: {"error", "suspects", "input"}.
+func _checked_answer(id: String, s: int) -> Dictionary:
+	var rev: Dictionary = _pool[Protocol.reveal_key(id, s)]["msg"]
+	var input = Protocol.normalize_answer(rev["input"])
+	if input == null:
+		return {"error": "%s revealed a malformed Change Orders answer (turn %d)" % [_seat_name(s), m.turn], "suspects": [s], "input": {}}
+	var want: String = _pool[Protocol.commit_key(id, s)]["msg"]["hash"]
+	if Protocol.commit_hash(id, s, input, str(rev["salt"])) != want:
+		return {"error": "%s revealed a Change Orders answer that does not match its commit (turn %d)" % [_seat_name(s), m.turn],
+			"suspects": [s], "input": {}}
+	if not _seen_ok(id, rev["seen"]):
+		var who := [s]
+		for x in _step_seats(id):
+			if str(rev["seen"].get(str(x), "")) != Protocol.seen_entry(_pool[Protocol.commit_key(id, x)]["msg"]) and not (x in who):
+				who.append(x)
+		return {"error": "%s saw different commits for turn %d (a peer sent different commits to different players)" % [_seat_name(s), m.turn],
+			"suspects": who, "input": {}}
+	var err: String = m.answer_error(s, input)
+	if err != "":
+		return {"error": "%s revealed an invalid Change Orders answer (turn %d): %s" % [_seat_name(s), m.turn, err], "suspects": [s], "input": {}}
+	return {"error": "", "suspects": [], "input": input}
 
 
 ## resolve_turn() once its inputs are all applied; emits the events.
@@ -1366,7 +1885,7 @@ func _market_step() -> bool:
 		else:
 			err = m.finish_shopping(i)
 		if err != "":
-			_violation("Invalid %s from %s (turn %d): %s" % [str(msg["t"]), _seat_name(i), m.turn, err])
+			_violation("Invalid %s from %s (turn %d): %s" % [str(msg["t"]), _seat_name(i), m.turn, err], [i])
 			return false
 		state_changed.emit()
 		return true
@@ -1472,14 +1991,19 @@ func _seen(id: String) -> Dictionary:
 
 
 ## A sender's `seen` list agrees with this client's commits: every seat of
-## the step is listed with the same digest; extra seats (a player removed
-## meanwhile) are compared only when this client holds their commit.
+## the step is listed with the same digest; extra seats are compared only
+## when this client holds their commit, and never for a sunk or removed seat
+## (its commit no longer matters: removing a seat that equivocated its
+## commit lifts the mismatch).
 func _seen_ok(id: String, seen: Dictionary) -> bool:
 	for s in _step_seats(id):
 		if str(seen.get(str(s), "")) != Protocol.seen_entry(_pool[Protocol.commit_key(id, s)]["msg"]):
 			return false
 	for k in seen:
-		var c = _pool.get(Protocol.commit_key(id, int(k)))
+		var i := int(k)
+		if i < 0 or i >= m.players.size() or not m.players[i].alive:
+			continue
+		var c = _pool.get(Protocol.commit_key(id, i))
 		if c != null and str(seen[k]) != Protocol.seen_entry(c["msg"]):
 			return false
 	return true
@@ -1609,38 +2133,59 @@ func _shop_count(seat: int) -> int:
 	return n
 
 
-## actions: the log size the hash was taken at (default: now). A resent or
-## backfilled hash must carry the original size, or it differs from the
-## first copy (a violation).
-func _record_hash(turn: int, h: String, actions: int = -1) -> void:
+## actions: the log size the hash was taken at (default: now); epoch: the
+## removals in the log at that point (default: now). A resent or backfilled
+## hash must carry the original values, or it differs from the first copy.
+func _record_hash(turn: int, h: String, actions: int = -1, epoch: int = -1) -> void:
+	if epoch < 0:
+		epoch = _removals()
 	hashes[turn] = h
+	_hash_epochs[turn] = epoch
 	_send({"t": Protocol.HASH, "turn": turn, "peer": Protocol.peer_str(local_id()), "hash": h,
-		"actions": m.actions.size() if actions < 0 else actions})
-	for p in _peer_hashes.get(turn, {}):
-		_check_hash(turn, p, _peer_hashes[turn][p])
+		"actions": m.actions.size() if actions < 0 else actions, "epoch": epoch})
+	var got: Dictionary = _peer_hashes.get(turn, {})
+	for p in got:
+		if got[p].has(epoch):
+			_check_hash(turn, p, got[p][epoch], epoch)
 
 
-func _check_hash(turn: int, peer: int, h: String) -> void:
+## Hashes are compared only between clients at the same removal epoch (a
+## client that rewound to a removal point hashes that turn again).
+func _check_hash(turn: int, peer: int, h: String, epoch: int) -> void:
 	if not _peer_hashes.has(turn):
 		_peer_hashes[turn] = {}
-	_peer_hashes[turn][peer] = h
+	if not _peer_hashes[turn].has(peer):
+		_peer_hashes[turn][peer] = {}
+	_peer_hashes[turn][peer][epoch] = h
 	if _kicked_peer(peer):
 		return  # a removed player's client may have been past the removal point
-	if hashes.has(turn) and hashes[turn] != h and state != State.FAILED:
+	if hashes.has(turn) and int(_hash_epochs.get(turn, -1)) == epoch and hashes[turn] != h and state != State.FAILED:
 		_desync(turn, "Desync detected after turn %d: peer %d's game state differs from this client's" % [turn, peer])
 
 
-## Every connected member (removed players aside) has reported the same hash for `turn`.
+## Every connected member (removed players aside) has reported its hash for
+## `turn`, at this client's epoch for it.
 func _hash_ok(turn: int) -> bool:
 	if turn <= 0:
 		return true
 	if not hashes.has(turn):
 		return false
 	var got: Dictionary = _peer_hashes.get(turn, {})
+	var ep: int = _hash_epochs.get(turn, -1)
 	for p in members():
-		if p != local_id() and _connected.has(p) and not got.has(p) and not _kicked_peer(p):
+		if p != local_id() and _connected.has(p) and not got.get(p, {}).has(ep) and not _kicked_peer(p):
 			return false
 	return true
+
+
+## remove_player entries in the first `upto` log entries (default: all).
+func _removals(upto: int = -1) -> int:
+	var n := 0
+	var end: int = m.actions.size() if upto < 0 else mini(upto, m.actions.size())
+	for k in range(end):
+		if str(m.actions[k]["type"]) == "remove_player":
+			n += 1
+	return n
 
 
 ## A peer whose seats are all sunk and at least one of them was removed.
@@ -1734,6 +2279,9 @@ func _prune() -> void:
 		if str(msg["t"]) != Protocol.PLACE and Protocol.turn_of(msg) >= keep_from:
 			ob.append(msg)
 	_outbox = ob
+	for t in _peer_hashes.keys():
+		if t < m.turn - 2:
+			_peer_hashes.erase(t)
 
 
 func _same_session(s: Dictionary) -> bool:
@@ -1760,6 +2308,8 @@ func _seat_arg(seat: int) -> int:
 func _input_error(seat: int, kind: String) -> String:
 	if state != State.PLAYING or m == null:
 		return "The game is not running"
+	if not _frozen.is_empty():
+		return "The game is frozen: " + freeze_reason()
 	if paused:
 		return "The game is paused: waiting for a player to reconnect"
 	if seat < 0 or seat_owner(seat) != local_id() or seat_kind(seat) != HUMAN:
@@ -1801,16 +2351,67 @@ func _emit_requests() -> void:
 				input_requested.emit(k, s)
 
 
+## This client can't reveal its own seat's sealed input: it freezes (the
+## others wait for that seat) until the lobby owner removes the seat; then
+## it watches.
 func _lost(seat: int, what: String) -> void:
-	_fail("secret_lost", "Can't reveal %s's %s: it was committed by an earlier run of this client and its secret is lost (store export_secrets() and import_secrets() on restart)" % [_seat_name(seat), what])
+	_freeze("secret_lost", "Can't reveal %s's %s: it was committed by an earlier run of this client and its secret is lost (store export_secrets() and import_secrets() on restart)" % [_seat_name(seat), what], [seat])
 
 
-func _violation(message: String) -> void:
+## A protocol violation (D3). `seats`: the suspects (the seat that sent the
+## bad input, or two seats when either may have lied). The game freezes on
+## this client until the lobby owner removes one of them; nothing that
+## failed a check is applied, so the others stay in step. With no seats
+## (an internal failure) the game stops for good. A violation that only
+## names seats already out is ignored (their inputs no longer matter).
+func _violation(message: String, seats: Array = []) -> void:
 	if state == State.FAILED:
 		return
-	push_warning("NetSession protocol violation: " + message)
-	_fail("violation", message)
+	if seats.is_empty():
+		push_warning("NetSession protocol violation: " + message)
+		_fail("violation", message)
+		protocol_violation.emit(message)
+		return
+	var live := []
+	for s in seats:
+		if m != null and s >= 0 and s < m.players.size() and m.players[s].alive and not (s in live):
+			live.append(s)
+	if live.is_empty():
+		push_warning("NetSession: ignoring a violation by a seat that is out: " + message)
+		return
+	_freeze("violation", message, live)
 	protocol_violation.emit(message)
+
+
+func _freeze(kind: String, reason: String, seats: Array) -> void:
+	var changed := false
+	if _frozen.is_empty():
+		_frozen = {"kind": kind, "reason": reason, "seats": []}
+		changed = true
+	for s in seats:
+		if not (s in _frozen["seats"]):
+			_frozen["seats"].append(s)
+			changed = true
+	if not changed:
+		return
+	push_warning("NetSession: game frozen (%s): %s" % [kind, reason])
+	if not is_host and _host_peer() >= 0:
+		transport.send_to(_host_peer(), {"t": Protocol.BLAME, "seats": offender_seats(), "reason": reason.left(300)})
+	frozen_changed.emit(true, offender_seats(), freeze_reason())
+	state_changed.emit()
+
+
+## After a removal: the freeze lifts once one of the suspects is out. The
+## driver then checks again (and freezes again if something is still wrong).
+func _unfreeze_if_cleared() -> void:
+	if _frozen.is_empty():
+		return
+	for s in _frozen["seats"]:
+		if not m.players[s].alive:
+			_frozen = {}
+			frozen_changed.emit(false, [], "")
+			state_changed.emit()
+			return
 
 
 func _desync(turn: int, message: String) -> void:

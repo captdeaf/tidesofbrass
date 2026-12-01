@@ -48,6 +48,14 @@ func poll() -> void:
 					peer_disconnected.emit(ev[1])
 
 
+## The hub is a full mesh, so cutting a peer disconnects it from everyone
+## (as when a star's host cuts it), after what is in flight to it arrives.
+func drop_peer(peer: int) -> void:
+	var hub = _hub()
+	if hub != null:
+		hub.cut_peer(peer)
+
+
 ## Hub side: queue an event for the next poll().
 func push(ev: Array) -> void:
 	_inbox.append(ev)

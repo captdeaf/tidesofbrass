@@ -326,8 +326,8 @@ docs/ARCHITECTURE.md "Transport (ENet)"). The lobby owner hosts on a UDP port
 | `online/online_launcher.gd` | `OnlineLauncher`: `enet_host(port)` (returns `[transport, error]`; a port in use gets a plain message), `enet_join(address, credentials)` (`"host:port"`, `"[v6]:port"`, bare host = default port), `lan_addresses()` (this PC's private IPv4 addresses, 192.168 first), `load_setting` / `save_setting` (`user://online_settings.cfg`: last join address, host port), `make_session(t, address)` (a NetSession that imports stored secrets on `game_started` and remembers the address joined), `close_session(s)` (a host also removes its UPnP mapping, kept polled by an `UpnpCloser` node until the router answers), scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree, address)` (a second client in its own OS window, same process, joining over real ENet) |
 | `online/lobby_screen.gd` | Lobby. Start page: host form (players, map, seats Human-open / bot kinds, turn limit, placement, seed, UDP port, "Host game") and join form (address, "Join", and "Rejoin game in progress" when this PC has saved credentials for that address). Joining page: connecting / "Could not connect" (reason) / "The host refused to let you in" (reason), with Try again and Cancel. Lobby page: seats, who is connected, Start for the lobby owner, Leave; the lobby owner also sees "Players join at" (LAN addresses with the port, Copy buttons), "Try to open port (UPnP)" with its result (success adds the internet address; failure says to forward UDP <port> or use the LAN address) and "Open another client window" |
 | `online/online_controller.gd` | `OnlineController`: the controller seam driven by a `NetSession`. Presentation queue (playback segments, turn starts, game over shown in order while the session moves on), requests from `s.input_needed(seat)`, Change Orders options from `s.choice_options(seat)`, secrets saved after every lock-in / answer, the rejoin record saved at the start, `kick(i)`, `leave()`, `status_text()` for the HUD. Connection to the host (ENet clients): `connection_state()` (`""` / `"lost"` / `"reconnecting"` / `"failed"`), automatic `reconnect()` attempts (`auto_reconnect_tries` = 2, `reconnect_delay_ms` = 2000), `reconnect()` for the button, `host_gone()` (the rejoin token was refused: the host's game was restarted) |
-| `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen (also "Connection to host lost" with Reconnect, the retry countdown, and why the game can't go on if the host's game is gone), error screens (desync, violation, lost secrets), notices |
-| `online/secret_store.gd` | `user://net_secrets/<session>_seat<k>.json`: `save`, `load_into`, `load_key_into` (a restarted client, before `join()`), `erase`. Rejoin records in `user://net_secrets/rejoin.json`: address -> session key, peer id, token (`save_rejoin`, `rejoin_record`, `forget_rejoin`); the token is never shown |
+| `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen (also "Connection to host lost" with Reconnect, the retry countdown, and why the game can't go on if the host's game is gone; while a removal is agreed: who it waits for, "Cancel removal" and "Remove <player> instead" for the lobby owner), frozen screen (D3, see "Frozen games"), fatal error screens (desync, an unattributable violation), the lobby owner's view of other clients' freeze reports, notices |
+| `online/secret_store.gd` | `user://net_secrets/<session>_seat<k>.json` (session key = digest of host, seed, map and the session nonce that `stamp_session()` puts in the lobby owner's session right after `host()`; the session reaches joiners whole): `save`, `load_into`, `load_key_into` (a restarted client, before `join()`), `erase`. Rejoin records in `user://net_secrets/rejoin.json`: address -> session key, peer id, token (`save_rejoin`, `rejoin_record`, `forget_rejoin`); the token is never shown |
 
 `game_scene.gd` goes online when its config holds `"net_session"`: it swaps the
 GameController node for an OnlineController and adds the OnlineOverlay; every
@@ -369,6 +369,20 @@ the stored secrets (`SecretStore.load_key_into`) and then calls
 the game is over), the record is dropped and the joining page says why. The
 records and secrets are erased when the game ends.
 
+**Frozen games (designer ruling D3).** A client that catches another breaking
+the protocol freezes (`NetSession.frozen()`) instead of stopping. Its overlay
+shows "Game frozen: <Colour> sent an invalid move" (or "either <A> or <B>
+lied" for two suspects, or "<Colour>'s sealed cards were lost"; the player
+whose own cards were lost reads "your sealed cards were lost" and that the
+lobby owner has to remove them), the reason in small text, and "Waiting for
+the lobby owner". The lobby owner gets "Remove <Colour>" per suspect seat, the
+kick progress with "Cancel removal", and the other clients' reports
+(`reports()`, unverified). A lobby owner that is not frozen itself sees those
+reports in the status box with Remove buttons. Open panels stay open under the
+screen; the freeze lifts on `frozen_changed(false, ...)` with a notice. Only a
+true desync (or an unattributable failure) still ends the game on the error
+screen.
+
 **Connection lost.** On `connection_lost` the client's overlay shows
 "Connection to host lost"; the controller retries twice on its own, then waits
 for the Reconnect button (`t.reconnect()`, same transport and session). A host
@@ -400,8 +414,15 @@ the local reference game (same hashes), one client playing back slowly; own
 sealed cards in the overlay, the waiting list, privacy of other players'
 sealed slots in every client's UI; Change Orders through the choice box (real
 options and preview); pause, then a restarted client rejoining with secrets
-from `user://`; the host's kick from the paused screen; the lost-secrets
-screen and a kick of the stalled player; desync and violation screens. Over
+from `user://`; the host's kick from the paused screen; lost secrets (the
+restarted client's frozen screen, the host removes it from the report and it
+watches to the end); a cheating client (frozen screens on the host and a third
+client, Remove from the frozen screen, play resumes and ends equal to the
+reference with that seat removed); Cancel removal while a member stays
+silent; the desync screen; lobby seats freed by a joiner that leaves and taken
+again when it comes back (loopback lobby screens, the session nonce reaches
+joiners); a stale secret file of a game with the same seed and map is not
+imported. Over
 real ENet on 127.0.0.1 (random high ports), through the lobby screens: a full
 game with 2 clients and a bot seat equal to the reference (join addresses,
 UPnP result text, a version refusal, the rejoin record saved and erased);

@@ -112,7 +112,13 @@ func human_shop_step(m, i: int, seed: int) -> int:
 ## tick, disclose_steal, {"slot"} answers), same deciders, same bots
 ## (NetBots). Returns {"m", "hashes": {turn: state_hash after clean-up / at
 ## game over}, "stats": {reveals, disclosures, disclosed_cards, sealed_answers}}.
-func reference_game(kinds: Array, seed: int, map: String, limit: bool, max_turns: int = 60) -> Dictionary:
+## removal: {} or {"seat", "turn", "tick", "at"}: remove_player(seat) in that
+## turn, at "seals" (planning, after every plan is chosen, before the seals),
+## "reveals" (revealing tick `tick`, before its reveals) or "disclosures"
+## (after its reveals, before its steal disclosures): where a lobby owner's
+## kick lands online.
+func reference_game(kinds: Array, seed: int, map: String, limit: bool, max_turns: int = 60,
+		removal: Dictionary = {}) -> Dictionary:
 	var m = Match.create(kinds.size(), map, seed, null, true)
 	m.use_turn_limit = limit
 	var bots := {}
@@ -120,7 +126,8 @@ func reference_game(kinds: Array, seed: int, map: String, limit: bool, max_turns
 		if kinds[i] != "human":
 			bots[i] = NetBots.make(kinds[i], seed, i)
 	var hashes := {}
-	var stats := {"reveals": 0, "disclosures": 0, "disclosed_cards": 0, "sealed_answers": 0}
+	var stats := {"reveals": 0, "disclosures": 0, "disclosed_cards": 0, "sealed_answers": 0, "removal": removal.duplicate(),
+		"removed": false, "steals": [], "disclosed": []}
 	while m.current_placer() >= 0:
 		var i: int = m.current_placer()
 		var pick: Array = NetBots.place(bots[i], m, i, seed) if bots.has(i) else human_place(m, i, seed)
@@ -133,9 +140,11 @@ func reference_game(kinds: Array, seed: int, map: String, limit: bool, max_turns
 		for p in m.alive_players():
 			var i: int = p.index
 			plans[i] = NetBots.plan(bots[i], m, i, seed) if bots.has(i) else human_plan(m, i, seed)
+		_reference_removal(m, stats, "seals", -1)
 		for i in plans:
-			check_eq(m.seal_plan(i, [plans[i][0] != "", plans[i][1] != "", plans[i][2] != ""]), "", "reference seal")
-		m.resolve_turn()
+			if m.players[i].alive:
+				check_eq(m.seal_plan(i, [plans[i][0] != "", plans[i][1] != "", plans[i][2] != ""]), "", "reference seal")
+		_note_steals(m, m.resolve_turn(), stats)
 		_reference_ticks(m, plans, bots, seed, stats)
 		if m.is_over():
 			break
@@ -163,13 +172,16 @@ func _reference_ticks(m, plans: Dictionary, bots: Dictionary, seed: int, stats: 
 		guard += 1
 		if m.phase == Match.Phase.REVEALING:
 			var t: int = m.next_tick()
+			_reference_removal(m, stats, "reveals", t)
 			for i in m.reveal_needed():
 				check_eq(m.reveal_slot(i, plans[i][t]), "", "reference reveal")
 				stats["reveals"] += 1
+			_reference_removal(m, stats, "disclosures", t)
 			var disc := {}
 			for v in m.steals_needed():
 				disc[v] = m.steal_disclosure(v, plans[v])
 			for v in disc:
+				stats["disclosed"].append({"turn": m.turn, "tick": t, "victim": v, "cards": disc[v].duplicate()})
 				check_eq(m.disclose_steal(v, disc[v]), "", "reference disclose")
 				stats["disclosures"] += 1
 				stats["disclosed_cards"] += disc[v].size()
@@ -185,7 +197,25 @@ func _reference_ticks(m, plans: Dictionary, bots: Dictionary, seed: int, stats: 
 				if not a.is_empty():
 					plans[i][a["slot"]] = a["card"]
 					stats["sealed_answers"] += 1
-		m.resolve_turn()
+		_note_steals(m, m.resolve_turn(), stats)
+
+
+## stats["steals"]: {turn, tick, boarder, victim, card} per steal event.
+func _note_steals(m, events: Array, stats: Dictionary) -> void:
+	for e in events:
+		if str(e.get("type")) == "steal":
+			stats["steals"].append({"turn": m.turn, "tick": int(e["tick"]), "boarder": int(e["player"]),
+				"victim": int(e["from"]), "card": str(e["card"])})
+
+
+func _reference_removal(m, stats: Dictionary, at: String, tick: int) -> void:
+	var r: Dictionary = stats["removal"]
+	if r.is_empty() or stats["removed"] or str(r["at"]) != at or int(r["turn"]) != m.turn:
+		return
+	if at != "seals" and int(r["tick"]) != tick:
+		return
+	stats["removed"] = true
+	check_eq(m.remove_player(int(r["seat"])), "", "reference removal")
 
 
 ## Seeds (from `seeds`) whose reference game satisfies pred(stats), at most
@@ -250,8 +280,8 @@ func _all_in_lobby(ctx: Dictionary) -> bool:
 
 
 ## Step the network, poll every session and answer scripted human inputs,
-## until stop() is true or every session is over / failed and the network is
-## idle. Returns the number of steps taken.
+## until stop() is true or every session is over / failed / frozen and the
+## network is idle. Returns the number of steps taken.
 func pump(ctx: Dictionary, max_steps: int, stop: Callable = Callable()) -> int:
 	var hub = ctx["hub"]
 	for k in range(max_steps):
@@ -275,7 +305,7 @@ func _settled(ctx: Dictionary) -> bool:
 		return false
 	for p in ctx["sessions"]:
 		var st: int = ctx["sessions"][p].state
-		if st != NetSession.State.OVER and st != NetSession.State.FAILED:
+		if st != NetSession.State.OVER and st != NetSession.State.FAILED and not ctx["sessions"][p].frozen():
 			return false
 	return true
 
@@ -309,9 +339,11 @@ func drive(ctx: Dictionary, p: int) -> void:
 
 
 ## Every session finished cleanly with the reference's per-turn hashes and
-## final state.
-func check_matches_reference(ctx: Dictionary, label: String) -> Dictionary:
-	var ref := reference_game(ctx["kinds"], ctx["seed"], ctx["map"], ctx["limit"])
+## final state. removal: see reference_game(). skip: peers not compared.
+func check_matches_reference(ctx: Dictionary, label: String, removal: Dictionary = {}, skip: Array = []) -> Dictionary:
+	var ref := reference_game(ctx["kinds"], ctx["seed"], ctx["map"], ctx["limit"], 60, removal)
+	if not removal.is_empty():
+		check(ref["stats"]["removed"], label + ": the reference applied the removal")
 	if OS.get_environment("NET_TEST_VERBOSE") != "" and ctx.get("hub") != null:
 		var rm = ref["m"]
 		var counts := {}
@@ -324,9 +356,12 @@ func check_matches_reference(ctx: Dictionary, label: String) -> Dictionary:
 	check_eq(ctx["errors"], [], label + ": scripted inputs accepted")
 	var ref_dict = Protocol.norm(ref["m"].to_dict())
 	for p in ctx["sessions"]:
+		if p in skip:
+			continue
 		var s = ctx["sessions"][p]
 		check_eq(s.error, "", "%s: peer %d error" % [label, p])
 		check_eq(s.state, NetSession.State.OVER, "%s: peer %d over" % [label, p])
+		check(not s.frozen(), "%s: peer %d not frozen" % [label, p])
 		if s.m == null:
 			continue
 		if p in ctx.get("fresh", []):
@@ -361,6 +396,19 @@ func check_clients_agree(ctx: Dictionary, label: String, skip: Array = []) -> vo
 		check(Protocol.same_entry(s.m.to_dict(), want), "%s: peer %d final state equals the host's" % [label, p])
 		if not (p in ctx.get("fresh", [])):
 			check_eq(s.hashes, host.hashes, "%s: peer %d per-turn hashes equal the host's" % [label, p])
+
+
+## Every peer in `peers` is frozen (D3) with `seat` among the offenders and a
+## reason containing `text`, and has no fatal error.
+func check_frozen(ctx: Dictionary, peers: Array, seat: int, text: String, label: String) -> void:
+	for p in peers:
+		var s = ctx["sessions"][p]
+		check_eq(s.error, "", "%s: peer %d has no fatal error" % [label, p])
+		check(s.frozen(), "%s: peer %d is frozen" % [label, p])
+		check_eq(s.phase(), "frozen", "%s: peer %d phase() is frozen" % [label, p])
+		check(seat in s.offender_seats(), "%s: peer %d blames seat %d: %s" % [label, p, seat, s.offender_seats()])
+		check(s.freeze_reason().contains(text), "%s: peer %d reason: %s" % [label, p, s.freeze_reason()])
+		check_eq(s.freeze_kind(), "violation", "%s: peer %d freeze kind" % [label, p])
 
 
 ## Privacy of the sealed protocol, checked on the wire (hub.traffic, in send

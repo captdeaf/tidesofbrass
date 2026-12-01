@@ -45,3 +45,18 @@ func send_to(_peer: int, _msg: Dictionary) -> void:
 ## Deliver what has arrived: emits the signals above.
 func poll() -> void:
 	pass
+
+
+## Host of a star transport only: cut `peer`'s connection (NetSession does
+## this to peers that hold no seat). Messages already queued to it go out
+## first where the transport can. Elsewhere a no-op.
+func drop_peer(_peer: int) -> void:
+	pass
+
+
+## Host of a star transport only: Callable(from: int, to: int, msg:
+## Dictionary) -> bool deciding whether a client's message is relayed to the
+## other clients (it still reaches the host). NetSession sets it so that only
+## seat owners are relayed. Elsewhere a no-op.
+func set_relay_filter(_f: Callable) -> void:
+	pass

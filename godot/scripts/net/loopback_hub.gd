@@ -36,6 +36,10 @@ var traffic: Array = []
 var record_traffic := true
 var now := 0
 
+## Every peer cut with cut_peer(), in order.
+var cut_log: Array = []
+
+var _cuts := {}        # peer -> ready: disconnected once nothing is in flight to it
 var _endpoints := {}   # peer id -> LoopbackTransport
 var _queue: Array = [] # {at, n, from, to, text}
 var _sent := 0
@@ -83,6 +87,15 @@ func disconnect_peer(id: int) -> void:
 	for other in connected_peers(id):
 		_endpoints[other].push(["disc", id])
 		t.push(["disc", other])
+
+
+## Disconnect `id` once nothing is in flight to it any more, one step after
+## the last delivery (a host cutting a peer after its last answer). Done in
+## step().
+func cut_peer(id: int) -> void:
+	if is_online(id) and not _cuts.has(id):
+		_cuts[id] = false
+		cut_log.append(id)
 
 
 func endpoint(id: int):
@@ -159,6 +172,20 @@ func step() -> int:
 			continue
 		t.push(["msg", q["from"], msg])
 		delivered += 1
+	# A cut peer goes one step after the last message to it was delivered
+	# (so it can still read it, e.g. a refusal).
+	for id in _cuts.keys():
+		var busy := false
+		for q in _queue:
+			if q["to"] == id:
+				busy = true
+		if busy:
+			_cuts[id] = false
+		elif _cuts[id]:
+			_cuts.erase(id)
+			disconnect_peer(id)
+		else:
+			_cuts[id] = true
 	return delivered
 
 

@@ -186,7 +186,7 @@ func test_boarding_party_disclosure_end_to_end() -> bool:
 
 ## A cheating victim discloses a different (rules-valid) set of lost cards.
 ## Nobody can check it at once; the victim's later reveal of the slot that was
-## sealed at the steal exposes it, and every other client stops with a
+## sealed at the steal exposes it, and every other client freezes with a
 ## violation naming the victim.
 func test_lying_disclosure_is_caught_at_the_later_reveal() -> bool:
 	var caught := 0
@@ -204,16 +204,16 @@ func test_lying_disclosure_is_caught_at_the_later_reveal() -> bool:
 			if p == st["peer"]:
 				continue
 			var s = ctx["sessions"][p]
-			if s.error_kind == "violation":
+			if s.frozen():
 				stopped += 1
-				check(s.error.contains("seat %d" % victim), "seed %d peer %d blames the victim: %s" % [seed, p, s.error])
-				check(s.error.contains("contradicts the steal disclosure") or s.error.contains("is not in hand"),
-					"seed %d peer %d: caught at a reveal: %s" % [seed, p, s.error])
+				check(victim in s.offender_seats() and s.freeze_reason().contains("seat %d" % victim), "seed %d peer %d blames the victim: %s" % [seed, p, s.freeze_reason()])
+				check(s.freeze_reason().contains("contradicts the steal disclosure") or s.freeze_reason().contains("is not in hand"),
+					"seed %d peer %d: caught at a reveal: %s" % [seed, p, s.freeze_reason()])
 		if stopped == 0:
 			# The victim's sealed slot was replaced by Change Orders (or it sank)
 			# before its reveal: the lie can't be checked (accepted limit).
 			for p in ctx["sessions"]:
-				check_eq(ctx["sessions"][p].error, "", "seed %d: an unverifiable lie stops nobody" % seed)
+				check(ctx["sessions"][p].error == "" and not ctx["sessions"][p].frozen(), "seed %d: an unverifiable lie stops nobody" % seed)
 			continue
 		check_eq(stopped, ctx["sessions"].size() - 1, "seed %d: every other client caught it" % seed)
 		caught += 1
@@ -231,7 +231,7 @@ func _lie(ref: WeakRef, st: Dictionary) -> void:
 		return
 	var id := Protocol.tick_step(s.m.turn, s.m.next_tick())
 	for v in s.m.steals_needed():
-		if s.seat_owner(v) != s.local_id() or s._has(Protocol.disclose_key(id, v)):
+		if s.seat_owner(v) != s.local_id() or s._has(Protocol.disclose_key(id, v, s.m.removals_this_turn())):
 			continue
 		var honest: Array = s.m.steal_disclosure(v, s.own_plan(v))
 		var cand: Array = TickResolver.stealable_cards(s.m, s.m.players[v], s.m.next_tick())
@@ -248,5 +248,5 @@ func _lie(ref: WeakRef, st: Dictionary) -> void:
 		st["lied"] = true
 		st["seat"] = v
 		st["peer"] = s.local_id()
-		s._send({"t": Protocol.DISCLOSE, "step": id, "turn": s.m.turn, "seat": v, "cards": lie})
+		s._send({"t": Protocol.DISCLOSE, "step": id, "turn": s.m.turn, "seat": v, "epoch": s.m.removals_this_turn(), "cards": lie})
 		return

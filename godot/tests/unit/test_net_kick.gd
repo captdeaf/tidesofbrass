@@ -187,3 +187,128 @@ func test_kick_from_a_non_host_is_refused() -> bool:
 	pump(ctx, 20000)
 	check_matches_reference(ctx, "forged kick")
 	return true
+
+
+## A member's kick_ack carries extra log entries (a removal of the host's
+## seat, a seal the host never saw, junk). The host applies only entries it
+## can verify from its own pool: none of them is applied or forwarded.
+func test_forged_kick_ack_entries_are_refused() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	ctx["hold"] = func(c, p, _seat, kind): return p == 2 and kind == "plan" and c["sessions"][2].m.turn >= 2
+	check(run_to_held(ctx, 2, 1, "plan", 2), "peer 2 stalls on turn 2's plan")
+	pump(ctx, 200, func(): return ctx["hub"].idle())
+	var host = ctx["sessions"][HOST]
+	var turn: int = host.m.turn
+	var size: int = host.m.actions.size()
+	ctx["hub"].mutate = func(from, _to, msg):
+		if from == 3 and str(msg.get("t")) == Protocol.KICK_ACK:
+			msg["log"].append({"type": "seal", "turn": turn, "player": 2, "filled": [false, false, false]})
+			msg["log"].append({"type": "remove_player", "turn": turn, "player": 0})
+			msg["log"].append(5)
+			msg["log"].append({"type": "reveal_slot", "turn": turn, "tick": 0, "player": 2, "card": "heave_to__hold"})
+			msg["actions"] = size + 4
+		return msg
+	var got := _watch_kicks(ctx)
+	check_eq(host.kick(1), "", "kick")
+	pump(ctx, 20000)
+	check_eq(_removal_at(host, 1), size, "removed where the host was: nothing forged was applied")
+	check_eq(_removal_at(host, 0), -1, "the host's seat was never removed")
+	for e in ctx["hub"].traffic:
+		if str(e["msg"].get("t")) == Protocol.KICK_GO:
+			for a in e["msg"]["log"]:
+				check(not (str(a.get("type")) in ["seal", "remove_player", "reveal_slot"]), "kick_go forwards nothing forged: %s" % str(a))
+	for p in ctx["sessions"]:
+		check_eq(got[p], [1], "peer %d saw only seat 1 removed" % p)
+	check_clients_agree(ctx, "forged kick_ack")
+	return true
+
+
+## A member that never answers `kick` holds the removal. The host sees whom
+## it waits for, can cancel (everyone is released) or retarget the removal
+## at the silent member's seat.
+func test_silent_member_kick_can_be_cancelled_or_retargeted() -> bool:
+	var ctx := start_net(KINDS3, OWNERS3, 5, "map1", true)
+	var st := {"on": true}
+	ctx["hold"] = func(c, p, _seat, kind): return st["on"] and p == 2 and kind == "plan" and c["sessions"][2].m.turn >= 2
+	check(run_to_held(ctx, 2, 1, "plan", 2), "peer 2 stalls on turn 2's plan")
+	pump(ctx, 200, func(): return ctx["hub"].idle())
+	ctx["hub"].drop_filter = func(from, _to, msg): return from == 3 and str(msg.get("t")) == Protocol.KICK_ACK
+	var host = ctx["sessions"][HOST]
+	check_eq(host.kick(1), "", "kick seat 1")
+	pump(ctx, 30, func(): return false)
+	check(host.kick_in_progress(), "still waiting")
+	check_eq(host.kick_waiting_for(), [3], "for peer 3")
+	check_eq(host.kick(1), "A removal is already in progress", "no second kick of the same seat")
+	check_eq(ctx["sessions"][2].cancel_kick(), "Only the lobby owner can remove a player", "only the host cancels")
+	check_eq(host.cancel_kick(), "", "cancel")
+	check_eq(host.cancel_kick(), "No removal is waiting", "nothing left to cancel")
+	pump(ctx, 30, func(): return false)
+	for p in ctx["sessions"]:
+		check(not ctx["sessions"][p].kick_in_progress(), "peer %d released" % p)
+		check_eq(ctx["sessions"][p].kicked_seats(), [], "peer %d removed nobody" % p)
+	check_eq(host.kick(1), "", "kick seat 1 again")
+	pump(ctx, 30, func(): return false)
+	check_eq(host.kick_waiting_for(), [3], "peer 3 is silent again")
+	check_eq(host.kick(2), "", "retarget at the silent member's seat")
+	pump(ctx, 50, func(): return false)
+	for p in ctx["sessions"]:
+		check_eq(ctx["sessions"][p].kicked_seats(), [2], "peer %d removed seat 2" % p)
+		check(not ctx["sessions"][p].kick_in_progress(), "peer %d done" % p)
+	st["on"] = false
+	pump(ctx, 20000)
+	check_clients_agree(ctx, "silent member")
+	return true
+
+
+## A client finished a turn (end_turn, hash sent) that the host had not:
+## the host never got seat 1's finish. The host removes seat 1 before that
+## point; the client rewinds across its end_turn (or, if it was away,
+## takes the host's log on rejoin) and hashes the turn again under a new
+## removal epoch: no false desync, and everyone agrees.
+func _rewind_across_end_turn(mode: String) -> void:
+	var found := false
+	for seed in [5, 7, 13, 17, 23]:
+		var ctx := start_net(KINDS3, OWNERS3, seed, "map1", true)
+		var host = ctx["sessions"][HOST]
+		var st := {"turn": -1}
+		ctx["hub"].drop_filter = func(from, to, msg):
+			if from != 2 or to != HOST or str(msg.get("t")) != Protocol.FINISH:
+				return false
+			if st["turn"] < 0 and int(msg["turn"]) >= 2 and host.m.phase == Match.Phase.MARKET \
+					and int(msg["turn"]) == host.m.turn and host.m.shopping_order().back() == 1:
+				st["turn"] = int(msg["turn"])
+			return int(msg["turn"]) == st["turn"]
+		var s3 = ctx["sessions"][3]
+		pump(ctx, 20000, func(): return st["turn"] > 0 and s3.hashes.has(st["turn"]) and ctx["hub"].idle() \
+			or host.state != NetSession.State.PLAYING)
+		if st["turn"] < 0 or not s3.hashes.has(st["turn"]):
+			continue
+		found = true
+		var turn: int = st["turn"]
+		check_eq(host.m.current_shopper(), 1, mode + ": the host waits for seat 1's finish")
+		check(not host.hashes.has(turn), mode + ": the host has not ended the turn")
+		var old: String = s3.hashes[turn]
+		if mode == "resync":
+			ctx["hub"].disconnect_peer(3)
+			pump(ctx, 3, func(): return false)
+		check_eq(host.kick(1), "", mode + ": kick seat 1")
+		if mode == "resync":
+			pump(ctx, 10, func(): return false)
+			check_eq(host.kicked_seats(), [1], mode + ": removed while peer 3 is away")
+			ctx["hub"].reconnect_peer(3)
+		pump(ctx, 20000)
+		check(s3.hashes.has(turn) and s3.hashes[turn] != old, mode + ": peer 3 hashed turn %d again" % turn)
+		check_eq(s3.hashes.get(turn), host.hashes.get(turn), mode + ": and agrees with the host")
+		check_clients_agree(ctx, "rewind across end_turn (%s, seed %d)" % [mode, seed])
+		break
+	check(found, mode + ": some seed has seat 1 shopping last while peer 3 runs ahead")
+
+
+func test_rewind_across_end_turn_after_kick_is_no_desync() -> bool:
+	_rewind_across_end_turn("rewind")
+	return true
+
+
+func test_resync_across_end_turn_after_kick_is_no_desync() -> bool:
+	_rewind_across_end_turn("resync")
+	return true

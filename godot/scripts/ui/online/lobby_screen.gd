@@ -81,6 +81,7 @@ var _refresh_queued := false
 var _join_address := ""       # SecretStore.address_key of the address being joined
 var _join_text := ""          # what the player typed
 var _upnp_busy := false
+var _lobby_owners: Array = []  # seat owners (peer ids, -1 = open) at the last lobby_changed
 
 var _message_label: Label
 var _start_page: Control
@@ -459,6 +460,10 @@ func host_game() -> void:
 		leave_session()
 		_fail("Can't host: " + err)
 		return
+	# A per-game nonce in the session (it reaches every joiner with it), so
+	# stored secrets of an earlier game with the same seed and map are never
+	# imported (SecretStore.session_key()).
+	SecretStore.stamp_session(s)
 	upnp_text = ""
 	_upnp_busy = false
 	s.transport.upnp_finished.connect(_on_upnp_finished)
@@ -599,10 +604,29 @@ func close_connection() -> void:
 func _use_session(session) -> void:
 	s = session
 	_started = false
-	s.lobby_changed.connect(func(_sess): queue_refresh())
+	_lobby_owners = []
+	s.lobby_changed.connect(_on_lobby_changed)
 	s.state_changed.connect(queue_refresh)
 	s.join_refused.connect(_on_refused)
 	s.game_started.connect(_on_game_started)
+
+
+## Seats changed. A joiner that left before the start frees its seat (unless
+## it was reserved for it): say so.
+func _on_lobby_changed(_sess: Dictionary) -> void:
+	var owners := []
+	if s != null:
+		for i in range(s.session.get("seats", []).size()):
+			owners.append(s.seat_owner(i) if s.seat_kind(i) == "human" else -2)
+	if owners.size() == _lobby_owners.size():
+		var colors: Array = board.seats_for(owners.size()) if board != null else []
+		for i in range(owners.size()):
+			var was: int = _lobby_owners[i]
+			if was >= 0 and owners[i] < 0 and was != s.local_id():
+				var col: String = str(colors[i]) if i < colors.size() else "seat %d" % i
+				message = "Player (peer %d) left: the %s seat is open again." % [was, col]
+	_lobby_owners = owners
+	queue_refresh()
 
 
 func _on_refused(reason: String) -> void:
@@ -801,6 +825,9 @@ func _fill_lobby() -> void:
 		_lobby_status.text = "Everyone is in: start when you are ready." if all_in \
 			else "Waiting for players to take the open seats."
 		_lobby_status.add_theme_color_override("font_color", UiTheme.TEXT)
+	elif s.state == NetSession.State.JOINING:
+		_lobby_status.text = "Reconnecting to the lobby owner: asking for a seat again..."
+		_lobby_status.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
 	elif not (host_peer in connected):
 		_lobby_status.text = "The lobby owner has left. Leave the lobby."
 		_lobby_status.add_theme_color_override("font_color", COL_BAD)
@@ -811,7 +838,7 @@ func _fill_lobby() -> void:
 
 ## The lobby owner's "Players join at" rows: LAN addresses with the port.
 func _fill_addresses() -> void:
-	if _addr_rows.get_child_count() > 0:
+	if _addr_rows.get_child_count() > 0 or not s.transport.has_method("port"):
 		return
 	var port: int = s.transport.port()
 	var lan: Array = OnlineLauncher.lan_addresses()

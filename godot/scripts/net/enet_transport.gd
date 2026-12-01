@@ -90,6 +90,10 @@ var dropped_packets := 0
 var max_sent_bytes := 0
 ## UPnP discovery timeout (ms) used by upnp_open().
 var upnp_discover_ms := 2000
+## Host: Callable(from, to, msg) -> bool; false = do not relay this client's
+## message to the other clients (it still reaches the host). NetSession sets
+## it (set_relay_filter) so that only seat owners are relayed.
+var relay_filter := Callable()
 
 var _conn: ENetConnection = null
 var _is_host := false
@@ -155,6 +159,25 @@ func send_to(peer: int, msg: Dictionary) -> void:
 	if peer == _id:
 		return
 	_send_app(peer, msg)
+
+
+## Host: cut a client (NetSession: it holds no seat). Packets already queued
+## to it are sent first; the others see it leave at once. It may connect
+## again (and is admitted as a new peer if there is room).
+func drop_peer(peer: int) -> void:
+	if not _is_host or not _peers.has(peer):
+		return
+	var p: ENetPacketPeer = _peers[peer]
+	_peers.erase(peer)
+	_by_enet.erase(p)
+	_bad.erase(p)
+	p.peer_disconnect_later()
+	_conn.flush()
+	_host_peer_gone(peer)
+
+
+func set_relay_filter(f: Callable) -> void:
+	relay_filter = f
 
 
 ## Deliver what has arrived (emits every signal) and run timeouts. Call every
@@ -694,7 +717,10 @@ func _host_packet(peer: ENetPacketPeer, bytes: PackedByteArray) -> void:
 	var from: int = _by_enet[peer]
 	var to := _whole(env["to"])
 	var msg: Dictionary = env["m"]
-	if to == -1 or (to != HOST_ID and _peers.has(to)):
+	var relay := to == -1 or (to != HOST_ID and _peers.has(to))
+	if relay and relay_filter.is_valid() and not relay_filter.call(from, to, msg):
+		relay = false
+	if relay:
 		var text := JSON.stringify({"x": "m", "from": from, "m": msg})
 		for id in _peers:
 			if id != from and (to == -1 or id == to):

@@ -22,7 +22,9 @@ extends "res://scripts/ui/game/controller_base.gd"
 ##      "shop" -> shopping_requested. Answers go to the session
 ##      (s.place / submit_plan / answer / buy / finish_shopping). While the
 ##      game is paused (or a kick is being agreed) an open panel stays open
-##      (the overlay covers it) and the session refuses inputs.
+##      (the overlay covers it) and the session refuses inputs. The same
+##      while the game is frozen (designer ruling D3: a client broke the
+##      protocol; the lobby owner removes the offender and play goes on).
 ##   3. Secrets. After every lock-in and answer (and whenever they change)
 ##      s.export_secrets() is saved to user:// (SecretStore), deleted at the
 ##      end of the game. OnlineLauncher.restore_secrets() imports them when a
@@ -67,6 +69,9 @@ var auto_poll := true
 var store_secrets := true
 ## The open request ("" = none), as a controller kind.
 var open_request := ""
+## Lobby owner: the seat of the removal this client asked for while it is
+## being agreed (-1 = none). NetSession has no public getter for it.
+var kick_target := -1
 ## Automatic reconnect attempts after the connection to the host is lost.
 var auto_reconnect_tries := 2
 ## Delay before each automatic attempt (ms).
@@ -112,6 +117,7 @@ func setup(cfg: Dictionary) -> void:
 	s.player_kicked.connect(_on_player_kicked)
 	s.desync_detected.connect(_on_desync)
 	s.protocol_violation.connect(func(_msg): _on_session_changed())
+	s.frozen_changed.connect(_on_frozen_changed)
 	var t = s.transport
 	if t != null and t.has_signal("connection_lost"):
 		t.connection_lost.connect(_on_connection_lost)
@@ -247,6 +253,8 @@ func status_text() -> String:
 		return "Game stopped: %s" % _error_title()
 	if s.kick_in_progress():
 		return "Removing a player..."
+	if s.frozen():
+		return "Game frozen: waiting for the lobby owner"
 	if s.paused:
 		return "Paused: waiting for %s to reconnect" % _names(s.missing_seats())
 	var w := waiting_for()
@@ -266,7 +274,8 @@ func status_text() -> String:
 	return ""
 
 
-## "desync" | "violation" | "secret_lost" | "refused" | "" and a title for it.
+## The fatal error that stopped the game: "desync" | "violation" | "refused"
+## | "" (a freeze is not an error: see frozen_kind()).
 func error_kind() -> String:
 	return s.error_kind if s != null and s.state == NetSession.State.FAILED else ""
 
@@ -277,11 +286,39 @@ func _error_title() -> String:
 			return "desync on turn %d" % (desync_turn if desync_turn >= 0 else m.turn)
 		"violation":
 			return "protocol violation"
-		"secret_lost":
-			return "this client lost its sealed cards"
 		"refused":
 			return "refused"
 	return s.error_kind
+
+
+## "" | "violation" | "secret_lost": why the game is frozen (D3).
+func frozen_kind() -> String:
+	return s.freeze_kind() if s != null and s.state == NetSession.State.PLAYING and s.frozen() else ""
+
+
+## The seat removal of a pending kick is about (the host's own; -1 = not known here).
+func kick_seat() -> int:
+	return kick_target if s != null and s.kick_in_progress() else -1
+
+
+## Seats played by `peer` (for naming peers: kick_waiting_for(), reports()).
+func seats_of_peer(peer: int) -> Array:
+	var out := []
+	if s == null:
+		return out
+	for i in range(seats.size()):
+		if s.seat_owner(i) == peer:
+			out.append(i)
+	return out
+
+
+## A peer by its seats' names ("Blue", "Blue, Green"), or "player <id>".
+func peer_name(peer: int) -> String:
+	var own := seats_of_peer(peer)
+	var humans := own.filter(func(i): return is_human(i))
+	if not humans.is_empty():
+		own = humans
+	return _names(own) if not own.is_empty() else "player %d" % peer
 
 
 func _names(list: Array) -> String:
@@ -358,9 +395,22 @@ func playback_done() -> void:
 	_update_request()
 
 
+## Lobby owner: drop the removal that still waits for reports. "" or an error.
+func cancel_kick() -> String:
+	var err: String = s.cancel_kick()
+	if err == "":
+		notice.emit("Removal cancelled.")
+	_after_poll()
+	online_changed.emit()
+	return err
+
+
 ## Lobby owner: remove `i` from the game (its Flagship sinks). "" or an error.
+## While a removal still waits for reports, removing another seat retargets it.
 func kick(i: int) -> String:
 	var err: String = s.kick(i)
+	if err == "":
+		kick_target = i
 	_after_poll()
 	online_changed.emit()
 	return err
@@ -495,7 +545,14 @@ func _on_paused_changed(on: bool, _missing: Array) -> void:
 
 func _on_player_kicked(i: int) -> void:
 	_dirty = true
+	kick_target = -1
 	notice.emit("The lobby owner removed %s: its Flagship sinks." % player_name(i))
+
+
+func _on_frozen_changed(on: bool, _seats: Array, _reason: String) -> void:
+	_dirty = true
+	if not on and s.state == NetSession.State.PLAYING:
+		notice.emit("The offender is out: play resumes.")
 
 
 func _on_desync(turn: int, _msg: String) -> void:
@@ -556,7 +613,7 @@ func _update_request() -> void:
 		return
 	if not _idle():
 		return
-	if s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress()):
+	if s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress() or s.frozen()):
 		return   # keep an open panel; the overlay covers it and inputs wait
 	var need: String = REQUEST_KINDS.get(s.input_needed(seat), "") if seat >= 0 else ""
 	if need == open_request:
@@ -568,7 +625,7 @@ func _update_request() -> void:
 
 func _open_request(kind: String) -> void:
 	if kind == "choice" and choice_for_panel().is_empty():
-		return   # no real cards (lost secrets): the error screen explains
+		return   # no real cards (lost secrets): the frozen screen explains
 	open_request = kind
 	_set_waiting(kind, seat)
 	match kind:
@@ -617,7 +674,7 @@ func _save_secrets(force: bool = false) -> void:
 
 ## Bot seats the game is waiting for show as thinking.
 func _update_thinking() -> void:
-	var w := waiting_for() if s.state == NetSession.State.PLAYING and not s.paused else []
+	var w := waiting_for() if s.state == NetSession.State.PLAYING and not s.paused and not s.frozen() else []
 	for i in range(seats.size()):
 		_set_thinking(i, seats[i] != SEAT_HUMAN and i in w)
 

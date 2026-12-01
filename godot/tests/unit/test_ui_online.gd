@@ -625,8 +625,30 @@ func test_ui_online_host_kicks_disconnected_player() -> bool:
 	return true
 
 
-## A restarted client without its stored secrets gets the "lost" screen; the
-## host sees it awaited with a Remove button, removes it and plays on.
+# ---------------------------------------------------------------- errors
+
+func test_ui_online_desync_screen() -> bool:
+	var ctx := _start(["human", "human", "random"], [HOST, 2, HOST], 5)
+	ui_pump(ctx, 2000, func(): return ctx["sessions"][2].m.turn == 1 and ctx["sessions"][2].phase() == "planning")
+	var s2 = ctx["sessions"][2]
+	s2.m.market_discard.append(s2.m.market_row[0])   # tamper with one client
+	ui_pump(ctx, 4000)
+	for p in ctx["clients"]:
+		var c: Client = ctx["clients"][p]
+		c.overlay.refresh()
+		check_eq(c.ctrl.error_kind(), "desync", "peer %d stopped on a desync" % p)
+		check(c.overlay.shows(c.overlay._error), "peer %d: error screen" % p)
+		check_eq(c.overlay._error_title.text, "Desync on turn 1", "peer %d: names the turn" % p)
+		check_eq(c.ctrl.open_request, "", "peer %d: no panel left open" % p)
+	_free(ctx)
+	return true
+
+
+## A restarted client without its stored secrets freezes (D3, secret_lost):
+## its frozen screen tells the player plainly that the lobby owner has to
+## remove them. The host is not frozen; it sees the stalled player, and the
+## frozen client's report with a Remove button; it removes Blue, the client
+## thaws and watches, and the game finishes.
 func test_ui_online_secret_lost_screen_and_kick() -> bool:
 	var ctx := _start(["human", "human", "easy"], [HOST, 2, HOST], 45)
 	var hold := {"on": true}
@@ -653,66 +675,251 @@ func test_ui_online_secret_lost_screen_and_kick() -> bool:
 		return true
 	ctx["clients"][2] = _client(fresh)
 	hold["on"] = false
-	ui_pump(ctx, 200, func(): return fresh.error_kind == "secret_lost")
+	ui_pump(ctx, 400, func(): return fresh.frozen() and ctx["sessions"][HOST].reports().size() > 0 and ctx["hub"].idle())
 	var c2: Client = ctx["clients"][2]
+	var blue: String = fresh.m.players[1].color
 	c2.overlay.refresh()
-	check_eq(fresh.error_kind, "secret_lost", "the restarted client can't reveal")
-	check(c2.overlay.shows(c2.overlay._error), "error screen shown")
-	check_eq(c2.overlay._error_title.text, "Your sealed cards are lost", "lost-secrets title")
+	check_eq(fresh.freeze_kind(), "secret_lost", "the restarted client can't reveal: frozen")
+	check_eq(fresh.error_kind, "", "not a fatal error")
+	check_eq(c2.ctrl.error_kind(), "", "no error screen kind")
+	check(not c2.overlay.shows(c2.overlay._error), "no error screen")
+	check(c2.overlay.shows(c2.overlay._frozen), "frozen screen shown")
+	check_eq(c2.overlay._frozen_title.text, "Game frozen: your sealed cards were lost", "plain title for the owner")
+	check(c2.overlay._frozen_text.text.contains("has to remove you"), "says what happens: " + c2.overlay._frozen_text.text)
+	check(c2.overlay._frozen_text.text.contains("Waiting for the lobby owner"), "non-host waits")
+	check_eq(c2.overlay._frozen_buttons.get_child_count(), 0, "no Remove button for a non-host")
+	check(c2.ctrl.status_text().contains("frozen"), "HUD line: " + c2.ctrl.status_text())
 	var host: Client = ctx["clients"][HOST]
-	ui_pump(ctx, 50, func(): return ctx["sessions"][HOST].waiting_for() == [1])
+	check(not ctx["sessions"][HOST].frozen(), "the host is not frozen: it waits for Blue")
+	check_eq(host.ctrl.waiting_for(), [1], "the host waits for Blue")
 	host.overlay.refresh()
-	check(host.overlay._rows.get_node("Seat1").get_node_or_null("Kick1") == null, "no Remove before the player stalls")
+	check(not host.overlay.shows(host.overlay._frozen), "no frozen screen on the host")
+	check(host.overlay._rows.get_node("Seat1").get_node_or_null("Kick1") == null, "no row Remove before the player stalls")
+	check(host.overlay.shows(host.overlay._reports_box), "the host sees the frozen client's report")
+	var rt: String = host.overlay._reports_box.get_node("ReportText").text
+	check(rt.contains(blue) and rt.contains("froze"), "the report names %s: %s" % [blue, rt])
 	host.overlay.stall_seconds = 0.0
 	host.overlay.refresh()
-	check_eq(host.ctrl.waiting_for(), [1], "the host waits for Blue")
-	var kb = host.overlay._rows.get_node("Seat1").get_node_or_null("Kick1")
-	check(kb != null, "Remove button on the stalled player's row")
+	check(host.overlay._rows.get_node("Seat1").get_node_or_null("Kick1") != null, "Remove on the stalled player's row")
+	var kb = host.overlay._reports_box.get_node_or_null("ReportKick1")
+	check(kb != null, "Remove %s next to the report" % blue)
 	if kb != null:
 		kb.pressed.emit()
-	ctx["sessions"].erase(2)
-	ctx["clients"][2].free_all()
-	ctx["clients"].erase(2)
-	ctx["hub"].disconnect_peer(2)
+	ui_pump(ctx, 400, func(): return not fresh.frozen() and not fresh.kick_in_progress() and ctx["hub"].idle())
+	check_eq(ctx["sessions"][HOST].kicked_seats(), [1], "Blue was removed")
+	c2.overlay.refresh()
+	check(not fresh.frozen(), "the restarted client thawed")
+	check(not c2.overlay.shows(c2.overlay._frozen), "its frozen screen is gone")
+	host.overlay.refresh()
+	check(not host.overlay.shows(host.overlay._reports_box), "reports cleared by the removal")
 	ui_pump(ctx, 40000)
 	check(ctx["sessions"][HOST].m.is_over(), "the host's game finished")
-	check_eq(ctx["sessions"][HOST].kicked_seats(), [1], "Blue was removed")
+	check(fresh.state == NetSession.State.OVER, "the removed player watched to the end")
+	check(c2.game_over, "its UI reached the end")
 	_free(ctx)
 	return true
 
 
-# ---------------------------------------------------------------- errors
-
-func test_ui_online_desync_screen() -> bool:
-	var ctx := _start(["human", "human", "random"], [HOST, 2, HOST], 5)
-	ui_pump(ctx, 2000, func(): return ctx["sessions"][2].m.turn == 1 and ctx["sessions"][2].phase() == "planning")
-	var s2 = ctx["sessions"][2]
-	s2.m.market_discard.append(s2.m.market_row[0])   # tamper with one client
-	ui_pump(ctx, 4000)
-	for p in ctx["clients"]:
-		var c: Client = ctx["clients"][p]
-		c.overlay.refresh()
-		check_eq(c.ctrl.error_kind(), "desync", "peer %d stopped on a desync" % p)
-		check(c.overlay.shows(c.overlay._error), "peer %d: error screen" % p)
-		check_eq(c.overlay._error_title.text, "Desync on turn 1", "peer %d: names the turn" % p)
-		check_eq(c.ctrl.open_request, "", "peer %d: no panel left open" % p)
-	_free(ctx)
-	return true
-
-
+## Peer 2 reveals a card it did not commit (a cheating client). D3: the host
+## and peer 3 freeze naming Yellow (no error screen); the host's frozen
+## screen has "Remove Yellow", peer 3's says it waits for the lobby owner.
+## The host removes Yellow from the frozen screen, the freeze lifts on every
+## client with a notice, and the game finishes equal to a reference game in
+## which Yellow was removed at that tick.
 func test_ui_online_violation_screen_names_the_seat() -> bool:
 	var ctx := _start(["human", "human", "human"], [HOST, 2, 3], 5)
 	ctx["hub"].mutate = func(from, _to, msg):
 		if from == 2 and str(msg.get("t")) == Protocol.SLOT and int(msg["turn"]) == 2:
 			msg["card"] = "heave_to__hold" if msg["card"] != "heave_to__hold" else "full_ahead__s2"
 		return msg
-	ui_pump(ctx, 30000)
-	var c: Client = ctx["clients"][HOST]
-	c.overlay.refresh()
-	check_eq(c.ctrl.error_kind(), "violation", "host stopped on a violation")
-	check_eq(c.overlay._error_title.text, "Protocol violation", "title")
-	check(c.overlay._error_text.text.contains("seat 1"), "names the seat: " + c.overlay._error_text.text)
+	var hs = ctx["sessions"][HOST]
+	ui_pump(ctx, 30000, func(): return hs.frozen() and ctx["sessions"][3].frozen() and ctx["hub"].idle())
+	var host: Client = ctx["clients"][HOST]
+	var c3: Client = ctx["clients"][3]
+	var yellow: String = hs.m.players[1].color
+	for c in [host, c3]:
+		c.overlay.refresh()
+		check_eq(c.ctrl.error_kind(), "", "peer %d: not a fatal error" % c.peer)
+		check(not c.overlay.shows(c.overlay._error), "peer %d: no error screen" % c.peer)
+		check(c.overlay.shows(c.overlay._frozen), "peer %d: frozen screen" % c.peer)
+		check_eq(c.overlay._frozen_title.text, "Game frozen: %s sent an invalid move" % yellow, "peer %d: title" % c.peer)
+		check(c.overlay.shows(c.overlay._frozen_reason) and c.overlay._frozen_reason.text.contains("seat 1"),
+			"peer %d: the reason in small text: %s" % [c.peer, c.overlay._frozen_reason.text])
+		check_eq(c.overlay.phase_text(), "Game frozen", "peer %d: status line" % c.peer)
+	check(c3.overlay._frozen_text.text.contains("Waiting for the lobby owner"), "peer 3 waits: " + c3.overlay._frozen_text.text)
+	check_eq(c3.overlay._frozen_buttons.get_child_count(), 0, "no Remove for a non-host")
+	check(host.overlay._frozen_text.text.contains("As the lobby owner"), "the host is told to act")
+	var b = host.overlay._frozen_buttons.get_node_or_null("Kick1")
+	check(b != null and b.text == "Remove %s" % yellow, "Remove %s on the host's frozen screen" % yellow)
+	check(host.overlay._frozen_buttons.get_node_or_null("Kick2") == null, "no Remove for an innocent seat")
+	check_eq(host.ctrl.s.input_needed(0), "", "nothing asked while frozen")
+	if b != null:
+		var turn: int = hs.m.turn
+		var tick: int = hs.m.next_tick()
+		var notices := []
+		c3.ctrl.notice.connect(func(t): notices.append(t))
+		ctx["hub"].mutate = Callable()
+		b.pressed.emit()
+		ui_pump(ctx, 400, func(): return not hs.frozen() and not ctx["sessions"][3].frozen() and not hs.kick_in_progress() \
+			and ctx["hub"].idle())
+		for c in [host, c3]:
+			c.overlay.refresh()
+			check(not c.overlay.shows(c.overlay._frozen), "peer %d: the frozen screen went away" % c.peer)
+		check(notices.any(func(t): return t.contains("play resumes")), "peer 3 got a notice: %s" % str(notices))
+		ui_pump(ctx, 40000)
+		check_matches_reference(ctx, "UI: cheater removed from the frozen screen",
+			{"seat": 1, "turn": turn, "tick": tick, "at": "reveals"})
 	_free(ctx)
+	return true
+
+
+## A removal that waits for a silent member: the host sees who it waits for,
+## "Remove <player> instead" and "Cancel removal"; cancelling releases
+## everyone and the game goes on unchanged (equal to the reference).
+func test_ui_online_cancel_removal() -> bool:
+	var ctx := _start(["human", "human", "human"], [HOST, 2, 3], 33)
+	var hold := {"on": true}
+	ctx["ui_hold"] = func(c, p, kind): return hold["on"] and p == 2 and kind == "plan" and c["sessions"][2].m.turn >= 2
+	var hs = ctx["sessions"][HOST]
+	ui_pump(ctx, 20000, func(): return hs.m.turn >= 2 and hs.locked_in() == [0, 2] and ctx["hub"].idle())
+	check_eq(hs.waiting_for(), [1], "everyone waits for Yellow")
+	ctx["hub"].drop_filter = func(from, _to, msg): return from == 3 and str(msg.get("t")) == Protocol.KICK_ACK
+	var host: Client = ctx["clients"][HOST]
+	host.overlay.stall_seconds = 0.0
+	host.overlay.refresh()
+	var kb = host.overlay._rows.get_node("Seat1").get_node_or_null("Kick1")
+	check(kb != null, "Remove on Yellow's row")
+	if kb == null:
+		_free(ctx)
+		return true
+	kb.pressed.emit()
+	ui_pump(ctx, 30, func(): return false)
+	host.overlay.refresh()
+	var yellow: String = hs.m.players[1].color
+	var green: String = hs.m.players[2].color
+	check(hs.kick_in_progress(), "the removal waits")
+	check_eq(hs.kick_waiting_for(), [3], "for peer 3")
+	check(host.overlay.shows(host.overlay._pause), "the removal screen")
+	check_eq(host.overlay._pause_title.text, "Removing a player...", "title")
+	var kt: String = host.overlay._pause_kick.text
+	check(host.overlay.shows(host.overlay._pause_kick) and kt.contains("Removing %s" % yellow) and kt.contains("Waiting for %s" % green),
+		"names the target and the silent member: " + kt)
+	check(host.overlay.shows(host.overlay._pause_cancel), "Cancel removal shown")
+	var instead = host.overlay._pause_buttons.get_node_or_null("Kick2")
+	check(instead != null and instead.text == "Remove %s instead" % green, "retarget button for the silent member")
+	var c2: Client = ctx["clients"][2]
+	c2.overlay.refresh()
+	check(c2.overlay.shows(c2.overlay._pause), "peer 2 sees the removal being agreed")
+	check(not c2.overlay.shows(c2.overlay._pause_cancel), "no Cancel for a non-host")
+	host.overlay._pause_cancel.pressed.emit()
+	ctx["hub"].drop_filter = Callable()
+	ui_pump(ctx, 60, func(): return not ctx["sessions"].values().any(func(s): return s.kick_in_progress()) and ctx["hub"].idle())
+	for p in ctx["sessions"]:
+		check(not ctx["sessions"][p].kick_in_progress(), "peer %d released" % p)
+	host.overlay.refresh()
+	check(not host.overlay.shows(host.overlay._pause), "the removal screen is gone")
+	check_eq(hs.kicked_seats(), [], "nobody was removed")
+	hold["on"] = false
+	ui_pump(ctx, 40000)
+	check_matches_reference(ctx, "cancelled removal")
+	_free(ctx)
+	return true
+
+
+# ---------------------------------------------------------------- lobby
+
+## Lobby screens on the loopback hub: a joiner that disconnects before the
+## start frees its seat (host and the other joiner see it open again, Start
+## is disabled, the host is told); when it comes back it shows "Reconnecting"
+## until it has a seat again. The host's session nonce reaches the joiners.
+func test_ui_online_lobby_seat_freed_after_disconnect() -> bool:
+	_clean_secrets()
+	var hub = LoopbackHub.new(1)
+	var ss := {}
+	for p in [HOST, 2, 3]:
+		ss[p] = NetSession.new(hub.connect_peer(p))
+	check_eq(ss[HOST].host({"seats": ["human", "human", "human"], "seed": 9, "map": "map1"}), "", "host()")
+	var nonce := SecretStore.stamp_session(ss[HOST])
+	check(nonce.length() == 32, "a session nonce")
+	var lobbies := {}
+	for p in ss:
+		var l = LobbyScreen.new()
+		l._ready()
+		l._use_session(ss[p])
+		l.page = "lobby"
+		lobbies[p] = l
+	var step := func(n: int):
+		for _k in range(n):
+			hub.step()
+			for p in ss:
+				if hub.is_online(p):
+					lobbies[p].poll()
+	ss[2].join()
+	step.call(5)
+	ss[3].join()
+	step.call(10)
+	for p in ss:
+		check_eq(ss[p].state, NetSession.State.LOBBY, "peer %d in the lobby" % p)
+		check_eq(str(ss[p].session.get("nonce", "")), nonce, "peer %d has the host's nonce" % p)
+	check_eq(ss[HOST].seat_owner(1), 2, "peer 2 took seat 1")
+	var host = lobbies[HOST]
+	host.refresh()
+	check(not host.start_button.disabled, "everyone in: Start enabled")
+	hub.disconnect_peer(2)
+	step.call(5)
+	host.refresh()
+	lobbies[3].refresh()
+	check_eq(ss[HOST].seat_owner(1), -1, "seat 1 freed")
+	check_eq(ss[3].seat_owner(1), -1, "peer 3 sees it freed")
+	var color: String = host.board.seats_for(3)[1]
+	for p in [HOST, 3]:
+		var row = lobbies[p]._lobby_seats.get_node("LobbySeat1")
+		check(row.get_child(2).text.begins_with("Open"), "peer %d shows the seat open: %s" % [p, row.get_child(2).text])
+	check(host.start_button.disabled, "Start disabled again")
+	check(host.message.contains("peer 2") and host.message.contains(color), "the host is told: " + host.message)
+	hub.reconnect_peer(2)
+	lobbies[2].poll()
+	lobbies[2].refresh()
+	check_eq(ss[2].phase(), "joining", "the returning joiner asks again")
+	check(lobbies[2]._lobby_status.text.contains("Reconnecting"), "it says so: " + lobbies[2]._lobby_status.text)
+	step.call(10)
+	lobbies[2].refresh()
+	host.refresh()
+	check_eq(ss[2].state, NetSession.State.LOBBY, "back in the lobby")
+	check(ss[HOST].seat_owner(1) == 2, "it took the free seat again")
+	check(not host.start_button.disabled, "Start enabled again")
+	for p in lobbies:
+		lobbies[p].s = null
+		lobbies[p].free()
+	return true
+
+
+## Stored secrets are keyed by host, seed, map AND the session nonce: a file
+## left by an earlier game with the same seed and map is not imported into a
+## new game; the same game (same nonce) still finds it.
+func test_ui_online_stale_secrets_of_same_seed_and_map_not_imported() -> bool:
+	_clean_secrets()
+	var cfg := {"seats": ["human", "human"], "seed": 77, "map": "map1"}
+	var make := func(nonce: String):
+		var hub = LoopbackHub.new(1)
+		var s = NetSession.new(hub.connect_peer(HOST))
+		check_eq(s.host(cfg), "", "host()")
+		SecretStore.stamp_session(s, nonce)
+		return s
+	var old = make.call("")
+	var secret := {"1:plan|0": {"plan": ["full_ahead__s2", "", ""], "salts": ["a", "b", "c"]}}
+	SecretStore.save(old, secret)
+	check(SecretStore.has_any(old), "the earlier game stored its secrets")
+	var new_game = make.call("")
+	check(str(new_game.session["nonce"]) != str(old.session["nonce"]), "a new game gets a new nonce")
+	check(SecretStore.session_key(new_game.session) != SecretStore.session_key(old.session), "so a new key")
+	check(not SecretStore.has_any(new_game), "the new game finds no file")
+	check_eq(SecretStore.load_into(new_game), 0, "nothing imported into the new game")
+	check(new_game.export_secrets().is_empty(), "its secrets are untouched")
+	var same = make.call(str(old.session["nonce"]))
+	check_eq(SecretStore.load_into(same), 1, "the same game (a restart) imports its file")
+	check_eq(same.export_secrets(), secret, "with the stored content")
+	_clean_secrets()
 	return true
 
 
@@ -890,6 +1097,9 @@ func test_ui_online_enet_full_game_two_clients_and_bot() -> bool:
 	check_eq(seen.get("after"), "start", "Cancel goes back to the start page")
 	check_eq(OnlineLauncher.load_setting("last_address", ""), "127.0.0.1:%d" % port, "last address remembered")
 	var addr := SecretStore.address_key("127.0.0.1", port)
+	var nonce := str(ctx["sessions"][HOST].session.get("nonce", ""))
+	check(nonce.length() == 32, "the host lobby stamped a session nonce")
+	check_eq(str(ctx["sessions"][2].session.get("nonce", "")), nonce, "the joiner got the host's nonce")
 	ui_pump_enet(ctx, 20000, func(): return ctx["sessions"][HOST].m.turn >= 2)
 	var rec := SecretStore.rejoin_record(addr)
 	check_eq(int(rec.get("peer", 0)), 2, "the joiner saved its rejoin credentials")
