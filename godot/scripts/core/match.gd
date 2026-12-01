@@ -1292,6 +1292,14 @@ func _end_turn_error() -> String:
 ## Flagship (or none) is left afloat, the game is over. History gets a public
 ## {"type": "player_removed", "turn", "player"} event (and "game_over" if
 ## the game ends). Returns "" or an error (remove_player_error()).
+## Timing (designer ruling D2, 2026-11-30): a tick resolves atomically inside
+## resolve_turn(), so a removal always lands between ticks; while REVEALING
+## (waiting before tick k) the ship takes no part in tick k or later.
+## Ruling D1: a card of i already revealed for tick k (REVEALING) does not
+## resolve but counts as played: it stays on the mat (plan[k], `played`).
+## Every steal disclosure for tick k (all victims') is dropped, since the
+## boarders changed: steals_needed() recomputes and the victims disclose again
+## (removals_this_turn() lets netcode tell the new round from the old one).
 func remove_player(player_index: int) -> String:
 	var err := remove_player_error(player_index)
 	if err != "":
@@ -1299,8 +1307,20 @@ func remove_player(player_index: int) -> String:
 	var p = players[player_index]
 	p.alive = false
 	p.hull = 0
-	p.hand.clear()
 	var revealed := _revealed_ticks()
+	if phase == Phase.REVEALING:
+		var card: String = p.plan[_next_tick]
+		if card != "" and card != SEALED:
+			# D1: revealed for the pending tick, never resolves, counts as played.
+			p.played.append(card)
+			revealed = _next_tick + 1
+		_disclosed.clear()
+		# Claims of earlier ticks on i's later reveals can never be checked now.
+		for cl in _steal_claims:
+			if cl["open"] and cl["victim"] == player_index:
+				cl["open"] = false
+				cl["unverifiable"] = true
+	p.hand.clear()
 	for s in range(revealed, PlayerState.TICKS):
 		p.plan[s] = ""
 	_choices.erase(player_index)
@@ -1325,6 +1345,25 @@ func remove_player_error(player_index: int) -> String:
 	if not players[player_index].alive:
 		return "Player is already sunk"
 	return ""
+
+
+## How many players were removed during the current turn (counted from the
+## public `player_removed` history events whose `turn` is the current turn).
+## A removal while REVEALING drops every steal disclosure of the pending tick,
+## so netcode can key a disclosure by (turn, tick, removals_this_turn()) and
+## accept a fresh one from the same seat once this number has grown. Needs the
+## history (a clone(false) has none, so it reads 0 there). Read-only.
+func removals_this_turn() -> int:
+	var n := 0
+	for k in range(history.size() - 1, -1, -1):
+		var e: Dictionary = history[k]
+		if e.get("type", "") != "player_removed":
+			continue
+		if int(e.get("turn", -1)) == turn:
+			n += 1
+		elif int(e.get("turn", -1)) < turn:
+			break
+	return n
 
 
 func _next_alive(from_index: int) -> int:
@@ -1765,7 +1804,7 @@ func _sealed_state() -> Dictionary:
 ## for lockstep desync checks: map and card data version, phase, turn, next
 ## tick, first buyer, turn-limit setting, placement progress, every player
 ## (index, colour, hull, alive, pos, facing, status, coin_earned, coin, hand
-## as a sorted multiset, plan, played), mines (sorted by cell), market deck /
+## as a sorted multiset, plan, played), mines (in insertion order), market deck /
 ## row / discard (in order), open choices (answers included, `cards` sorted),
 ## who has finished shopping, the sealed-turn bookkeeping (v0.29), the rng
 ## state and the history length. In a sealed turn the match holds no secret
@@ -1779,7 +1818,7 @@ func _sealed_state() -> Dictionary:
 func state_hash() -> String:
 	var parts := PackedStringArray()
 	_canon_into(parts, [
-		"tob-state-2", board.map_name, str(db.version), phase, turn, _next_tick, first_buyer,
+		"tob-state-3", board.map_name, str(db.version), phase, turn, _next_tick, first_buyer,
 		use_turn_limit, _placed, str(rng.state), history.size(),
 	])
 	for p in players:
@@ -1787,10 +1826,10 @@ func state_hash() -> String:
 		hand.sort()
 		_canon_into(parts, [p.index, p.color, p.hull, p.alive, p.pos, p.facing, p.status,
 			p.coin_earned, p.coin, hand, p.plan, p.played])
-	var cells: Array = mines.keys()
-	cells.sort()
+	# Insertion order, as the resolver and to_dict() walk them, so a
+	# divergence in mine order is caught too (tob-state-3).
 	var mine_list := []
-	for cell in cells:
+	for cell in mines:
 		mine_list.append([cell, mines[cell]["armed"], mines[cell]["damage"]])
 	_canon_into(parts, mine_list)
 	_canon_into(parts, [market_deck, market_row, market_discard])

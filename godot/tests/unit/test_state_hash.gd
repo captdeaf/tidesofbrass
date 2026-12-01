@@ -211,13 +211,29 @@ func test_dictionary_insertion_order_does_not_matter() -> bool:
 	var b = m.clone(true)
 	a.mines[Vector2i(1, 1)] = {"armed": true, "damage": 2}
 	a.mines[Vector2i(-2, 0)] = {"damage": 2, "armed": false}
-	b.mines[Vector2i(-2, 0)] = {"armed": false, "damage": 2}
 	b.mines[Vector2i(1, 1)] = {"damage": 2, "armed": true}
+	b.mines[Vector2i(-2, 0)] = {"armed": false, "damage": 2}
 	a.players[1].status["slowed"] = true
 	a.players[1].status["evade"] = [1, 1]
 	b.players[1].status["evade"] = [1, 1]
 	b.players[1].status["slowed"] = true
-	check_eq(a.state_hash(), b.state_hash(), "mines and status hash independent of insertion order")
+	check_eq(a.state_hash(), b.state_hash(), "status and a mine's own keys hash independent of insertion order")
+	return true
+
+
+## The resolver and to_dict() walk mines in insertion order, so the hash
+## follows that order: two matches whose mines were laid in a different order
+## must not hash equal (review nit 11, tob-state-3).
+func test_mine_order_changes_the_hash() -> bool:
+	var m = _market_match()
+	var a = m.clone(true)
+	var b = m.clone(true)
+	a.mines[Vector2i(1, 1)] = {"armed": true, "damage": 2}
+	a.mines[Vector2i(-2, 0)] = {"armed": false, "damage": 2}
+	b.mines[Vector2i(-2, 0)] = {"armed": false, "damage": 2}
+	b.mines[Vector2i(1, 1)] = {"armed": true, "damage": 2}
+	check(a.state_hash() != b.state_hash(), "mine insertion order changes the hash")
+	check_eq(a.clone(true).state_hash(), a.state_hash(), "clone keeps the mine order")
 	return true
 
 
