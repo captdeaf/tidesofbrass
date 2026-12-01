@@ -930,6 +930,9 @@ func _refresh_view() -> void:
 func _place_cards() -> void:
 	if _card == null:
 		return
+	# The visible rect of the canvas (1920x1080 grown to the window's aspect
+	# with the project's canvas_items / expand stretch; follows resizes, as
+	# this runs every frame).
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var top := 300.0
 	var hud = panels.get("Hud")
@@ -946,13 +949,24 @@ func _place_cards() -> void:
 	var below := top + (_card.size.y + 12.0 if _card.visible else 0.0)
 	if below + _tip.size.y <= limit - 8.0:
 		_tip.position = Vector2(x, below)
-		return
-	var log_bottom := 0.45 * vp.y
-	var log_node = _prop(hud, "_log")
-	if log_node is Control and log_node.is_inside_tree():
-		log_bottom = log_node.get_global_rect().end.y
-	var ty := minf(log_bottom + 12.0, limit - 8.0 - _tip.size.y)
-	_tip.position = Vector2(vp.x - 12.0 - _tip.size.x, maxf(12.0, ty))
+	else:
+		var log_bottom := 0.45 * vp.y
+		var log_node = _prop(hud, "_log")
+		if log_node is Control and log_node.is_inside_tree():
+			log_bottom = log_node.get_global_rect().end.y
+		var ty := minf(log_bottom + 12.0, limit - 8.0 - _tip.size.y)
+		_tip.position = Vector2(vp.x - 12.0 - _tip.size.x, maxf(12.0, ty))
+	for c in [_card, _show_btn, _tip]:
+		_keep_inside(c, vp)
+
+
+## Keep control c inside the visible rect (8 px margin) whatever the window
+## size: a card that would cross an edge is pushed back in.
+static func _keep_inside(c: Control, vp: Vector2) -> void:
+	var m := 8.0
+	c.position = Vector2(
+		clampf(c.position.x, m, maxf(m, vp.x - m - c.size.x)),
+		clampf(c.position.y, m, maxf(m, vp.y - m - c.size.y)))
 
 
 ## Top of the highest open panel along the bottom of the screen.

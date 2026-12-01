@@ -858,16 +858,34 @@ func _show_toast(events: Array) -> void:
 		_toast_box.remove_child(old)
 		old.queue_free()
 	_toast.visible = true
-	_toast.reset_size()
+	_fit_toast()
 	_toast_gen += 1
 	var gen := _toast_gen
 	if not is_inside_tree():
 		return   # leaving the game (or a headless test): nothing to time
 	await get_tree().create_timer(TOAST_SECONDS).timeout
 	if gen == _toast_gen and is_instance_valid(_toast):
-		_toast.visible = false
-		_clear(_toast_box)
-		_toast.reset_size()
+		_hide_toast()
+
+
+func _hide_toast() -> void:
+	_toast.visible = false
+	_clear(_toast_box)
+	_fit_toast()
+
+
+## Size the toast to its lines, centred at the top of the panel. Sets the
+## offsets explicitly (symmetric around the 0.5 anchors) instead of
+## reset_size(): reset_size() keeps the current left edge, and with
+## GROW_DIRECTION_BOTH every grow-then-shrink cycle moved the toast half its
+## width further left, until it went off the screen (M5 T1 fix). The anchors
+## keep it centred when the window is resized.
+func _fit_toast() -> void:
+	var w := _toast.get_combined_minimum_size().x
+	_toast.offset_left = -w / 2.0
+	_toast.offset_right = w / 2.0
+	_toast.offset_top = 16
+	_toast.offset_bottom = 16
 
 
 # ---------------------------------------------------------------- helpers

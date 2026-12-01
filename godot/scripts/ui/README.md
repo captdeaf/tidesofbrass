@@ -11,6 +11,7 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 | `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | "Tutorial" button and a once-only first-launch "New to Tides of Brass?" box (see "Tutorial"). Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
+| (none, run with `-s`) | `debug/layout_probe.gd` | Plays the tutorial in a SubViewport at given window sizes (optionally resizing mid-game) and reports any step card, tip, summary or market toast outside the visible rect; `shots=DIR` saves screenshots (windowed run). Used by `tests/unit/test_ui_layout.gd` |
 | `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game over direct connect, lobby view (see "Online play") |
 
 `common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_tutorial(tree)`, `goto_debug`). A tutorial config does not overwrite `last_config` (the menu keeps its seats).
