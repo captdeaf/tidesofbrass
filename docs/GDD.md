@@ -15,7 +15,7 @@ Tides of Brass is a steampunk naval deckbuilder for 2 to 6 players, where every 
 
 **Targets**
 
-- Platform: Steam (PC), with live and async online play.
+- Platform: PC, with live online play over direct connect (async later). Steam networking was cut (DECISIONS v0.29); a store page is still possible.
 - Match length: 12–15 turns, about 15 minutes live.
 - Price: premium, around $10–15, with cosmetic ship skins only. No gameplay purchases.
 
