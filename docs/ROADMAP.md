@@ -68,7 +68,7 @@ Designer decisions: plain networking (Godot ENet, direct connect by IP and port;
 
 ## M5 — Content and polish
 
-Designer decisions: the tutorial goes first; store-page assets are dropped for now (Steam is cut; revisit when a store is chosen).
+Designer decisions: the tutorial goes first; store-page assets are dropped for now (Steam is cut; revisit when a store is chosen). Then the settings menu, then audio: sound effects are generated in code (no outside files or licences), no music for now.
 
 | Task | Owner | Done when | Status |
 |---|---|---|---|
