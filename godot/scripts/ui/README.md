@@ -26,6 +26,7 @@ Game (game/game_scene.gd)
   Panels (Node)                                non-visual / board-space panels
     Playback      scenes/game/playback.tscn    -> playback/playback_player.gd
     PlanPreview   (node in game.tscn)          -> board/plan_preview.gd
+    GameAudio     (node in game.tscn)          -> game/game_audio.gd (turn, choice, income, game over, online sounds)
   UI (CanvasLayer, layer 2) / Root (Control, full rect, mouse ignore)
     Hud           scenes/game/hud.tscn              -> hud/hud.gd (+ player_strip, pip_row, event_log, end_screen)
     PlacementPanel scenes/game/placement_panel.tscn -> placement/placement_panel.gd (+ facing_picker)
@@ -525,6 +526,60 @@ online game (`online_game`). Controls are in `controls["section/key"]`.
 Confirm lock-in: the planning panel asks "Lock in these orders?" even with
 all three ticks planned.
 
+## Sound effects (M5)
+
+`common/sfx.gd` plays the generated cues of `assets/audio/sfx/manifest.json`
+(see `tools/audio_gen/README.md`; no music). Static API, no autoload:
+`Sfx.play(cue, {delay, volume_db, pitch})`, `Sfx.begin_tick()`,
+`Sfx.cancel_pending()`, `Sfx.install(tree)`. `install()` (called by the setup
+menu, the game scene and the lobby; idempotent) adds a pool of 14
+AudioStreamPlayers on the **SFX** bus under the tree root and hooks
+`SceneTree.node_added`, so every BaseButton clicks (`ui_click`) and hovers
+(`ui_hover`, throttled, enabled buttons only). Per button:
+`set_meta("sfx_click", "")` silences the click (or names another cue),
+`set_meta("sfx_hover", false)` the hover. Multi-file cues pick a file at
+random and combat cues get +-3 % pitch, from Sfx's own RandomNumberGenerator
+(cosmetic; never `Match.rng`). Voice caps per cue (`Sfx.LIMITS`: max voices
+per tick or per short window, the n-th voice STAGGER * n later), so six
+cannons in one tick are three staggered booms. Silent and error-free headless,
+with the Dummy driver, in script runs, and for unknown cues. Tests set
+`Sfx.record = true`: `play()` appends to `Sfx.recorded` instead.
+
+Where each cue is requested (sounds follow what the player sees):
+
+| Cue | Trigger |
+|---|---|
+| `move_sail` | playback: once per tick when a ship moves under its own steam |
+| `turn_creak` | playback: a ship turns (once per ship, at most 2 per tick) |
+| `reef_scrape` | playback: a ship's path (or current push) enters a reef hex |
+| `current_push` | playback: once per tick with any current push (done, blocked by a ship, or into an island / the edge) |
+| `island_scrape` | playback: `move.push_blocked` is "island" or "edge" |
+| `collision` / `ram` | playback: a `collision` event, `ram` when a ship in it revealed a "ram" card this tick |
+| `mine_explode` | playback: `mine_hit`, as the ship reaches the mine |
+| `mine_drop` | playback: `mine_placed` |
+| `cannon_fire` / `cannon_heavy` | playback: a revealed "fire" card as its arcs flash (Heavy Broadside: `cannon_heavy`) |
+| `shot_miss_splash` | playback: a fire card with no `hit` from that ship this tick; a broadside `hit` whose target took no damage (blocked) |
+| `shot_hit` | playback: a broadside `hit` lands on a ship that took damage this tick |
+| `smoke` | playback: Smoke Screen revealed |
+| `boarding` / `steal` | playback: a boarding `hit` lands / a `steal` card flies |
+| `sink` | playback: `sink` |
+| `turn_start` | GameAudio: `turn_started` (once per turn number) |
+| `choice_open` | GameAudio: `choice_requested` (a local human, after the handoff) |
+| `coin_gain` / `catch_up_coin` | GameAudio: the market opens for a local human shopper with coin / with hull at or under `Match.CATCH_UP_HULL` |
+| `buy_card` / `market_refill` / `market_shuffle` | market panel: `buy` / `market_refill` / `market_reshuffle` events (own and others') |
+| `card_pick` / `card_drop` | card slots: drag start / drop; planning and Change Orders clicks |
+| `lock_in` | planning panel: this player's plan accepted (never for other seats) |
+| `game_over_win` / `game_over_lose` | GameAudio: `game_over`; win if a local human won (hot-seat: any human seat; online: this client's seat) |
+| `notify` | GameAudio: `player_removed`, online notices, and (soft, online only, not during playback) another seat locking in |
+| `ui_click` / `ui_hover` | every button (hook); `ui_hover` also on cards (slots, market) |
+
+The playback requests each cue when its event animates, with a delay matching
+its tween at the current speed, calls `Sfx.begin_tick()` per tick and
+`Sfx.cancel_pending()` when the segment ends or is skipped (Instant plays
+nothing). Privacy: private events are dropped before playback, no sound is
+made for another seat's plan, choice or hand in hot-seat, and handoff covers
+make none.
+
 ## Shared helpers (`common/`)
 
 - `card_view.gd`: `CardView.make(id, width)` (TextureRect with the card art),
@@ -564,6 +619,15 @@ UPnP result text, a version refusal, the rejoin record saved and erased);
 port in use and a join to a closed port ("Could not connect", Try again,
 Cancel); connection lost -> Reconnect (and an automatic retry) -> resume,
 then a restarted client using "Rejoin game in progress".
+
+`godot/tests/unit/test_ui_audio.gd`: every manifest cue loads (and every
+wired cue exists); voice caps, stagger and pitch range; headless silence (no
+pool); the SFX bus follows Settings; dry-run playbacks of scripted turns give
+the expected cues per tick in order (and none at Instant, halved delays at
+2x); a hot-seat turn with two humans and a bot makes only the turn bell, each
+human's own lock-in, public market buys and income (the same whatever the
+bot planned); market and turn cues; game over win / lose for hot-seat and
+online; online lock-in notifies.
 
 `godot/tests/unit/test_ui_settings.gd`: defaults; round trip through the file
 (and the TutorialPrefs / OnlineLauncher wrappers, the screen's controls, junk

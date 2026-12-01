@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/game/game_scene.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/ui/game/game_controller.gd" id="2_ctrl"]
@@ -12,6 +12,7 @@
 [ext_resource type="PackedScene" path="res://scenes/game/market_panel.tscn" id="10_market"]
 [ext_resource type="PackedScene" path="res://scenes/game/handoff_screen.tscn" id="11_handoff"]
 [ext_resource type="Script" path="res://scripts/ui/board/plan_preview.gd" id="12_preview"]
+[ext_resource type="Script" path="res://scripts/ui/game/game_audio.gd" id="13_audio"]
 
 [node name="Game" type="Node"]
 script = ExtResource("1_game")
@@ -31,6 +32,9 @@ script = ExtResource("4_cam")
 
 [node name="PlanPreview" type="Node" parent="Panels"]
 script = ExtResource("12_preview")
+
+[node name="GameAudio" type="Node" parent="Panels"]
+script = ExtResource("13_audio")
 
 [node name="UI" type="CanvasLayer" parent="."]
 layer = 2

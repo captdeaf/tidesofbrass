@@ -27,6 +27,7 @@ const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const CardSlot = preload("res://scripts/ui/planning/card_slot.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 const HandGrid = preload("res://scripts/ui/common/hand_grid.gd")
 const HandOrder = preload("res://scripts/ui/common/hand_order.gd")
 
@@ -267,7 +268,9 @@ func _build_replan() -> void:
 		if not picked_once and cards[k] == sel_card:
 			s.selected = true
 			picked_once = true
-		s.clicked.connect(func(sl): select_card(sl.card_id))
+		s.clicked.connect(func(sl):
+			Sfx.play("card_pick")
+			select_card(sl.card_id))
 		s.hovered.connect(_on_hover)
 		hrow.add_child(s)
 	var right := VBoxContainer.new()
@@ -292,7 +295,10 @@ func _build_replan() -> void:
 		cs.dropped.connect(func(sl, d):
 			sel_card = d["card"]
 			select_slot(sl.index))
-		cs.clicked.connect(func(sl): select_slot(sl.index))
+		cs.clicked.connect(func(sl):
+			if sel_card != "":
+				Sfx.play("card_drop")
+			select_slot(sl.index))
 		cs.hovered.connect(_on_hover)
 		col.add_child(cs)
 		var cap := Label.new()

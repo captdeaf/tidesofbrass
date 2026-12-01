@@ -15,6 +15,7 @@ const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 const Settings = preload("res://scripts/ui/common/settings.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 const SettingsScreen = preload("res://scripts/ui/settings/settings_screen.gd")
 const GameController = preload("res://scripts/ui/game/game_controller.gd")
 const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
@@ -57,6 +58,7 @@ var settings_screen: Control
 func _ready() -> void:
 	if is_inside_tree():
 		Settings.apply_startup(get_tree())
+		Sfx.install(get_tree())   # sound pool + button click / hover hook (once per run)
 	# Seat kinds of the last game started (this session), e.g. back from a game.
 	var last: Array = SceneRouter.last_config.get("seats", [])
 	for i in range(mini(last.size(), seat_kinds.size())):

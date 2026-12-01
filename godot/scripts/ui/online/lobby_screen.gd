@@ -33,6 +33,7 @@ extends Control
 ## the lobby owner starts when everyone is in.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const Board = preload("res://scripts/core/board.gd")
 const NetSession = preload("res://scripts/net/net_session.gd")
@@ -113,6 +114,8 @@ var start_button: Button
 
 
 func _ready() -> void:
+	if is_inside_tree():
+		Sfx.install(get_tree())
 	board = Board.load_map("blank")
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = UiTheme.get_theme()

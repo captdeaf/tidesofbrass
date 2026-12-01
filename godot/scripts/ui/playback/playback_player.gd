@@ -26,6 +26,24 @@ extends Node
 ##   needs_choice / game_over  banners
 ## No rules are computed here: everything comes from the events, card data
 ## (CardDB) and Hex.arc_cells.
+##
+## Sound (M5, common/sfx.gd): each cue is requested as its event animates,
+## with a delay matching the tween it belongs to (scaled by the speed), so
+## sounds follow 1x / 2x and "Pause each tick"; skipping or finishing drops
+## the cues not started yet. Sfx.begin_tick() at every tick restarts the
+## per-cue voice caps. Only public events are heard (private ones are
+## dropped before anything plays). Cue per event:
+##   move          move_sail (once per tick), turn_creak (a ship turns),
+##                 reef_scrape (a path hex is a reef), current_push (any
+##                 push this tick), island_scrape (push_blocked island / edge)
+##   collision     collision; ram when a ship in it revealed a "ram" card
+##   mine_hit      mine_explode;  mine_placed  mine_drop
+##   reveal        fire card: cannon_fire (Heavy Broadside: cannon_heavy) and
+##                 shot_miss_splash if no hit from that ship this tick;
+##                 Smoke Screen: smoke
+##   hit           at impact: shot_hit (target took damage this tick) or
+##                 shot_miss_splash (blocked); boarding hit: boarding
+##   steal         steal;  sink  sink
 ## As each damage / sink is shown, controller.report_shown(e) lets
 ## the HUD tick the hull down in step (it draws controller.playback_view).
 ##
@@ -45,6 +63,7 @@ const Hex = preload("res://scripts/core/hex.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const Settings = preload("res://scripts/ui/common/settings.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 
 enum Speed { NORMAL, FAST, INSTANT }
 
@@ -75,6 +94,9 @@ var board_view
 var m
 ## True while a segment is being animated.
 var playing := false
+## Tests: play a segment straight through, outside the scene tree, without
+## waiting (no frames, tweens never run). Used to record its sound cues.
+var dry_run := false
 
 var _skip := false
 var _skip_turn := -1
@@ -88,6 +110,7 @@ var _facing := {}    # player -> int
 var _hull := {}      # player -> int
 var _alive := {}     # player -> bool
 var _mines := {}     # Vector2i -> armed (bool)
+var _tick_ram := {}  # player -> true: revealed a "ram" card this tick (for the ram sound)
 
 var _fx_under: Node2D        # world fx below the tokens (arcs, mines)
 var _fx_over: Node2D         # world fx above the tokens (shots, blasts)
@@ -164,7 +187,7 @@ func _play(events: Array) -> void:
 	for e in events:
 		if typeof(e) == TYPE_DICTIONARY and not e.has("private_to"):
 			pub.append(e)
-	if not _skip and is_inside_tree():
+	if not _skip and (is_inside_tree() or dry_run):
 		_ensure_nodes()
 		_snapshot_from_view()
 		_restore_snapshot()
@@ -184,6 +207,7 @@ func _play(events: Array) -> void:
 
 ## Clean up, snap the board to the match and answer the controller.
 func _finish() -> void:
+	Sfx.cancel_pending()
 	for tw in _tweens:
 		if tw.is_valid():
 			tw.kill()
@@ -310,6 +334,11 @@ func _play_group(g: Dictionary) -> void:
 		by[k].append(e)
 	var reveals: Array = by.get("reveal", [])
 	_refresh_bar(t)
+	Sfx.begin_tick()
+	_tick_ram.clear()
+	for e in reveals:
+		if str(_card_action(str(e.get("card", ""))).get("type", "")) == "ram":
+			_tick_ram[int(e["player"])] = true
 
 	# Mines laid in an earlier tick are live from the start of this one.
 	if not reveals.is_empty():
@@ -333,9 +362,9 @@ func _play_group(g: Dictionary) -> void:
 		return
 
 	# 3. Act: arcs, shots, boarding, steals
-	if await _flash_actions(reveals):
+	if await _flash_actions(reveals, by.get("hit", [])):
 		await _sleep(0.15)
-	await _animate_hits(by.get("hit", []))
+	await _animate_hits(by.get("hit", []), by.get("damage", []))
 	if _skip:
 		return
 	await _animate_steals(by.get("steal", []))
@@ -356,6 +385,7 @@ func _play_group(g: Dictionary) -> void:
 		_mines[c] = false
 		_add_mine_sprite(c, false, true)
 		_float_text_world(board_view.cell_to_world(c), "Mine laid", ORANGE, 22)
+		_sfx("mine_drop")
 	if by.has("mine_placed"):
 		await _sleep(0.45)
 
@@ -386,6 +416,8 @@ func _human_afloat() -> bool:
 
 
 func _between_ticks() -> void:
+	if dry_run:
+		return
 	if step_mode and _human_afloat():
 		_continue = false
 		_waiting_continue = true
@@ -422,9 +454,16 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		hit_at[i].append(_cell(h["cell"]))
 
 	var labelled := {}
+	var heard := {}          # collisions already given a sound
 	var pushes: Array = []   # [player, from, to]
 	var blocked_push: Array = []
 	var tweens: Array = []
+	# One quiet sail sound per tick, not one per ship.
+	for e in moves:
+		var n_path: int = e.get("path", []).size() - (1 if bool(e.get("pushed", false)) else 0)
+		if n_path >= 2 and board_view.ship_sprite(int(e["player"])) != null:
+			_sfx("move_sail")
+			break
 	for e in moves:
 		var i := int(e["player"])
 		var s: Sprite2D = board_view.ship_sprite(i)
@@ -446,6 +485,8 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		var tw: Tween = null
 		var cur_f: int = _facing.get(i, final_f)
 		var ang := s.rotation
+		var at := 0.0            # seconds into this ship's tween (for its sounds)
+		var creaked := false
 		for k in range(1, natural.size()):
 			var d: Vector2i = natural[k] - natural[k - 1]
 			var dir_f: int = Hex.DIRS.find(d)
@@ -455,25 +496,42 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 				ang += wrapf(Hex.facing_to_radians(dir_f) - ang, -PI, PI)
 				tw.tween_property(s, "rotation", ang, _d(TURN_TIME)).set_trans(Tween.TRANS_SINE)
 				cur_f = dir_f
+				if not creaked:
+					creaked = true
+					_sfx("turn_creak", at)
+				at += _d(TURN_TIME)
 			tw.tween_property(s, "position", board_view.cell_to_world(natural[k]), _d(STEP_TIME)) \
 				.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			if m.board.is_reef(natural[k]):
+				_sfx("reef_scrape", at + _d(STEP_TIME) * 0.6)
+			at += _d(STEP_TIME)
 			if hit_at.has(i) and natural[k] in hit_at[i]:
 				hit_at[i].erase(natural[k])
 				tw.tween_callback(_mine_blast.bind(natural[k], i))
+				_sfx("mine_explode", at)
 		var end_ang := ang + wrapf(Hex.facing_to_radians(final_f) - ang, -PI, PI)
 		if not is_equal_approx(end_ang, ang):
 			if tw == null:
 				tw = _new_tween()
 			var turns := maxf(1.0, roundf(absf(end_ang - ang) / (PI / 3.0)))
 			tw.tween_property(s, "rotation", end_ang, _d(TURN_TIME) * turns).set_trans(Tween.TRANS_SINE)
+			if not creaked:
+				creaked = true
+				_sfx("turn_creak", at)
+			at += _d(TURN_TIME) * turns
 		if move_coll.has(i):
 			if tw == null:
 				tw = _new_tween()
 			var c: Dictionary = move_coll[i]
 			_append_bump(tw, s, natural[natural.size() - 1], _cell(c["cell"]))
 			tw.tween_callback(_collision_marker.bind(c, labelled))
+			_collision_sound(c, heard, at + _d(0.12))
 		if tw != null:
 			tweens.append(tw)
+		if dry_run:
+			# Tweens never run outside the tree: put the token where they would.
+			s.rotation = end_ang
+			s.position = board_view.cell_to_world(natural[natural.size() - 1])
 		_pos[i] = path[path.size() - 1]
 		_facing[i] = final_f
 	await _await_tweens(tweens)
@@ -482,6 +540,8 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 
 	# Current pushes, all together.
 	tweens = []
+	if not pushes.is_empty() or not push_coll.is_empty() or not blocked_push.is_empty():
+		_sfx("current_push")
 	for pu in pushes:
 		var i: int = pu[0]
 		var s: Sprite2D = board_view.ship_sprite(i)
@@ -490,9 +550,13 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		tw.tween_property(s, "position", board_view.cell_to_world(pu[2]), _d(PUSH_TIME)) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 		tw.tween_property(s, "modulate", Color.WHITE, _d(0.12))
+		var landed := _d(0.12) + _d(PUSH_TIME)
+		if m.board.is_reef(pu[2]):
+			_sfx("reef_scrape", landed - _d(PUSH_TIME) * 0.3)
 		if hit_at.has(i) and pu[2] in hit_at[i]:
 			hit_at[i].erase(pu[2])
 			tw.tween_callback(_mine_blast.bind(pu[2], i))
+			_sfx("mine_explode", landed + _d(0.12))
 		tweens.append(tw)
 		_ripple(board_view.cell_to_world(pu[1]), CURRENT_TINT)
 		_float_text_world(board_view.cell_to_world(pu[1]), "Current", CURRENT_TINT, 20)
@@ -504,10 +568,12 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		var toward := _cell(c["cell"])
 		if toward == here:
 			_append_shake(tw, s)
+			_collision_sound(c, heard, 0.0)
 		else:
 			tw.tween_property(s, "modulate", CURRENT_TINT, _d(0.1))
 			_append_bump(tw, s, here, toward)
 			tw.tween_property(s, "modulate", Color.WHITE, _d(0.1))
+			_collision_sound(c, heard, _d(0.1) + _d(0.12))
 		tw.tween_callback(_collision_marker.bind(c, labelled))
 		tweens.append(tw)
 	for bp in blocked_push:
@@ -518,6 +584,7 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 		var tw := _new_tween()
 		tw.tween_property(s, "modulate", CURRENT_TINT, _d(0.1))
 		_append_shake(tw, s)
+		_sfx("island_scrape", _d(0.1))   # "island" or "edge": the hull grinds either way
 		tw.tween_property(s, "modulate", Color.WHITE, _d(0.1))
 		tweens.append(tw)
 		_float_text_ship(i, "Current: %s" % ("edge" if bp[1] == "edge" else "island"), CURRENT_TINT, 22)
@@ -529,6 +596,7 @@ func _animate_moves(moves: Array, collisions: Array, mine_hits: Array) -> void:
 	for i in hit_at:
 		for c in hit_at[i]:
 			_mine_blast(c, i)
+			_sfx("mine_explode")
 			extra = true
 	if extra:
 		await _sleep(0.4)
@@ -550,6 +618,20 @@ func _append_shake(tw: Tween, s: Sprite2D) -> void:
 	tw.tween_property(s, "offset", Vector2.ZERO, _d(0.04))
 
 
+## One sound per collision event: "ram" when a ship in it revealed a ram
+## card this tick (Ramming Speed), else "collision".
+func _collision_sound(c: Dictionary, heard: Dictionary, delay: float) -> void:
+	var key := str(c.get("players", [])) + str(c.get("push", false))
+	if heard.has(key):
+		return
+	heard[key] = true
+	var ram := false
+	for i in c.get("players", []):
+		if _tick_ram.has(int(i)):
+			ram = true
+	_sfx("ram" if ram else "collision", delay)
+
+
 func _collision_marker(c: Dictionary, labelled: Dictionary) -> void:
 	var key := str(c.get("players", [])) + str(c.get("push", false))
 	if labelled.has(key):
@@ -564,8 +646,11 @@ func _collision_marker(c: Dictionary, labelled: Dictionary) -> void:
 
 ## Flash firing arcs and boarding reach for revealed cards. Returns true if
 ## anything flashed.
-func _flash_actions(reveals: Array) -> bool:
+func _flash_actions(reveals: Array, hits: Array = []) -> bool:
 	var any := false
+	var shooters := {}
+	for h in hits:
+		shooters[int(h.get("source", -1))] = true
 	for e in reveals:
 		var id := str(e.get("card", ""))
 		if id == "" or not m.db.has_card(id):
@@ -573,7 +658,17 @@ func _flash_actions(reveals: Array) -> bool:
 		var i := int(e["player"])
 		if not _alive.get(i, true) or not _pos.has(i):
 			continue
-		var a: Dictionary = m.db.get_card(id).get("action", {})
+		var card: Dictionary = m.db.get_card(id)
+		var a: Dictionary = card.get("action", {})
+		# Sounds as the arcs flash (what the player sees the ship do).
+		match str(a.get("type", "")):
+			"fire":
+				_sfx("cannon_heavy" if str(card.get("name", "")) == "Heavy Broadside" else "cannon_fire")
+				if not shooters.has(i):
+					_sfx("shot_miss_splash", _d(0.45))   # nobody in the arc: into the water
+			"evade":
+				if str(card.get("name", "")) == "Smoke Screen":
+					_sfx("smoke")
 		var cells: Array = []
 		var col := RED
 		match str(a.get("type", "")):
@@ -606,13 +701,20 @@ func _flash_actions(reveals: Array) -> bool:
 	return any
 
 
-func _animate_hits(hits: Array) -> void:
+func _animate_hits(hits: Array, damages: Array = []) -> void:
 	if hits.is_empty():
 		return
+	var damaged := {}
+	for d in damages:
+		damaged[int(d.get("player", -1))] = true
 	var tweens: Array = []
 	for e in hits:
 		var src := int(e["source"])
 		var dst := int(e["target"])
+		if str(e.get("side", "")) == "board":
+			_sfx("boarding", _d(SHOT_TIME))
+		else:
+			_sfx("shot_hit" if damaged.has(dst) else "shot_miss_splash", _d(SHOT_TIME))
 		var a: Vector2 = board_view.cell_to_world(_pos.get(src, Vector2i.ZERO))
 		var b: Vector2 = board_view.cell_to_world(_pos.get(dst, Vector2i.ZERO))
 		var tw := _new_tween()
@@ -682,6 +784,7 @@ func _animate_steals(steals: Array) -> void:
 		tw.tween_property(card, "position", b, _d(0.55)).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(card, "modulate:a", 0.0, _d(0.25))
 		tw.tween_callback(card.queue_free)
+		_sfx("steal", _d(0.15 * k) + _d(0.2))
 		var nm := id
 		if m.db.has_card(id):
 			nm = str(m.db.get_card(id).get("name", id))
@@ -726,6 +829,7 @@ func _animate_sinks(sinks: Array) -> void:
 		var i := int(e["player"])
 		_alive[i] = false
 		_report(e)
+		_sfx("sink")
 		var s: Sprite2D = board_view.ship_sprite(i)
 		if s == null:
 			continue
@@ -954,6 +1058,8 @@ func _tween_to(obj: Object, prop: String, value, t: float) -> void:
 
 ## Wait up to t seconds (at the current speed); returns early on skip.
 func _sleep(t: float) -> void:
+	if dry_run:
+		return
 	var left := t * _factor()
 	while left > 0.0 and not _skip:
 		if not is_inside_tree():
@@ -964,7 +1070,7 @@ func _sleep(t: float) -> void:
 
 
 func _await_tweens(tweens: Array) -> void:
-	while not _skip:
+	while not _skip and not dry_run:
 		if not is_inside_tree():
 			_skip = true
 			break
@@ -981,6 +1087,18 @@ func _await_tweens(tweens: Array) -> void:
 
 
 # ---------------------------------------------------------------- helpers
+
+## Request a sound cue `delay` seconds from now (already scaled by _d()).
+func _sfx(cue: String, delay: float = 0.0) -> void:
+	Sfx.play(cue, {"delay": delay} if delay > 0.0 else {})
+
+
+## The action of card `id` ({} for a drift or an unknown id).
+func _card_action(id: String) -> Dictionary:
+	if id == "" or m == null or not m.db.has_card(id):
+		return {}
+	return m.db.get_card(id).get("action", {})
+
 
 func _cell(v) -> Vector2i:
 	if v is Vector2i:
@@ -1026,12 +1144,14 @@ func _label(text: String, font: int, col: Color) -> Label:
 ## Screen (canvas) position of ship i's token, shake included.
 func _ship_screen(i: int) -> Vector2:
 	var s: Sprite2D = board_view.ship_sprite(i)
-	if s == null:
+	if s == null or not s.is_inside_tree():
 		return Vector2.ZERO
 	return s.get_global_transform_with_canvas() * (s.offset * 1.0)
 
 
 func world_to_screen(w: Vector2) -> Vector2:
+	if not board_view.is_inside_tree():
+		return w
 	return board_view.get_global_transform_with_canvas() * w
 
 
@@ -1233,7 +1353,7 @@ class _Follow extends Control:
 			update_position()
 
 	func update_position() -> void:
-		if pb == null or pb.board_view == null:
+		if pb == null or pb.board_view == null or not is_inside_tree():
 			return
 		var anchor: Vector2 = pb._ship_screen(ship) if ship >= 0 else pb.world_to_screen(world)
 		var p := anchor - Vector2(size.x * 0.5, size.y) - Vector2(0, pb.hex_screen_size() * gap + lift)

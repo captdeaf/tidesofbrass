@@ -32,6 +32,7 @@ extends Control
 ## no player decks or discards since rules v0.26.
 
 const Settings = preload("res://scripts/ui/common/settings.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
@@ -237,6 +238,7 @@ func _ready() -> void:
 	_lock.add_theme_font_size_override("font_size", 26)
 	ButtonStyle.apply(_lock, ButtonStyle.PRIMARY)
 	_lock.pressed.connect(_on_lock)
+	_lock.set_meta("sfx_click", "")   # lock_in (or a click for the confirm row) from _on_lock
 	act.add_child(_lock)
 
 	# Bottom line: hint + error, or the "empty slots" confirmation.
@@ -265,6 +267,7 @@ func _ready() -> void:
 	yes.name = "ConfirmLock"
 	yes.text = "Lock in anyway"
 	yes.pressed.connect(_submit)
+	yes.set_meta("sfx_click", "")   # _submit plays lock_in
 	ButtonStyle.apply(yes, ButtonStyle.PRIMARY)
 	_confirm_row.add_child(yes)
 	var no := Button.new()
@@ -479,19 +482,24 @@ func _on_hand_clicked(slot) -> void:
 	if t < 0:
 		_status.text = "All 3 slots are full: click a planned card to take it back."
 		return
-	place_card(slot.card_id, t)
+	if place_card(slot.card_id, t):
+		Sfx.play("card_drop")
 
 
 func _on_slot_clicked(slot) -> void:
 	var t: int = slot.index
 	if slots[t] != "":
 		unplace(t)
+		Sfx.play("card_pick")
 	else:
 		target_slot = -1 if target_slot == t else t
+		Sfx.play("ui_click")
 		_rebuild()
 
 
 func _on_slot_right_clicked(slot) -> void:
+	if player >= 0 and slots[slot.index] != "":
+		Sfx.play("card_pick")
 	unplace(slot.index)
 
 
@@ -519,6 +527,7 @@ func _hand_can_drop(_at: Vector2, data) -> bool:
 
 
 func _hand_drop(_at: Vector2, data) -> void:
+	Sfx.play("card_drop")
 	unplace(int(data["index"]))
 
 
@@ -541,6 +550,7 @@ func _on_lock() -> void:
 		if not Settings.confirm_lock_in():
 			_submit()
 			return
+		Sfx.play("ui_click")
 		_confirm_label.text = "Lock in these orders?"
 		_confirm_yes.text = "Lock in"
 		_show_confirm(true)
@@ -548,6 +558,7 @@ func _on_lock() -> void:
 	var which := "Tick %s is" % empty[0] if empty.size() == 1 else "Ticks %s are" % ", ".join(PackedStringArray(empty))
 	_confirm_label.text = "%s empty: your ship drifts Straight 1 there. Lock in anyway?" % which
 	_confirm_yes.text = "Lock in anyway"
+	Sfx.play("ui_click")
 	_show_confirm(true)
 
 
@@ -556,7 +567,9 @@ func _submit() -> void:
 		return
 	_show_confirm(false)
 	var err: String = controller.submit_plan(player, slots.duplicate())
-	if err != "" and player >= 0:
+	if err == "":
+		Sfx.play("lock_in")   # only this (local) player's own lock-in is ever heard
+	elif player >= 0:
 		_status.text = err
 
 

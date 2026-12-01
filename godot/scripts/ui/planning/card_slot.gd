@@ -14,6 +14,7 @@ extends Control
 ## Drag data is a Dictionary {"tob_card": true, "zone", "index", "card", "source"}.
 
 const CardView = preload("res://scripts/ui/common/card_view.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 
 ## Left click (press and release without dragging).
 signal clicked(slot)
@@ -94,7 +95,10 @@ func _ready() -> void:
 	_empty_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_empty_label)
 	card_id = card_id  # apply visibility
-	mouse_entered.connect(func(): hovered.emit(self, true))
+	mouse_entered.connect(func():
+		if card_id != "":
+			Sfx.play("ui_hover")
+		hovered.emit(self, true))
 	mouse_exited.connect(func():
 		_drop_hover = false
 		queue_redraw()
@@ -171,6 +175,7 @@ func _get_drag_data(_at: Vector2):
 	v.rotation_degrees = -3.0
 	holder.add_child(v)
 	set_drag_preview(holder)
+	Sfx.play("card_pick")
 	_dragging_me = true
 	_apply_dim()
 	drag_started.emit(self)
@@ -187,6 +192,7 @@ func _can_drop_data(_at: Vector2, data) -> bool:
 
 
 func _drop_data(_at: Vector2, data) -> void:
+	Sfx.play("card_drop")
 	_drop_hover = false
 	queue_redraw()
 	dropped.emit(self, data)

@@ -28,6 +28,7 @@ extends Control
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const CardView = preload("res://scripts/ui/common/card_view.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 const Match = preload("res://scripts/core/match.gd")
 
 const FIRST_BUYER_TEX := "res://assets/tokens/first_buyer.png"
@@ -385,10 +386,12 @@ func _on_events(events: Array) -> void:
 		match str(e.get("type", "")):
 			"buy":
 				_turn_buys.append(e)
+				Sfx.play("buy_card")   # own buys and others' (capped and staggered)
 				# The open human shopper sees their own buy fly to the pile.
 				if int(e["player"]) != shopper:
 					lines.append(e)
 			"market_reshuffle", "market_refill":
+				Sfx.play("market_shuffle" if e["type"] == "market_reshuffle" else "market_refill")
 				var ev: Dictionary = e.duplicate()
 				if cleanup:
 					ev["cleanup"] = true
@@ -808,6 +811,7 @@ func _fill_discard() -> void:
 func _show_zoom(id: String, anchor: Control) -> void:
 	if id == "" or anchor == null or not anchor.is_visible_in_tree():
 		return
+	Sfx.play("ui_hover")
 	_zoom.card_id = id
 	_zoom.tooltip_text = ""
 	var zs := Vector2(ZOOM_W, ZOOM_W * CARD_ASPECT)

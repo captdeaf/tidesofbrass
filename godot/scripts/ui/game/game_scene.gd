@@ -16,6 +16,7 @@ extends Node
 const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
 const OnlineOverlay = preload("res://scripts/ui/online/online_overlay.gd")
 const TutorialDirector = preload("res://scripts/ui/tutorial/tutorial_director.gd")
+const Sfx = preload("res://scripts/ui/common/sfx.gd")
 
 @onready var controller = $GameController
 @onready var board_view = $BoardView
@@ -27,6 +28,8 @@ func _ready() -> void:
 	if config.is_empty():
 		config = {"player_count": 2, "map": "map1", "seats": ["human", "normal"], "manual_placement": true}
 	RenderingServer.set_default_clear_color(Color(0.1, 0.17, 0.24))
+	if is_inside_tree():
+		Sfx.install(get_tree())   # no-op if the menu already did (or headless)
 	if config.has("net_session"):
 		_go_online()
 	controller.setup(config)
