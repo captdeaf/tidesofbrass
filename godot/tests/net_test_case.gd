@@ -10,6 +10,7 @@ extends "res://tests/test_case.gd"
 
 const NetSession = preload("res://scripts/net/net_session.gd")
 const LoopbackHub = preload("res://scripts/net/loopback_hub.gd")
+const EnetTransport = preload("res://scripts/net/enet_transport.gd")
 const NetBots = preload("res://scripts/net/net_bots.gd")
 const Protocol = preload("res://scripts/net/protocol.gd")
 
@@ -311,7 +312,7 @@ func drive(ctx: Dictionary, p: int) -> void:
 ## final state.
 func check_matches_reference(ctx: Dictionary, label: String) -> Dictionary:
 	var ref := reference_game(ctx["kinds"], ctx["seed"], ctx["map"], ctx["limit"])
-	if OS.get_environment("NET_TEST_VERBOSE") != "":
+	if OS.get_environment("NET_TEST_VERBOSE") != "" and ctx.get("hub") != null:
 		var rm = ref["m"]
 		var counts := {}
 		for a in rm.actions:
@@ -487,3 +488,119 @@ func run_to_held(ctx: Dictionary, p: int, seat: int, kind: String, min_turn: int
 			return true
 		return s.state == NetSession.State.PLAYING and s.m.turn >= min_turn and s.input_needed(seat) == kind)
 	return ctx["sessions"][p].state == NetSession.State.PLAYING and ctx["sessions"][p].input_needed(seat) == kind
+
+
+# ---------------------------------------------------------------- ENet games (real sockets on 127.0.0.1)
+
+## A hosting EnetTransport on a random free port in the dynamic range
+## (retries if the port is taken). Configure it with setup(t) before
+## binding. Returns [transport, port] or [null, 0].
+func enet_host(max_clients: int, setup: Callable = Callable()) -> Array:
+	var r := RandomNumberGenerator.new()
+	r.randomize()   # test plumbing only, never game state
+	for _k in range(20):
+		var port := r.randi_range(49152, 64999)
+		var t = EnetTransport.new()
+		if setup.is_valid():
+			setup.call(t)
+		if t.host(port, max_clients) == OK:
+			return [t, port]
+	check(false, "could not bind any UDP port for the ENet host")
+	return [null, 0]
+
+
+## Poll every transport in `ts` until done() is true or `max_ms` passes.
+## Returns true if done() became true.
+func poll_until(ts: Array, done: Callable, max_ms: int = 3000) -> bool:
+	var until := Time.get_ticks_msec() + max_ms
+	while Time.get_ticks_msec() < until:
+		for t in ts:
+			t.poll()
+		if done.call():
+			return true
+		OS.delay_usec(200)
+	return done.call()
+
+
+## A started ENet game: like start_net(), but every client has its own
+## EnetTransport connected to the host's over 127.0.0.1. Joiners are
+## admitted one at a time in owner order, so the host's transport gives
+## them ids 2, 3, ... (owners must use HOST and 2, 3, ... in that order).
+## ctx: sessions, transports {peer: EnetTransport}, port, kinds, seed, map,
+## limit, hold, errors, hub (null).
+func start_enet(kinds: Array, owners: Array, seed: int, map: String, limit: bool,
+		host_setup: Callable = Callable()) -> Dictionary:
+	var hp := enet_host(6, host_setup)
+	var ctx := {"hub": null, "sessions": {}, "transports": {}, "port": hp[1], "kinds": kinds, "seed": seed,
+		"map": map, "limit": limit, "hold": Callable(), "errors": []}
+	if hp[0] == null:
+		return ctx
+	ctx["transports"][HOST] = hp[0]
+	ctx["sessions"][HOST] = NetSession.new(hp[0])
+	var joiners := []
+	var host_seat := -1
+	var reserved := {}
+	for i in range(kinds.size()):
+		if kinds[i] != "human":
+			continue
+		var o := int(owners[i])
+		if o == HOST:
+			if host_seat < 0:
+				host_seat = i
+		else:
+			reserved[i] = o
+			if not (o in joiners):
+				joiners.append(o)
+	check_eq(ctx["sessions"][HOST].host({"seats": kinds, "seed": seed, "map": map, "use_turn_limit": limit,
+		"host_seat": host_seat, "peers": reserved}), "", "host()")
+	for p in joiners:
+		var t = EnetTransport.new()
+		check_eq(t.join("127.0.0.1", hp[1]), OK, "join() peer %d" % p)
+		var s = NetSession.new(t)
+		s.join()
+		ctx["transports"][p] = t
+		ctx["sessions"][p] = s
+		check(poll_until(ctx["transports"].values(), func(): return t.status == EnetTransport.Status.CONNECTED),
+			"peer %d admitted" % p)
+		check_eq(t.local_id(), p, "peer id handed out in join order")
+	pump_enet(ctx, 5000, func(): return _all_in_lobby(ctx))
+	check_eq(ctx["sessions"][HOST].start_game(), "", "start_game()")
+	return ctx
+
+
+## Poll every session (which polls its transport) and answer scripted human
+## inputs, until stop() is true, or (no stop) every session is over / failed
+## (then a few more rounds to let the last hashes arrive), or max_ms passes.
+## Returns true if it stopped for that reason.
+func pump_enet(ctx: Dictionary, max_ms: int, stop: Callable = Callable()) -> bool:
+	var until := Time.get_ticks_msec() + max_ms
+	var tail := -1
+	while Time.get_ticks_msec() < until:
+		if stop.is_valid() and stop.call():
+			return true
+		for p in ctx["sessions"].keys():
+			ctx["sessions"][p].poll()
+		for p in ctx["sessions"].keys():
+			drive(ctx, p)
+		if not stop.is_valid():
+			if tail < 0 and _all_done(ctx):
+				tail = 30
+			elif tail > 0:
+				tail -= 1
+			elif tail == 0:
+				return true
+		OS.delay_usec(100)
+	return false
+
+
+func _all_done(ctx: Dictionary) -> bool:
+	for p in ctx["sessions"]:
+		var st: int = ctx["sessions"][p].state
+		if st != NetSession.State.OVER and st != NetSession.State.FAILED:
+			return false
+	return true
+
+
+func close_enet(ctx: Dictionary) -> void:
+	for p in ctx["transports"]:
+		ctx["transports"][p].close()

@@ -6,7 +6,7 @@ extends RefCounted
 ## at its own tick, Change Orders answers are commit-revealed and refill a
 ## slot with a new commitment, and Boarding Party victims disclose their
 ## losses. The lobby owner may remove (kick) a player. Transport-agnostic
-## (LoopbackTransport in tests, SteamTransport in N2). Protocol:
+## (LoopbackTransport in tests, EnetTransport online). Protocol:
 ## docs/ARCHITECTURE.md, "Online play (lockstep protocol)".
 ## Use via: const NetSession = preload("res://scripts/net/net_session.gd")
 ##

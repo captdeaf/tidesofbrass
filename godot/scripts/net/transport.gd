@@ -1,13 +1,14 @@
 extends RefCounted
 ## Transport interface for NetSession (M4). A transport moves JSON-safe
 ## Dictionaries between peers; it knows nothing about the game.
-## Implementations: LoopbackTransport (in-memory, tests), SteamTransport (N2).
+## Implementations: LoopbackTransport (in-memory, tests), EnetTransport
+## (direct-connect UDP, online play).
 ## Use via: const Transport = preload("res://scripts/net/transport.gd")
 ##
 ## Contract:
 ## - Peer ids are ints, unique per player for the whole session and stable
-##   across a reconnect (a Steam id). NetSession writes them into messages
-##   as Strings.
+##   across a reconnect (EnetTransport: handed out by the host and reclaimed
+##   with a token). NetSession writes them into messages as Strings.
 ## - Delivery between two connected peers is reliable (no silent loss while
 ##   connected). Order is NOT assumed: NetSession buffers and applies in
 ##   engine order. Losing the connection is reported as peer_disconnected.

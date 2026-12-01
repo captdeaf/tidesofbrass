@@ -6,8 +6,8 @@ extends RefCounted
 ##
 ## Every message is a JSON-safe Dictionary with "t" (type). Numbers may come
 ## back as whole floats after a JSON round trip: always read them with
-## whole() / is_whole(). Peer ids are sent as decimal Strings (Steam ids do
-## not fit in a JSON number), the match seed too.
+## whole() / is_whole(). Peer ids are sent as decimal Strings (any 64-bit id
+## survives JSON that way), the match seed too.
 ## See docs/ARCHITECTURE.md, "Online play (lockstep)".
 
 const Match = preload("res://scripts/core/match.gd")

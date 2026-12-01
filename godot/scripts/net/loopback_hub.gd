@@ -1,6 +1,6 @@
 extends RefCounted
 ## In-memory network connecting N LoopbackTransports in one process, for
-## headless tests (and UI work without Steam). Every message goes through
+## headless tests (and UI work without a network). Every message goes through
 ## JSON.stringify / JSON.parse_string, like a real wire, so numbers arrive as
 ## floats. Simulates delay, reordering, dropping, tampering and disconnects.
 ## Use via: const LoopbackHub = preload("res://scripts/net/loopback_hub.gd")

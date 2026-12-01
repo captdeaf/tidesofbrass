@@ -1,6 +1,6 @@
 extends "res://scripts/net/transport.gd"
 ## One client's end of a LoopbackHub (in-memory network for headless tests
-## and for UI work without Steam). Create it with hub.connect_peer(id).
+## and for UI work without a network). Create it with hub.connect_peer(id).
 
 var id: int = 0
 var online := false
