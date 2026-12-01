@@ -8,12 +8,12 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 
 | Scene | Script | What |
 |---|---|---|
-| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
+| `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | "Tutorial" button and a once-only first-launch "New to Tides of Brass?" box (see "Tutorial"). Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
 | `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game over direct connect, lobby view (see "Online play") |
 
-`common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_debug`).
+`common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_tutorial(tree)`, `goto_debug`). A tutorial config does not overwrite `last_config` (the menu keeps its seats).
 
 `game.tscn` layout:
 
@@ -53,6 +53,7 @@ must stay last (no panel calls `move_to_front()`).
 | Market | M opens / folds the market drawer (browse it any time), Esc closes the market discard browser |
 | Another player's cards (any time) | hover "Known N" in a player strip (top left) or the "N cards" cell on the end screen: the cards they are publicly known to own |
 | Handoff cover | click anywhere or the button (clicks in the first 0.6 s are ignored) |
+| Tutorial | Next / Got it on the step and tip cards, Hide tips (then "Show tutorial tips"), Skip tutorial (asks first); every normal control keeps working |
 
 ## The controller seam (`game/controller_base.gd`)
 
@@ -390,6 +391,99 @@ that has closed or crashed can't be replaced: peer ids and tokens live only in
 its memory, so the overlay explains that the game can't continue and offers
 Leave.
 
+## Tutorial (M5 T1, `tutorial/`)
+
+A guided first game: Red (the player) against Blue on **map1, seed 1**,
+manual placement, no turn limit. `SceneRouter.goto_tutorial(tree)` starts it
+with `TutorialScript.config()` (`"tutorial": true`); `game_scene.gd` then adds
+the `TutorialDirector` node under `UI/Root` just before `HandoffScreen` and
+turns Rematch off. Everything else is the normal hot-seat game.
+
+| Script | What |
+|---|---|
+| `tutorial/tutorial_script.gd` | The fixed game: config, card ids, the recommended placement, and per turn 1-3 the public start positions, Red's recommended plan / buys / Change Orders answer and Blue's scripted plan / buys. `positions_match(view, turn)` (public positions only) |
+| `tutorial/tutorial_opponent.gd` | Blue's bot object (normal bot API, run by the controller like any bot seat, on `clone_for` copies, results applied with `submit_plan` / `buy` / `place_ship`, so the game stays replayable). Plays the script while `positions_match` holds at the start of each scripted turn; the first mismatch (or Skip tutorial, `drop_script()`) drops it for good: from then on it is an Easy bot |
+| `tutorial/tutorial_steps.gd` | **The step cards, as data** (format below). Edit the text here |
+| `tutorial/tutorial_director.gd` | Evaluates the steps and draws the overlay on its own CanvasLayer (4): step card at the left under the HUD strips (Next, Hide tips, Skip tutorial with a confirm), tip card under it (or at the right, under the log, when the bottom panel leaves no room), a pulsing outline around the target (arrow only on small targets), "Show tutorial tips" while hidden, and the end summary (Setup menu, Tutorial again, Results). Sets "Pause each tick" on for turns 1-3 and restores the player's setting afterwards (or on Skip / exit) |
+| `tutorial/tutorial_prefs.gd` | `user://tutorial.cfg`: `offered` (first-launch box shown), `finished`. Tests set `TutorialPrefs.path` |
+
+**Why map1 / seed 1** (found by simulating every plan pair, scratch scripts):
+the starting market row is Heavy Broadside, Opening Salvo Starboard, Opening
+Salvo Port, Change Orders, Hard to Starboard (a cheap gun for each side and
+Change Orders); each home edge has a trade buoy two moves in (turn 1 earns
+5 coin); on the recommended route a current pushes Red into range in turn 2,
+both broadsides land in turn 2, Blue runs into the centre island in turn 3,
+the ships collide in turn 3 tick 3, and Blue ends turn 3 on 6 hull
+(catch-up coin). Turn 4 on, Blue is an Easy bot.
+
+**No hidden info.** The director reads only the controller's waiting state
+and signals, public events (`events_logged`), the public view
+(`m.player_view(-1)`, or `controller.playback_view` during playback, so
+nothing is spoiled), the human's own hand / plan / choice and
+`m.preview_plan(human, own plan)`. It never reads Blue's hand or plan: the
+"on script" test uses public positions, and step text never depends on
+Blue's face-down cards (`test_ui_tutorial_shows_no_hidden_info`).
+
+### Step format (`tutorial_steps.gd`)
+
+`STEPS` is an Array of Dictionaries, in order:
+
+| Field | Meaning |
+|---|---|
+| `id` | unique name (tests and `step_shown` conditions use it) |
+| `track` | `"main"` (default): shown one after another in file order. `"tip"`: shown once, whenever its `when` first holds, one tip at a time in the tip card ("Got it"); a tip still showing a turn after it came up expires |
+| `turn` | (main) the turn the step belongs to: once the game is past that turn the step is skipped |
+| `title`, `text` | what the card says. Placeholders: `{coin}`, `{hull}` (the player's), `{opp_hull}` (Blue's), all public |
+| `when` | conditions (all must hold) for the step to show. A shown step whose `when` stops holding **expires** (e.g. the planning it was about was locked in) |
+| `if` | (main) checked once, the moment `when` first holds: false -> the step is skipped. Used for variants: the scripted advice uses `["on_script"]`, the general advice `["not", ["step_shown", "<scripted step>"]]` |
+| `done` | `"next"` (a Next button) or conditions (all must hold) that finish the step |
+| `unless` | (tip) if these hold the tip is "covered" and never shown (e.g. the main track already taught it) |
+| `target` | what to outline (below); `"a|b"` = the first one showing; `""` = none |
+| `variant` | `"off"` marks general advice shown only when the player left the script (tests) |
+
+A main step that is not showing yet is also skipped as soon as a **later**
+main step's `when` holds (its moment has passed), and once the game is over
+everything but the game-over steps is skipped. So no step can wait forever:
+every step ends as `done`, `expired` or `skipped` (`director.status`,
+`director.trail`).
+
+Conditions (`["name", args...]`):
+
+| Condition | True when |
+|---|---|
+| `["waiting", kind]` | the controller waits for the player's `placement` / `plan` / `choice` / `shopping` (or any `playback`) |
+| `["turn", n]`, `["turn_min", n]` | the match turn is n / at least n (0 while placing) |
+| `["phase", "PLANNING"]` | public phase name |
+| `["on_script"]` | this turn started with both ships where the script says (public), the player holds the cards the turn's advice needs, and Blue still follows the script |
+| `["slot", t, id]` | the open planning tray has card `id` in tick slot t (0-based) |
+| `["cell_chosen"]`, `["placed"]` | a placement hex is picked / the player has placed |
+| `["locked"]`, `["shopped"]`, `["choice_done"]` | the player locked in / finished shopping / answered Change Orders this turn |
+| `["bought", id]`, `["bought_any"]` | the player bought card `id` / anything this turn |
+| `["coin_min", n]`, `["in_row", id]` | the player has at least n coin / `id` is in the market row |
+| `["has_choice_card", id]` | the player's open Change Orders choice can use `id` |
+| `["seen", flag]` | a public event so far: `pushed`, `collision`, `terrain` (damage no shot, collision or mine explains, or a blocked push), `mine`, `steal`, `my_hit`, `hit_me` |
+| `["preview", kind]` | while planning, the player's plan preview has a `push`, a `hazard` or `fires` |
+| `["hull_le", n]` | a Flagship afloat has n hull or less (public) |
+| `["game_over"]` | the game ended (after its playback) |
+| `["step_shown", id]` | step id has been shown |
+| `["not", c]`, `["any", c1, c2, ...]`, `["never"]` | logic |
+
+Targets: `planning.hand`, `planning.slots`, `planning.slot:<t>`,
+`planning.card:<id>`, `planning.lock`, `placement.compass`,
+`placement.confirm`, `market.card:<id>`, `market.row`, `market.done`,
+`market.order`, `market.shopper`, `market.discard`, `choice.card:<id>`,
+`choice.confirm`, `hud.players`, `playback.bar`, `board.cell:<q>,<r>` (a hex
+outline on the board). A target that is not showing is simply not outlined.
+
+The step list (main track): welcome, place_hex, place_facing (placement);
+hand, slots, drag_full_ahead, ghost, fill_turn1 / plan_free_1, lock_1,
+playback, coin, first_buyer, buy_salvos / buy_free_1, done_shopping_1
+(turn 1); arc, arc_rule, fill_turn2 / arc_free, lock_2, watch_fire, hull,
+buy_change_orders, done_shopping_2 (turn 2); plan_change_orders /
+plan_free_3, choice (turn 3); on_your_own (turn 4+); end (summary). Tips:
+currents, islands / reefs / edge, collision, catch-up coin, Change Orders
+(if not met in turn 3), boarding, mines.
+
 ## Shared helpers (`common/`)
 
 - `card_view.gd`: `CardView.make(id, width)` (TextureRect with the card art),
@@ -429,6 +523,15 @@ UPnP result text, a version refusal, the rejoin record saved and erased);
 port in use and a join to a closed port ("Could not connect", Try again,
 Cancel); connection lost -> Reconnect (and an automatic retry) -> resume,
 then a restarted client using "Rejoin game in progress".
+
+`godot/tests/unit/test_ui_tutorial.gd`: the tutorial with the real panels
+(stub board, synchronous bots): a player following every step (every main
+step shown and done in order, the scripted moments happen, tips for
+currents, terrain, collision and catch-up come up, the summary, targets
+found, replayable), a player locking in drifts and never pressing Next, a
+player playing randomly (general advice, never stuck), Skip, Hide tips, no
+hidden info (two games differing only in Blue's secret turn-2 plan show the
+same tutorial text until the reveal), the first-launch offer.
 
 `godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
 drives `GameController` with the real HUD, planning, choice, market and handoff

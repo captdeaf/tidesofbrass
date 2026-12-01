@@ -22,7 +22,8 @@ static func goto_debug(tree: SceneTree) -> void:
 ## Start a game. `config` is the setup dictionary described in
 ## scripts/ui/game/game_controller.gd (start()).
 static func goto_game(tree: SceneTree, config: Dictionary) -> Node:
-	last_config = config.duplicate(true)
+	if not config.get("tutorial", false):
+		last_config = config.duplicate(true)   # the tutorial doesn't change the menu's seats
 	var game: Node = load(GAME_SCENE).instantiate()
 	game.config = config
 	var old := tree.current_scene
@@ -31,3 +32,10 @@ static func goto_game(tree: SceneTree, config: Dictionary) -> Node:
 	if old:
 		old.queue_free()
 	return game
+
+
+## Start the tutorial game (scripts/ui/tutorial/: fixed map and seed, a
+## scripted then Easy Blue, step cards).
+static func goto_tutorial(tree: SceneTree) -> Node:
+	var TutorialScript = load("res://scripts/ui/tutorial/tutorial_script.gd")
+	return goto_game(tree, TutorialScript.config())

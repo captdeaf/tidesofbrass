@@ -5,7 +5,9 @@ extends Control
 ## PlaybackPlayer's static settings at once; they last for the session).
 ## "Start game" builds the config for GameController.setup() and switches to
 ## the game scene; "Play online" opens the online lobby (online/lobby_screen.gd);
-## "Debug viewer" opens the old bot-vs-bot viewer.
+## "Debug viewer" opens the old bot-vs-bot viewer. "Tutorial" starts the
+## guided first game (scripts/ui/tutorial/); on the very first launch a small
+## box suggests it once (remembered in user://tutorial.cfg, TutorialPrefs).
 
 const Board = preload("res://scripts/core/board.gd")
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
@@ -13,6 +15,8 @@ const SceneRouter = preload("res://scripts/ui/common/scene_router.gd")
 const PlaybackPlayer = preload("res://scripts/ui/playback/playback_player.gd")
 const GameController = preload("res://scripts/ui/game/game_controller.gd")
 const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
+const TutorialPrefs = preload("res://scripts/ui/tutorial/tutorial_prefs.gd")
+const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 
 ## Seat menu entries: [seat kind, label, tooltip], in menu order.
 const SEAT_ITEMS := [
@@ -38,6 +42,9 @@ var step_box: CheckBox
 var seats_box: VBoxContainer
 var map_preview: TextureRect
 var start_button: Button
+var tutorial_button: Button
+## The first-launch "try the tutorial" box (null once closed or never shown).
+var offer: Control
 
 
 func _ready() -> void:
@@ -135,6 +142,13 @@ func _ready() -> void:
 	start_button.custom_minimum_size = Vector2(220, 56)
 	start_button.pressed.connect(_on_start)
 	buttons.add_child(start_button)
+	tutorial_button = Button.new()
+	tutorial_button.name = "Tutorial"
+	tutorial_button.text = "Tutorial"
+	tutorial_button.tooltip_text = "A guided first game against a bot"
+	tutorial_button.custom_minimum_size = Vector2(0, 56)
+	tutorial_button.pressed.connect(_on_tutorial)
+	buttons.add_child(tutorial_button)
 	var online := Button.new()
 	online.name = "PlayOnline"
 	online.text = "Play online"
@@ -160,6 +174,66 @@ func _ready() -> void:
 
 	_rebuild_seats()
 	_update_preview()
+	if not TutorialPrefs.was_offered():
+		TutorialPrefs.mark_offered()
+		_show_offer()
+
+
+## First launch: a gentle "new here?" box over the menu (shown once).
+func _show_offer() -> void:
+	offer = Control.new()
+	offer.name = "TutorialOffer"
+	offer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(offer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.5)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	offer.add_child(dim)
+	var c := CenterContainer.new()
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	offer.add_child(c)
+	var p := UiTheme.panel()
+	c.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 16)
+	v.custom_minimum_size = Vector2(560, 0)
+	p.add_child(v)
+	var t := Label.new()
+	t.text = "New to Tides of Brass?"
+	t.add_theme_font_size_override("font_size", 34)
+	t.add_theme_color_override("font_color", UiTheme.ACCENT)
+	v.add_child(t)
+	var body := Label.new()
+	body.text = "The tutorial is a guided first game against a bot. Short tips show you each step. You can skip it at any time, and find it again under \"Tutorial\"."
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(body)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	var go := Button.new()
+	go.name = "PlayTutorial"
+	go.text = "Play the tutorial"
+	go.custom_minimum_size = Vector2(220, 52)
+	ButtonStyle.apply(go, ButtonStyle.PRIMARY)
+	go.pressed.connect(_on_tutorial)
+	row.add_child(go)
+	var later := Button.new()
+	later.name = "NotNow"
+	later.text = "Not now"
+	later.custom_minimum_size = Vector2(140, 52)
+	ButtonStyle.apply(later)
+	later.pressed.connect(close_offer)
+	row.add_child(later)
+
+
+func close_offer() -> void:
+	if offer != null:
+		offer.queue_free()
+		offer = null
+
+
+func _on_tutorial() -> void:
+	SceneRouter.goto_tutorial(get_tree())
 
 
 func _row(grid: GridContainer, label: String, ctl: Control) -> void:

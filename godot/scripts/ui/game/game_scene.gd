@@ -15,6 +15,7 @@ extends Node
 
 const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
 const OnlineOverlay = preload("res://scripts/ui/online/online_overlay.gd")
+const TutorialDirector = preload("res://scripts/ui/tutorial/tutorial_director.gd")
 
 @onready var controller = $GameController
 @onready var board_view = $BoardView
@@ -29,6 +30,8 @@ func _ready() -> void:
 	if config.has("net_session"):
 		_go_online()
 	controller.setup(config)
+	if bool(config.get("tutorial", false)) and not config.has("net_session"):
+		_add_tutorial()
 	board_view.setup(controller.m)
 	controller.state_changed.connect(_on_state_changed)
 	controller.match_replaced.connect(_on_match_replaced)
@@ -50,6 +53,20 @@ func _go_online() -> void:
 	var ov := OnlineOverlay.new()
 	ov.name = "OnlineOverlay"
 	get_node("UI/Root").add_child(ov)
+
+
+## Tutorial (M5 T1): the director / overlay goes under UI/Root just before
+## the handoff cover (which must stay last); its setup() swaps Blue's bot for
+## the scripted tutorial opponent. No rematch (it would pick a new seed).
+func _add_tutorial() -> void:
+	controller.can_rematch = false
+	var t := TutorialDirector.new()
+	t.name = "Tutorial"
+	var root := get_node("UI/Root")
+	root.add_child(t)
+	var handoff := root.get_node_or_null("HandoffScreen")
+	if handoff != null:
+		root.move_child(t, handoff.get_index())
 
 
 ## Panels in wiring order.
