@@ -14,6 +14,10 @@ extends Control
 ##     ticks already played and the one being revealed.
 ##   Paused screen (full, blocks input): who is disconnected; Remove buttons
 ##     for the lobby owner; "Removing <player>..." while a kick is agreed.
+##     On an ENet client whose connection to the host dropped it reads
+##     "Connection to host lost": the reason, the automatic retries, a
+##     Reconnect button, and what it means if the host's game has closed
+##     (the game can't continue without the lobby owner).
 ##   Error screen: desync (with the turn), protocol violation (who did
 ##     what), lost secrets (the lobby owner must remove this player), with
 ##     Leave and Hide.
@@ -56,6 +60,7 @@ var _pause: Control
 var _pause_title: Label
 var _pause_text: Label
 var _pause_buttons: VBoxContainer
+var reconnect_button: Button
 var _error: Control
 var _error_title: Label
 var _error_text: Label
@@ -208,6 +213,15 @@ func _build_pause() -> void:
 	_pause_buttons.name = "KickButtons"
 	_pause_buttons.add_theme_constant_override("separation", 8)
 	parts[3].add_child(_pause_buttons)
+	reconnect_button = Button.new()
+	reconnect_button.name = "Reconnect"
+	reconnect_button.text = "Reconnect"
+	ButtonStyle.apply(reconnect_button, ButtonStyle.PRIMARY)
+	reconnect_button.pressed.connect(func():
+		controller.reconnect()
+		refresh())
+	reconnect_button.visible = false
+	parts[3].add_child(reconnect_button)
 	var leave := Button.new()
 	leave.name = "Leave"
 	leave.text = "Leave game"
@@ -418,12 +432,17 @@ func _fill_orders(s) -> void:
 
 
 func _fill_pause(s) -> void:
-	var on: bool = s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress())
+	var lost: bool = s.state == NetSession.State.PLAYING and controller.connection_state() != ""
+	var on: bool = lost or (s.state == NetSession.State.PLAYING and (s.paused or s.kick_in_progress()))
 	_pause.visible = on
+	reconnect_button.visible = lost
 	for c in _pause_buttons.get_children():
 		_pause_buttons.remove_child(c)
 		c.queue_free()
 	if not on:
+		return
+	if lost:
+		_fill_lost()
 		return
 	if s.kick_in_progress():
 		_pause_title.text = "Removing a player..."
@@ -443,6 +462,42 @@ func _fill_pause(s) -> void:
 				_pause_buttons.add_child(b)
 	else:
 		t += "\n\nOnly the lobby owner can remove a player."
+	_pause_text.text = t
+
+
+## The connection to the host dropped (ENet client).
+func _fill_lost() -> void:
+	var st: String = controller.connection_state()
+	_pause_title.text = "Connection to host lost"
+	var t := ""
+	match st:
+		"reconnecting":
+			t = "Reconnecting to the host..."
+		"failed":
+			t = "Could not reconnect: %s" % controller.conn_reason
+		_:
+			t = "Your connection to the lobby owner's game dropped."
+			if controller.conn_reason != "" and not controller.conn_reason.begins_with("The connection to the host was lost"):
+				t += " (%s)" % controller.conn_reason
+	var wait: int = controller.next_retry_seconds()
+	if wait > 0 and st != "reconnecting":
+		t += "
+Trying again in %d s." % wait
+		set_process(true)
+		_stall_pending = true
+	if controller.host_gone():
+		t += ("
+
+The host no longer knows this seat: the lobby owner's game was restarted. "
+			+ "A game can't continue without the lobby owner's original game, so this one is over. Leave the game.")
+		reconnect_button.disabled = true
+	else:
+		t += ("
+
+The game is paused for everyone until you are back. Press Reconnect when your network "
+			+ "is up again. If the lobby owner's game was closed or crashed, this game can't continue "
+			+ "(a host can't be restarted): leave the game.")
+		reconnect_button.disabled = st == "reconnecting"
 	_pause_text.text = t
 
 

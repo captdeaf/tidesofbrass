@@ -1,38 +1,44 @@
 extends Control
-## Online lobby (M4 U1): host or join a live game, then the lobby view until
-## the lobby owner starts. Built in code (scenes/online_lobby.tscn is just
-## this root). Reached from the setup menu ("Play online").
+## Online lobby (M4 U2): host or join a live game over direct connect (ENet,
+## UDP), then the lobby view until the lobby owner starts. Built in code
+## (scenes/online_lobby.tscn is just this root). Reached from the setup menu
+## ("Play online").
 ##
 ## Pages:
 ##   start    Host: players, map, seats (Human = an open seat for a remote
 ##            player; the first human seat is the host's own; or a bot kind,
-##            run by the host), turn limit, placement, seed.
-##            "Host on this PC" uses the in-process loopback hub (local
-##            testing); "Host on Steam" is the N2 seam (disabled until a
-##            SteamTransport exists).
-##            Join: "Join on this PC" connects to the local hub (as a new
-##            peer, or with a given peer id to rejoin as a restarted client);
-##            the Steam lobby list and friend invites are N2 seams.
-##            "Open another client window" starts a second client (a lobby
-##            in join mode) in its own window, same process, same hub.
-##   joining  waiting for the host's welcome (or a refusal: version
-##            mismatch, game full, already started; shown in red).
+##            run by the host), turn limit, placement, seed, UDP port
+##            (default 52766), "Host game". A port that is already in use is
+##            reported in red at the top.
+##            Join: address ("host:port", IPv6 in brackets; remembered in
+##            user://), "Join". If this PC was in a game at that address and
+##            still has its rejoin credentials (SecretStore), "Rejoin game in
+##            progress" reclaims the seat: new transport joined with the
+##            saved credentials, stored secrets imported, then NetSession.join().
+##   joining  "Connecting to ..." (looking up a hostname, connecting, waiting
+##            for the lobby), or what went wrong: "Could not connect" (no
+##            answer, unknown host...) or "Refused" (version mismatch, game
+##            full, already started, wrong rejoin token), with Try again and
+##            Cancel.
 ##   lobby    members, seat assignment, who is seated and connected, Start
 ##            (lobby owner only, once every human seat has a connected
-##            player), Leave.
+##            player), Leave. The lobby owner also sees where others can join
+##            (this PC's LAN addresses and the port, with Copy buttons), "Try
+##            to open port (UPnP)" and "Open another client window" (a second
+##            client in its own window joining 127.0.0.1 over ENet).
 ## When the game starts (or a rejoin lands in a running game) the screen is
 ## replaced by the game scene with this session (OnlineLauncher).
 ##
-## Ready-up: the protocol (NetSession) has no "ready" message yet, so a seat
-## counts as ready when its player is seated and connected; the lobby owner
-## starts when everyone is in. A real ready toggle needs a lobby message in
-## scripts/net (see the M4 U1 notes).
+## Ready-up: a seat counts as ready when its player is seated and connected;
+## the lobby owner starts when everyone is in.
 
 const UiTheme = preload("res://scripts/ui/common/ui_theme.gd")
 const ButtonStyle = preload("res://scripts/ui/planning/button_style.gd")
 const Board = preload("res://scripts/core/board.gd")
 const NetSession = preload("res://scripts/net/net_session.gd")
+const EnetTransport = preload("res://scripts/net/enet_transport.gd")
 const OnlineLauncher = preload("res://scripts/ui/online/online_launcher.gd")
+const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
 
 const SEAT_ITEMS := [
 	["human", "Human (open seat)"],
@@ -42,23 +48,39 @@ const SEAT_ITEMS := [
 	["random", "Random bot"],
 ]
 const MAPS := ["blank", "map1", "map2", "map3"]
+const COL_BAD := Color(1.0, 0.5, 0.45)
+const COL_OK := Color(0.6, 0.95, 0.6)
+const COL_MUTED := Color(0.72, 0.72, 0.7)
 
-## Join the local hub at once (client windows).
-var auto_join := false
+## Join this address at once (client windows opened by the host).
+var auto_join_address := ""
 ## Tests: versions this client announces instead of its own (see
 ## NetSession.local_versions), to see a version refusal.
 var versions_override: Dictionary = {}
+## Tests: the joining transport's connect timeout (0 = the transport's own).
+var connect_timeout_ms := 0
 ## The session (null on the start page).
 var s = null
 ## Current page: "start" | "joining" | "lobby".
 var page := "start"
-## Last error / refusal shown in red ("" = none).
+## On the joining page: "connecting" | "failed" | "refused".
+var join_state := ""
+## Why joining failed / was refused (shown on the joining page).
+var join_error := ""
+## Last error shown in red at the top ("" = none).
 var message := ""
+## Whether the current join is a rejoin with saved credentials.
+var rejoining := false
+## UPnP result line for the lobby owner ("" = not tried).
+var upnp_text := ""
 var seat_kinds: Array = ["human", "human", "normal", "normal", "normal", "normal"]
 
 var board
 var _started := false
 var _refresh_queued := false
+var _join_address := ""       # SecretStore.address_key of the address being joined
+var _join_text := ""          # what the player typed
+var _upnp_busy := false
 
 var _message_label: Label
 var _start_page: Control
@@ -69,16 +91,24 @@ var map_opt: OptionButton
 var turn_limit_box: CheckBox
 var manual_box: CheckBox
 var seed_edit: LineEdit
-var peer_edit: LineEdit
+var port_edit: LineEdit
+var address_edit: LineEdit
+var rejoin_box: Control
+var rejoin_button: Button
 var _seats_box: VBoxContainer
+var _joining_title: Label
 var _joining_label: Label
+var retry_button: Button
 var _lobby_title: Label
 var _lobby_info: Label
 var _lobby_seats: VBoxContainer
 var _lobby_members: Label
 var _lobby_status: Label
+var _conn_box: Control
+var _addr_rows: VBoxContainer
+var upnp_button: Button
+var _upnp_label: Label
 var start_button: Button
-var _window_buttons: Array = []
 
 
 func _ready() -> void:
@@ -102,7 +132,7 @@ func _ready() -> void:
 	outer.add_child(title)
 	_message_label = Label.new()
 	_message_label.name = "Message"
-	_message_label.add_theme_color_override("font_color", Color(1.0, 0.5, 0.45))
+	_message_label.add_theme_color_override("font_color", COL_BAD)
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_message_label.custom_minimum_size = Vector2(1200, 0)
 	outer.add_child(_message_label)
@@ -113,8 +143,10 @@ func _ready() -> void:
 	_lobby_page = _build_lobby()
 	outer.add_child(_lobby_page)
 	_rebuild_seats()
-	if auto_join:
-		join_local()
+	if auto_join_address != "":
+		address_edit.text = auto_join_address
+		join_game(false)
+	_update_rejoin()
 	refresh()
 
 
@@ -159,6 +191,12 @@ func _build_start() -> Control:
 	seed_edit.placeholder_text = "random"
 	seed_edit.custom_minimum_size = Vector2(240, 0)
 	_row(grid, "Seed", seed_edit)
+	port_edit = LineEdit.new()
+	port_edit.name = "Port"
+	port_edit.text = str(int(OnlineLauncher.load_setting("host_port", OnlineLauncher.DEFAULT_PORT)))
+	port_edit.custom_minimum_size = Vector2(240, 0)
+	port_edit.tooltip_text = "UDP port to listen on (default %d)" % OnlineLauncher.DEFAULT_PORT
+	_row(grid, "UDP port", port_edit)
 	var sl := Label.new()
 	sl.text = "Seats (the first Human seat is yours)"
 	sl.add_theme_color_override("font_color", UiTheme.ACCENT)
@@ -166,55 +204,50 @@ func _build_start() -> Control:
 	_seats_box = VBoxContainer.new()
 	_seats_box.name = "Seats"
 	v.add_child(_seats_box)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 12)
-	v.add_child(hb)
-	hb.add_child(_button("HostLocal", "Host on this PC", host_local, ButtonStyle.PRIMARY,
-		"Host on the in-process test network (join it from another client window)"))
-	var steam_host := _button("HostSteam", "Host on Steam", func(): pass, ButtonStyle.SECONDARY,
-		"Steam lobbies come with the Steam transport (M4 N2)")
-	steam_host.disabled = not OnlineLauncher.steam_available()
-	hb.add_child(steam_host)
+	v.add_child(_button("HostGame", "Host game", host_game, ButtonStyle.PRIMARY,
+		"Listen for players on this PC (they join with your address and the port)"))
 
 	# ---- join
 	var jp := UiTheme.panel()
 	h.add_child(jp)
 	var jv := VBoxContainer.new()
 	jv.add_theme_constant_override("separation", 12)
-	jv.custom_minimum_size = Vector2(520, 0)
+	jv.custom_minimum_size = Vector2(560, 0)
 	jp.add_child(jv)
 	jv.add_child(_heading("Join a game"))
 	var note := Label.new()
-	note.text = "On this PC (test network): join a game hosted in another\nwindow of this program. To rejoin after a restart, enter\nthe peer id you had (2, 3, ...); empty = a new player."
+	note.text = ("Type the address the lobby owner's screen shows:\n"
+		+ "on the same network e.g. 192.168.1.20:%d,\nover the internet their public address and port.\n"
+		+ "IPv6 goes in brackets: [2001:db8::5]:%d") % [OnlineLauncher.DEFAULT_PORT, OnlineLauncher.DEFAULT_PORT]
 	note.add_theme_font_size_override("font_size", 18)
+	note.add_theme_color_override("font_color", COL_MUTED)
 	jv.add_child(note)
 	var jh := HBoxContainer.new()
 	jh.add_theme_constant_override("separation", 12)
 	jv.add_child(jh)
-	peer_edit = LineEdit.new()
-	peer_edit.name = "PeerId"
-	peer_edit.placeholder_text = "peer id (auto)"
-	peer_edit.custom_minimum_size = Vector2(200, 0)
-	jh.add_child(peer_edit)
-	jh.add_child(_button("JoinLocal", "Join on this PC", join_local, ButtonStyle.PRIMARY))
-	var wb := _button("OpenWindow", "Open another client window", open_client_window, ButtonStyle.SECONDARY,
-		"A second player in its own window (same program, test network)")
-	jv.add_child(wb)
-	_window_buttons.append(wb)
-	jv.add_child(_heading("Steam"))
-	var steam_list := ItemList.new()
-	steam_list.name = "SteamLobbies"
-	steam_list.custom_minimum_size = Vector2(480, 140)
-	steam_list.add_item("Steam lobbies: coming in M4 N2")
-	steam_list.set_item_disabled(0, true)
-	jv.add_child(steam_list)
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", 12)
-	jv.add_child(sh)
-	var refresh_b := _button("RefreshLobbies", "Refresh", func():
-		OnlineLauncher.steam_lobbies(func(list): _fill_steam_list(steam_list, list)))
-	refresh_b.disabled = not OnlineLauncher.steam_available()
-	sh.add_child(refresh_b)
+	address_edit = LineEdit.new()
+	address_edit.name = "Address"
+	address_edit.placeholder_text = "host:port"
+	address_edit.text = str(OnlineLauncher.load_setting("last_address", ""))
+	address_edit.custom_minimum_size = Vector2(380, 0)
+	address_edit.text_changed.connect(func(_t): _update_rejoin())
+	address_edit.text_submitted.connect(func(_t): join_game())
+	jh.add_child(address_edit)
+	jh.add_child(_button("Join", "Join", join_game, ButtonStyle.PRIMARY))
+	rejoin_box = VBoxContainer.new()
+	rejoin_box.name = "RejoinBox"
+	rejoin_box.add_theme_constant_override("separation", 6)
+	jv.add_child(rejoin_box)
+	var rl := Label.new()
+	rl.text = "This PC was playing a game at this address."
+	rl.add_theme_font_size_override("font_size", 18)
+	rejoin_box.add_child(rl)
+	rejoin_button = _button("Rejoin", "Rejoin game in progress", rejoin_game, ButtonStyle.PRIMARY,
+		"Take your seat back (your sealed cards are stored on this PC)")
+	rejoin_box.add_child(rejoin_button)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 16)
+	jv.add_child(spacer)
 	jv.add_child(_button("Back", "Back to menu", leave))
 	return h
 
@@ -224,16 +257,28 @@ func _build_joining() -> Control:
 	p.name = "JoiningPage"
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
-	v.custom_minimum_size = Vector2(640, 0)
+	v.custom_minimum_size = Vector2(760, 0)
 	p.add_child(v)
+	_joining_title = Label.new()
+	_joining_title.name = "JoiningTitle"
+	_joining_title.add_theme_font_size_override("font_size", 32)
+	_joining_title.add_theme_color_override("font_color", UiTheme.ACCENT)
+	v.add_child(_joining_title)
 	_joining_label = Label.new()
-	_joining_label.text = "Connecting..."
-	_joining_label.add_theme_font_size_override("font_size", 28)
+	_joining_label.name = "JoiningText"
+	_joining_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_joining_label.custom_minimum_size = Vector2(740, 0)
 	v.add_child(_joining_label)
-	var sub := Label.new()
-	sub.text = "Waiting for the lobby owner to let you in."
-	v.add_child(sub)
-	v.add_child(_button("Cancel", "Cancel", leave_session))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	v.add_child(h)
+	retry_button = _button("TryAgain", "Try again", func():
+		if rejoining:
+			rejoin_game()
+		else:
+			join_game(), ButtonStyle.PRIMARY)
+	h.add_child(retry_button)
+	h.add_child(_button("Cancel", "Cancel", leave_session))
 	return p
 
 
@@ -242,7 +287,7 @@ func _build_lobby() -> Control:
 	p.name = "LobbyPage"
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
-	v.custom_minimum_size = Vector2(900, 0)
+	v.custom_minimum_size = Vector2(1000, 0)
 	p.add_child(v)
 	_lobby_title = Label.new()
 	_lobby_title.add_theme_font_size_override("font_size", 32)
@@ -257,23 +302,49 @@ func _build_lobby() -> Control:
 	_lobby_members = Label.new()
 	_lobby_members.add_theme_font_size_override("font_size", 18)
 	v.add_child(_lobby_members)
+	# ---- where to join (lobby owner)
+	var cb := VBoxContainer.new()
+	cb.name = "ConnectionBox"
+	cb.add_theme_constant_override("separation", 6)
+	v.add_child(cb)
+	_conn_box = cb
+	var ct := Label.new()
+	ct.text = "Players join at"
+	ct.add_theme_color_override("font_color", UiTheme.ACCENT)
+	cb.add_child(ct)
+	_addr_rows = VBoxContainer.new()
+	_addr_rows.name = "Addresses"
+	_addr_rows.add_theme_constant_override("separation", 4)
+	cb.add_child(_addr_rows)
+	var fw := Label.new()
+	fw.text = "If Windows asks, allow the game through the firewall (private networks)."
+	fw.add_theme_font_size_override("font_size", 18)
+	fw.add_theme_color_override("font_color", COL_MUTED)
+	cb.add_child(fw)
+	var uh := HBoxContainer.new()
+	uh.add_theme_constant_override("separation", 12)
+	cb.add_child(uh)
+	upnp_button = _button("Upnp", "Try to open port (UPnP)", try_upnp, ButtonStyle.SECONDARY,
+		"Ask your router to forward the UDP port to this PC, for players over the internet")
+	uh.add_child(upnp_button)
+	uh.add_child(_button("OpenWindow", "Open another client window", open_client_window, ButtonStyle.SECONDARY,
+		"A second player in its own window on this PC (joins 127.0.0.1)"))
+	_upnp_label = Label.new()
+	_upnp_label.name = "UpnpResult"
+	_upnp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_upnp_label.custom_minimum_size = Vector2(960, 0)
+	_upnp_label.add_theme_font_size_override("font_size", 18)
+	cb.add_child(_upnp_label)
 	_lobby_status = Label.new()
 	_lobby_status.name = "LobbyStatus"
 	_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lobby_status.custom_minimum_size = Vector2(860, 0)
+	_lobby_status.custom_minimum_size = Vector2(960, 0)
 	v.add_child(_lobby_status)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	v.add_child(h)
 	start_button = _button("StartGame", "Start game", start_game, ButtonStyle.PRIMARY)
 	h.add_child(start_button)
-	var inv := _button("Invite", "Invite Steam friends", func(): OnlineLauncher.steam_invite_friends(0),
-		ButtonStyle.SECONDARY, "Steam invites come with M4 N2")
-	inv.disabled = not OnlineLauncher.steam_available()
-	h.add_child(inv)
-	var wb := _button("OpenWindow2", "Open another client window", open_client_window)
-	h.add_child(wb)
-	_window_buttons.append(wb)
 	h.add_child(_button("Leave", "Leave lobby", leave_session))
 	return p
 
@@ -343,15 +414,6 @@ static func _seat_index(kind: String) -> int:
 	return 0
 
 
-func _fill_steam_list(list: ItemList, lobbies: Array) -> void:
-	list.clear()
-	for l in lobbies:
-		list.add_item("%s  (%d / %d)" % [l.get("name", "?"), int(l.get("players", 0)), int(l.get("max", 0))])
-	if lobbies.is_empty():
-		list.add_item("No lobbies found.")
-		list.set_item_disabled(0, true)
-
-
 # ---------------------------------------------------------------- actions
 
 ## The config for NetSession.host().
@@ -372,46 +434,96 @@ func build_host_config() -> Dictionary:
 	return cfg
 
 
-## Host on the in-process test network (peer 1).
-func host_local() -> void:
+## The port typed in the host form (-1 if it is not a number).
+func host_port() -> int:
+	var txt := port_edit.text.strip_edges()
+	return txt.to_int() if txt.is_valid_int() else -1
+
+
+## Host on the UDP port from the form.
+func host_game() -> void:
 	message = ""
 	var cfg := build_host_config()
 	if not ("human" in cfg["seats"]):
 		_fail("Keep at least one Human seat for yourself.")
 		return
-	var t = OnlineLauncher.loopback_transport(_tree(), OnlineLauncher.HOST_PEER)
-	if t == null:
-		_fail("A game is already hosted on this PC (peer %d is connected)." % OnlineLauncher.HOST_PEER)
+	var port := host_port()
+	var r: Array = OnlineLauncher.enet_host(port)
+	if r[0] == null:
+		_fail(r[1])
 		return
-	_use_session(OnlineLauncher.make_session(t))
+	OnlineLauncher.save_setting("host_port", port)
+	_use_session(OnlineLauncher.make_session(r[0]))
 	var err: String = s.host(cfg)
 	if err != "":
 		leave_session()
 		_fail("Can't host: " + err)
 		return
+	upnp_text = ""
+	_upnp_busy = false
+	s.transport.upnp_finished.connect(_on_upnp_finished)
 	page = "lobby"
 	refresh()
 
 
-## Join the in-process test network (peer id from the field, else the next free one).
-func join_local() -> void:
+## Join the address typed in the join form as a new player.
+func join_game(remember: bool = true) -> void:
 	message = ""
-	var peer := -1
-	var txt := peer_edit.text.strip_edges() if peer_edit != null else ""
-	if txt.is_valid_int():
-		peer = txt.to_int()
-		if peer == OnlineLauncher.HOST_PEER and OnlineLauncher.hub != null \
-				and OnlineLauncher.hub.is_online(OnlineLauncher.HOST_PEER):
-			_fail("Peer %d is the lobby owner." % peer)
-			return
-	var t = OnlineLauncher.loopback_transport(_tree(), peer)
-	if t == null:
-		_fail("Peer %d is already connected." % peer)
+	close_connection()
+	rejoining = false
+	_join_text = address_edit.text.strip_edges()
+	var r: Array = OnlineLauncher.enet_join(_join_text, {}, connect_timeout_ms)
+	_join_address = SecretStore.address_key(r[1], r[2])
+	if r[0] == null:
+		_join_failed("failed", r[3])
 		return
-	_use_session(OnlineLauncher.make_session(t))
+	if remember:
+		OnlineLauncher.save_setting("last_address", _join_text)
+	_begin_join(r[0])
+
+
+## Rejoin the game in progress at the typed address with the saved
+## credentials and sealed secrets (a restarted client).
+func rejoin_game() -> void:
+	message = ""
+	close_connection()
+	_join_text = address_edit.text.strip_edges()
+	var hp: Array = EnetTransport.split_address(_join_text, OnlineLauncher.DEFAULT_PORT)
+	_join_address = SecretStore.address_key(hp[0], hp[1])
+	var rec := SecretStore.rejoin_record(_join_address)
+	if rec.is_empty():
+		_fail("Nothing to rejoin at %s." % _join_text)
+		_update_rejoin()
+		return
+	rejoining = true
+	var r: Array = OnlineLauncher.enet_join(_join_text, {"peer": rec["peer"], "token": rec["token"]},
+		connect_timeout_ms)
+	if r[0] == null:
+		_join_failed("failed", r[3])
+		return
+	_begin_join(r[0], rec["key"])
+
+
+func _begin_join(t, secrets_key: String = "") -> void:
+	_use_session(OnlineLauncher.make_session(t, _join_address))
 	s.local_versions.merge(versions_override, true)
+	if secrets_key != "":
+		SecretStore.load_key_into(s, secrets_key)
+	t.status_changed.connect(func(_st, _d): queue_refresh())
+	t.connection_failed.connect(_on_connection_failed)
+	t.connection_lost.connect(_on_connection_lost)
 	page = "joining"
+	join_state = "connecting"
+	join_error = ""
 	s.join()
+	refresh()
+
+
+func _join_failed(state: String, why: String) -> void:
+	close_connection()
+	page = "joining"
+	join_state = state
+	join_error = why
 	refresh()
 
 
@@ -421,18 +533,52 @@ func start_game() -> void:
 	var err: String = s.start_game()
 	if err != "":
 		_lobby_status.text = err
-		_lobby_status.add_theme_color_override("font_color", Color(1.0, 0.5, 0.45))
+		_lobby_status.add_theme_color_override("font_color", COL_BAD)
 
 
+## Lobby owner: a second client in its own window, joining this host at 127.0.0.1.
 func open_client_window() -> void:
-	if is_inside_tree():
-		OnlineLauncher.open_client_window(get_tree())
+	if is_inside_tree() and s != null and s.is_host:
+		OnlineLauncher.open_client_window(get_tree(), "127.0.0.1:%d" % s.transport.port())
+
+
+## Lobby owner: ask the router to forward the port (best effort).
+func try_upnp() -> void:
+	if s == null or not s.is_host or _upnp_busy:
+		return
+	var err: int = s.transport.upnp_open(s.transport.port())
+	if err != OK:
+		upnp_text = "Could not start UPnP (%s)." % error_string(err)
+	else:
+		_upnp_busy = true
+		upnp_text = "Asking the router to forward UDP port %d..." % s.transport.port()
+	refresh()
+
+
+func _on_upnp_finished(op: String, ok: bool, msg: String, external_ip: String) -> void:
+	if op != "open":
+		return
+	_upnp_busy = false
+	var port: int = s.transport.port() if s != null else 0
+	if ok:
+		upnp_text = "Router forwarded UDP port %d. Players over the internet join at %s." % [port,
+			_with_port(external_ip, port) if external_ip != "" else "your public address and port %d" % port]
+		if external_ip != "":
+			_add_address_row(_with_port(external_ip, port), "Internet", "CopyExternal")
+	else:
+		var lan: Array = OnlineLauncher.lan_addresses()
+		upnp_text = ("UPnP did not work: %s. For players over the internet, forward UDP port %d on your "
+			+ "router to this PC%s, or play with people on your network using the address above.") % [msg, port,
+			" (%s)" % lan[0] if not lan.is_empty() else ""]
+	refresh()
 
 
 ## Leave the lobby (or stop joining): back to the start page.
 func leave_session() -> void:
 	close_connection()
 	page = "start"
+	join_state = ""
+	_update_rejoin()
 	refresh()
 
 
@@ -446,6 +592,8 @@ func close_connection() -> void:
 	if s != null:
 		OnlineLauncher.close_session(s)
 		s = null
+	_upnp_busy = false
+	upnp_text = ""
 
 
 func _use_session(session) -> void:
@@ -458,9 +606,28 @@ func _use_session(session) -> void:
 
 
 func _on_refused(reason: String) -> void:
+	_join_failed("refused", reason)
+
+
+func _on_connection_failed(reason: String) -> void:
+	if page != "joining":
+		return
+	var refused := reason.begins_with("Refused")
+	if refused and rejoining and reason.contains("token"):
+		# The host does not know this seat: the game is over, or the lobby
+		# owner's game was restarted (a host can't be restarted).
+		SecretStore.forget_rejoin(_join_address)
+		reason += ("\n\nThe host no longer has your seat: that game has ended, or the lobby owner's "
+			+ "game was restarted (then it can't continue). Join as a new player instead.")
+	_join_failed("refused" if refused else "failed", reason)
+
+
+func _on_connection_lost(reason: String) -> void:
+	if _started:
+		return   # the game scene (OnlineController) handles it from here
 	close_connection()
 	page = "start"
-	_fail(reason)
+	_fail("Lost the connection to the lobby owner: %s" % reason)
 
 
 func _on_game_started() -> void:
@@ -480,8 +647,12 @@ func _fail(text: String) -> void:
 	refresh()
 
 
-func _tree() -> SceneTree:
-	return get_tree() if is_inside_tree() else null
+func _update_rejoin() -> void:
+	if rejoin_box == null:
+		return
+	var hp: Array = EnetTransport.split_address(address_edit.text, OnlineLauncher.DEFAULT_PORT)
+	var key := SecretStore.address_key(hp[0], hp[1])
+	rejoin_box.visible = key != "" and not SecretStore.rejoin_record(key).is_empty()
 
 
 func _process(_delta: float) -> void:
@@ -492,7 +663,7 @@ func _process(_delta: float) -> void:
 func poll() -> void:
 	if s != null and not _started:
 		s.poll()
-		if s != null and s.state == NetSession.State.FAILED and page != "start":
+		if s != null and s.state == NetSession.State.FAILED and page != "start" and join_state != "refused":
 			var why: String = s.error
 			close_connection()
 			page = "start"
@@ -516,13 +687,49 @@ func refresh() -> void:
 		return
 	_message_label.text = message
 	_message_label.visible = message != ""
+	if page == "joining" and join_state == "connecting" and s != null and s.state == NetSession.State.LOBBY:
+		page = "lobby"
 	_start_page.visible = page == "start"
 	_joining_page.visible = page == "joining"
-	if page == "joining" and s != null and s.state == NetSession.State.LOBBY:
-		page = "lobby"
 	_lobby_page.visible = page == "lobby"
+	if page == "joining":
+		_fill_joining()
 	if page == "lobby":
 		_fill_lobby()
+
+
+func _fill_joining() -> void:
+	var where := _join_text if _join_text != "" else _join_address
+	retry_button.visible = join_state != "connecting"
+	_joining_title.remove_theme_color_override("font_color")
+	_joining_title.add_theme_color_override("font_color", UiTheme.ACCENT if join_state == "connecting" else COL_BAD)
+	match join_state:
+		"failed":
+			_joining_title.text = "Could not connect"
+			_joining_label.text = "%s\n\nCheck the address and port, that the lobby owner is hosting, and that their firewall or router lets UDP port %d through." % [
+				join_error, _port_of(where)]
+		"refused":
+			_joining_title.text = "The host refused to let you in"
+			_joining_label.text = join_error
+		_:
+			var t = s.transport if s != null else null
+			var st: int = t.status if t != null else EnetTransport.Status.IDLE
+			_joining_title.text = ("Rejoining %s..." if rejoining else "Connecting to %s...") % where
+			match st:
+				EnetTransport.Status.RESOLVING:
+					_joining_label.text = "Looking up the address..."
+				EnetTransport.Status.CONNECTED:
+					_joining_label.text = "Connected. Waiting for the lobby owner's game to let you in."
+				_:
+					_joining_label.text = "Waiting for an answer from the host (this can take a few seconds)."
+
+
+func _port_of(addr: String) -> int:
+	return int(EnetTransport.split_address(addr, OnlineLauncher.DEFAULT_PORT)[1])
+
+
+static func _with_port(host: String, port: int) -> String:
+	return ("[%s]:%d" if host.contains(":") else "%s:%d") % [host, port]
 
 
 func _fill_lobby() -> void:
@@ -574,7 +781,7 @@ func _fill_lobby() -> void:
 			l.custom_minimum_size = Vector2(t[1], 0)
 			h.add_child(l)
 		h.get_child(h.get_child_count() - 1).add_theme_color_override("font_color",
-			Color(0.6, 0.95, 0.6) if ok else Color(1.0, 0.82, 0.45))
+			COL_OK if ok else Color(1.0, 0.82, 0.45))
 		_lobby_seats.add_child(h)
 	var peers := PackedStringArray()
 	for p in s.members():
@@ -583,6 +790,12 @@ func _fill_lobby() -> void:
 		", ".join(PackedStringArray(connected.map(func(x): return str(x)))) if not connected.is_empty() else "nobody"]
 	start_button.visible = s.is_host
 	start_button.disabled = not all_in
+	_conn_box.visible = s.is_host
+	if s.is_host:
+		_fill_addresses()
+		upnp_button.disabled = _upnp_busy
+		_upnp_label.text = upnp_text
+		_upnp_label.visible = upnp_text != ""
 	var host_peer: int = str(sess.get("host", "-1")).to_int()
 	if s.is_host:
 		_lobby_status.text = "Everyone is in: start when you are ready." if all_in \
@@ -590,9 +803,54 @@ func _fill_lobby() -> void:
 		_lobby_status.add_theme_color_override("font_color", UiTheme.TEXT)
 	elif not (host_peer in connected):
 		_lobby_status.text = "The lobby owner has left. Leave the lobby."
-		_lobby_status.add_theme_color_override("font_color", Color(1.0, 0.5, 0.45))
+		_lobby_status.add_theme_color_override("font_color", COL_BAD)
 	else:
 		_lobby_status.text = "Waiting for the lobby owner to start the game."
 		_lobby_status.add_theme_color_override("font_color", UiTheme.TEXT)
-	for b in _window_buttons:
-		b.visible = OnlineLauncher.hub != null or page == "start"
+
+
+## The lobby owner's "Players join at" rows: LAN addresses with the port.
+func _fill_addresses() -> void:
+	if _addr_rows.get_child_count() > 0:
+		return
+	var port: int = s.transport.port()
+	var lan: Array = OnlineLauncher.lan_addresses()
+	for k in range(lan.size()):
+		_add_address_row(_with_port(lan[k], port), "Same network", "Copy%d" % k)
+	if lan.is_empty():
+		var l := Label.new()
+		l.text = "No local network address found. On this PC: 127.0.0.1:%d" % port
+		l.add_theme_color_override("font_color", COL_MUTED)
+		_addr_rows.add_child(l)
+
+
+## All addresses shown to the lobby owner (tests).
+func shown_addresses() -> Array:
+	var out := []
+	for r in _addr_rows.get_children():
+		if r.has_meta("address"):
+			out.append(r.get_meta("address"))
+	return out
+
+
+func _add_address_row(addr: String, kind: String, node_name: String) -> void:
+	if addr in shown_addresses():
+		return
+	var h := HBoxContainer.new()
+	h.name = "Row" + node_name
+	h.set_meta("address", addr)
+	h.add_theme_constant_override("separation", 12)
+	var l := Label.new()
+	l.text = addr
+	l.custom_minimum_size = Vector2(360, 0)
+	l.add_theme_font_size_override("font_size", 26)
+	h.add_child(l)
+	var k := Label.new()
+	k.text = kind
+	k.custom_minimum_size = Vector2(170, 0)
+	k.add_theme_color_override("font_color", COL_MUTED)
+	h.add_child(k)
+	var b := _button(node_name, "Copy", func(): DisplayServer.clipboard_set(addr), ButtonStyle.SECONDARY,
+		"Copy %s to the clipboard" % addr)
+	h.add_child(b)
+	_addr_rows.add_child(h)

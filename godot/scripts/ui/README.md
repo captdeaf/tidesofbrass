@@ -11,7 +11,7 @@ helpers (`m.player_view()`, `m.preview_plan()`, `Hex.arc_cells()`) say.
 | `scenes/menu.tscn` (main scene) | `menu/setup_menu.gd` | Setup: players, map, turn limit, manual placement, seed, playback speed (1x / 2x / Instant) and "Pause each tick", seat kind per seat (Human / Easy / Normal / Hard / Random bot; bots default to Normal; read back from `SceneRouter.last_config`, the last game started this session) |
 | `scenes/game.tscn` | `game/game_scene.gd` | The game: controller, board view, panels |
 | `scenes/debug_viewer.tscn` | `debug/debug_viewer.gd` | Old bot-vs-bot viewer (Space: turn, R: new match, Esc: menu). Shows private info, debug only |
-| `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game, lobby view (see "Online play") |
+| `scenes/online_lobby.tscn` | `online/lobby_screen.gd` | M4: host / join an online game over direct connect, lobby view (see "Online play") |
 
 `common/scene_router.gd` switches between them (`goto_menu`, `goto_game(tree, config)`, `goto_debug`).
 
@@ -315,15 +315,19 @@ updated when they resize or fold). The fitted view frames the whole board above
 the largest inset; if the player has not panned or zoomed, the camera refits at
 once.
 
-## Online play (M4 U1, `online/`)
+## Online play (M4, `online/`)
+
+Online play is direct connect over ENet (UDP; `scripts/net/enet_transport.gd`,
+docs/ARCHITECTURE.md "Transport (ENet)"). The lobby owner hosts on a UDP port
+(default 52766); the others type the host's address and port.
 
 | Script | What |
 |---|---|
-| `online/online_launcher.gd` | `OnlineLauncher`: the in-process `LoopbackHub` for local testing (`local_hub(tree)`, stepped each frame by a `LoopbackHubDriver` node under the root; host = peer 1), `loopback_transport(tree, peer)`, `make_session(t)` (a NetSession that imports stored secrets on `game_started`), `close_session(s)`, scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree)` (a second client in its own OS window, same process and hub). **N2 seams:** `steam_available()`, `steam_transport(lobby)`, `steam_lobbies(done)`, `steam_invite_friends(lobby)` |
-| `online/lobby_screen.gd` | Lobby: host form (players, map, seats Human-open / bot kinds, turn limit, placement, seed), join (local hub, optional peer id to rejoin as a restarted client; Steam list and invites disabled until N2), lobby view (seats, who is connected, Start for the lobby owner, Leave), refusals in red |
-| `online/online_controller.gd` | `OnlineController`: the controller seam driven by a `NetSession`. Presentation queue (playback segments, turn starts, game over shown in order while the session moves on), requests from `s.input_needed(seat)`, Change Orders options from `s.choice_options(seat)`, secrets saved after every lock-in / answer, `kick(i)`, `leave()`, `status_text()` for the HUD |
-| `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen, error screens (desync, violation, lost secrets), notices |
-| `online/secret_store.gd` | `user://net_secrets/<session>_seat<k>.json`: `save`, `load_into`, `erase` |
+| `online/online_launcher.gd` | `OnlineLauncher`: `enet_host(port)` (returns `[transport, error]`; a port in use gets a plain message), `enet_join(address, credentials)` (`"host:port"`, `"[v6]:port"`, bare host = default port), `lan_addresses()` (this PC's private IPv4 addresses, 192.168 first), `load_setting` / `save_setting` (`user://online_settings.cfg`: last join address, host port), `make_session(t, address)` (a NetSession that imports stored secrets on `game_started` and remembers the address joined), `close_session(s)` (a host also removes its UPnP mapping, kept polled by an `UpnpCloser` node until the router answers), scene moves (`goto_lobby`, `goto_online_game`, `leave_to_menu`; they work inside a client window too), `open_client_window(tree, address)` (a second client in its own OS window, same process, joining over real ENet) |
+| `online/lobby_screen.gd` | Lobby. Start page: host form (players, map, seats Human-open / bot kinds, turn limit, placement, seed, UDP port, "Host game") and join form (address, "Join", and "Rejoin game in progress" when this PC has saved credentials for that address). Joining page: connecting / "Could not connect" (reason) / "The host refused to let you in" (reason), with Try again and Cancel. Lobby page: seats, who is connected, Start for the lobby owner, Leave; the lobby owner also sees "Players join at" (LAN addresses with the port, Copy buttons), "Try to open port (UPnP)" with its result (success adds the internet address; failure says to forward UDP <port> or use the LAN address) and "Open another client window" |
+| `online/online_controller.gd` | `OnlineController`: the controller seam driven by a `NetSession`. Presentation queue (playback segments, turn starts, game over shown in order while the session moves on), requests from `s.input_needed(seat)`, Change Orders options from `s.choice_options(seat)`, secrets saved after every lock-in / answer, the rejoin record saved at the start, `kick(i)`, `leave()`, `status_text()` for the HUD. Connection to the host (ENet clients): `connection_state()` (`""` / `"lost"` / `"reconnecting"` / `"failed"`), automatic `reconnect()` attempts (`auto_reconnect_tries` = 2, `reconnect_delay_ms` = 2000), `reconnect()` for the button, `host_gone()` (the rejoin token was refused: the host's game was restarted) |
+| `online/online_overlay.gd` | Added on top of the panels online: status box (phase, waiting list with lock-in state, "Your orders" = own sealed cards, Remove for the lobby owner on a disconnected or stalled player), paused screen (also "Connection to host lost" with Reconnect, the retry countdown, and why the game can't go on if the host's game is gone), error screens (desync, violation, lost secrets), notices |
+| `online/secret_store.gd` | `user://net_secrets/<session>_seat<k>.json`: `save`, `load_into`, `load_key_into` (a restarted client, before `join()`), `erase`. Rejoin records in `user://net_secrets/rejoin.json`: address -> session key, peer id, token (`save_rejoin`, `rejoin_record`, `forget_rejoin`); the token is never shown |
 
 `game_scene.gd` goes online when its config holds `"net_session"`: it swaps the
 GameController node for an OnlineController and adds the OnlineOverlay; every
@@ -348,12 +352,29 @@ clients show the bot as "thinking..." while they wait for it. Moving them to a
 worker thread needs a hook in `scripts/net` (netcode).
 
 **Trying it on one PC:** menu, "Play online", set seats (e.g. Human, Human,
-Normal bot), "Host on this PC", then "Open another client window"; the new
-window joins as peer 2. Start in the first window. Close the second window
-mid-game to see the paused screen and Remove; then "Open another client
-window" again: it takes the lowest free peer id (2), so it rejoins as the
-restarted client (its sealed cards come back from `user://`). The peer id
-field on the start page does the same by hand.
+Normal bot), "Host game", then "Open another client window" in the lobby: the
+new window joins 127.0.0.1:<port> over real ENet as peer 2. Start in the first
+window. To see the connection-lost screen, run a second copy of the game
+(`godot --path godot`), join 127.0.0.1:52766 from it, and close the host's
+copy, or pull the network. To try a restarted client, close the joining copy
+mid-game and start it again: the join form offers "Rejoin game in progress"
+for the same address (credentials and sealed cards come from `user://`).
+
+**Rejoin.** A client that joined over ENet saves a rejoin record when the game
+starts: the address it typed, its transport credentials (peer id and token)
+and the key of its stored secrets. A restarted client typing that address gets
+"Rejoin game in progress": the lobby joins with the saved credentials, imports
+the stored secrets (`SecretStore.load_key_into`) and then calls
+`NetSession.join()`. If the host refuses the token (its game was restarted or
+the game is over), the record is dropped and the joining page says why. The
+records and secrets are erased when the game ends.
+
+**Connection lost.** On `connection_lost` the client's overlay shows
+"Connection to host lost"; the controller retries twice on its own, then waits
+for the Reconnect button (`t.reconnect()`, same transport and session). A host
+that has closed or crashed can't be replaced: peer ids and tokens live only in
+its memory, so the overlay explains that the game can't continue and offers
+Leave.
 
 ## Shared helpers (`common/`)
 
@@ -380,8 +401,13 @@ sealed cards in the overlay, the waiting list, privacy of other players'
 sealed slots in every client's UI; Change Orders through the choice box (real
 options and preview); pause, then a restarted client rejoining with secrets
 from `user://`; the host's kick from the paused screen; the lost-secrets
-screen and a kick of the stalled player; desync and violation screens; the
-lobby (host, join, version refusal).
+screen and a kick of the stalled player; desync and violation screens. Over
+real ENet on 127.0.0.1 (random high ports), through the lobby screens: a full
+game with 2 clients and a bot seat equal to the reference (join addresses,
+UPnP result text, a version refusal, the rejoin record saved and erased);
+port in use and a join to a closed port ("Could not connect", Try again,
+Cancel); connection lost -> Reconnect (and an automatic retry) -> resume,
+then a restarted client using "Rejoin game in progress".
 
 `godot/tests/unit/test_ui_flow.gd` (run with the rest: `-s res://tests/run_tests.gd -- test_ui`)
 drives `GameController` with the real HUD, planning, choice, market and handoff

@@ -9,11 +9,24 @@ extends RefCounted
 ## map, so files of another game are never imported.
 ##   save(s, secrets)   after every lock-in and answer (OnlineController)
 ##   load_into(s)       on game_started, before the first reveal (OnlineLauncher)
-##   erase(s)           at the end of the game
+##   erase(s)           at the end of the game (also drops its rejoin record)
+##
+## Rejoin records (ENet): user://net_secrets/rejoin.json maps the address a
+## client joined ("host:port", lower case) to {key, peer, token, time}: the
+## transport credentials (EnetTransport.credentials()) and the session key of
+## the stored secrets. A restarted client that types the same address is
+## offered "Rejoin game in progress"; the lobby then joins with the saved
+## credentials and imports the secrets of that key (load_key_into()) before
+## NetSession.join(). The token is never shown in the UI.
+##   save_rejoin(s, address, creds)   when the game starts (OnlineController)
+##   rejoin_record(address)           {} or the record (younger than REJOIN_MAX_AGE)
+##   forget_rejoin(address)           after the host refused the token
 ## Use via: const SecretStore = preload("res://scripts/ui/online/secret_store.gd")
 
 ## Folder for the files (tests may point it elsewhere).
 static var base_dir := "user://net_secrets"
+## Rejoin records older than this (seconds) are ignored.
+const REJOIN_MAX_AGE := 3 * 24 * 3600
 
 
 static func session_key(session: Dictionary) -> String:
@@ -74,3 +87,86 @@ static func erase(s) -> void:
 		var p := path_for(s.session, seat)
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(p)
+	var key := session_key(s.session)
+	var recs := _read_rejoin()
+	for a in recs.keys():
+		if str(recs[a].get("key", "")) == key:
+			recs.erase(a)
+	_write_rejoin(recs)
+
+
+## Import every stored secret file of session key `key` (a restarted client,
+## before NetSession.join(): its session is not known yet). Returns the number
+## of secrets imported.
+static func load_key_into(s, key: String) -> int:
+	var d := DirAccess.open(base_dir)
+	if d == null or key == "":
+		return 0
+	var n := 0
+	for f in d.get_files():
+		if f.begins_with(key + "_seat") and f.ends_with(".json"):
+			var data = JSON.parse_string(FileAccess.get_file_as_string(base_dir + "/" + f))
+			if data is Dictionary and not data.is_empty():
+				s.import_secrets(data)
+				n += data.size()
+	return n
+
+
+# ---------------------------------------------------------------- rejoin records
+
+## "host:port" in lower case ("[v6]:port" for IPv6), or "" for a bad address.
+static func address_key(host: String, port: int) -> String:
+	host = host.strip_edges().to_lower()
+	if host.begins_with("[") and host.ends_with("]"):
+		host = host.substr(1, host.length() - 2)
+	if host == "" or port <= 0:
+		return ""
+	return ("[%s]:%d" if host.contains(":") else "%s:%d") % [host, port]
+
+
+## Remember how to rejoin the game of session `s` at `address` (address_key()).
+static func save_rejoin(s, address: String, creds: Dictionary) -> void:
+	if s == null or s.session.is_empty() or address == "" or not creds.has("token"):
+		return
+	var recs := _read_rejoin()
+	recs[address] = {"key": session_key(s.session), "peer": int(creds["peer"]), "token": str(creds["token"]),
+		"time": int(Time.get_unix_time_from_system())}
+	_write_rejoin(recs)
+
+
+## The saved rejoin record for `address`: {key, peer, token, time}, or {}.
+static func rejoin_record(address: String) -> Dictionary:
+	var r = _read_rejoin().get(address, {})
+	if not (r is Dictionary) or r.is_empty() or str(r.get("token", "")) == "":
+		return {}
+	if int(Time.get_unix_time_from_system()) - int(r.get("time", 0)) > REJOIN_MAX_AGE:
+		return {}
+	return {"key": str(r.get("key", "")), "peer": int(r.get("peer", 0)), "token": str(r["token"]),
+		"time": int(r.get("time", 0))}
+
+
+static func forget_rejoin(address: String) -> void:
+	var recs := _read_rejoin()
+	if recs.erase(address):
+		_write_rejoin(recs)
+
+
+static func _rejoin_path() -> String:
+	return base_dir + "/rejoin.json"
+
+
+static func _read_rejoin() -> Dictionary:
+	if not FileAccess.file_exists(_rejoin_path()):
+		return {}
+	var d = JSON.parse_string(FileAccess.get_file_as_string(_rejoin_path()))
+	return d if d is Dictionary else {}
+
+
+static func _write_rejoin(recs: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(base_dir)
+	var f := FileAccess.open(_rejoin_path(), FileAccess.WRITE)
+	if f == null:
+		push_warning("SecretStore: can't write %s" % _rejoin_path())
+		return
+	f.store_string(JSON.stringify(recs))
+	f.close()

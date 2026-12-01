@@ -9,6 +9,11 @@ extends "res://tests/net_test_case.gd"
 ## cards in the overlay, the waiting list, no other player's sealed card in
 ## any UI node before its tick, pause / rejoin with secrets restored from
 ## user://, the lobby owner's kick, and the error screens.
+## Over real ENet on 127.0.0.1 (random high ports), through the lobby
+## screens: a full game (2 clients + a bot seat, equal hashes, version
+## refusal, join addresses), port in use and a join to a closed port, and a
+## lost connection -> Reconnect -> resume, then a restarted client using
+## "Rejoin game in progress" with its saved credentials and secrets.
 
 const OnlineController = preload("res://scripts/ui/online/online_controller.gd")
 const OnlineOverlay = preload("res://scripts/ui/online/online_overlay.gd")
@@ -27,6 +32,7 @@ const PANELS := {
 	"HandoffScreen": "res://scenes/game/handoff_screen.tscn",
 }
 const SECRET_DIR := "user://test_ui_online_secrets"
+const SETTINGS := "user://test_ui_online_settings.cfg"
 
 
 ## Minimal board view: the signals and calls the panels use, no rendering.
@@ -100,9 +106,12 @@ class Client:
 
 func _init() -> void:
 	SecretStore.base_dir = SECRET_DIR
+	OnlineLauncher.settings_path = SETTINGS
 
 
 func _clean_secrets() -> void:
+	if FileAccess.file_exists(SETTINGS):
+		DirAccess.remove_absolute(SETTINGS)
 	var d := DirAccess.open(SECRET_DIR)
 	if d == null:
 		return
@@ -707,50 +716,333 @@ func test_ui_online_violation_screen_names_the_seat() -> bool:
 	return true
 
 
-# ---------------------------------------------------------------- lobby
+# ---------------------------------------------------------------- ENet (real sockets on 127.0.0.1)
 
-func test_ui_online_lobby_host_join_and_version_refusal() -> bool:
-	OnlineLauncher.hub = null
+## Lobby screens over real ENet: the host's lobby hosts `kinds` on a random
+## free port, `joiners` lobbies join "127.0.0.1:<port>" one by one (peer ids
+## 2, 3, ...), the host starts, and every client gets a game UI. Returns a
+## ctx for ui_pump_enet() / check_matches_reference(), plus "lobbies" and
+## "port"; {} if no port could be bound.
+func _lobby_enet(kinds: Array, seed: int, joiners: int, before_start: Callable = Callable()) -> Dictionary:
+	_clean_secrets()
 	var host = LobbyScreen.new()
 	host._ready()
-	host.players_opt.select(1)   # 3 players
+	host.players_opt.select(kinds.size() - 2)
+	host.seat_kinds = kinds + ["normal", "normal", "normal", "normal"]
 	host._rebuild_seats()
-	host.seat_kinds = ["human", "human", "easy", "normal", "normal", "normal"]
-	host.host_local()
-	check_eq(host.page, "lobby", "host in its lobby")
-	check(host.s != null and host.s.is_host, "host session")
-	check(host.start_button.disabled, "can't start with an open seat")
-	var joiner = LobbyScreen.new()
-	joiner._ready()
-	joiner.join_local()
-	check_eq(joiner.page, "joining", "joining")
-	var bad = LobbyScreen.new()
-	bad._ready()
-	bad.peer_edit.text = "7"
-	bad.versions_override = {"proto": 999}   # an old client
-	bad.join_local()
-	for _k in range(10):
-		OnlineLauncher.hub.step()
-		for l in [host, joiner, bad]:
-			l.poll()
-	check_eq(joiner.page, "lobby", "joiner admitted")
-	check(host.s.seat_owner(1) == joiner.s.local_id(), "Blue is the joiner's seat")
+	host.turn_limit_box.button_pressed = true
+	host.seed_edit.text = str(seed)
+	var r := RandomNumberGenerator.new()
+	r.randomize()   # test plumbing only
+	var port := 0
+	for _k in range(20):
+		port = r.randi_range(49152, 64999)
+		host.port_edit.text = str(port)
+		host.host_game()
+		if host.page == "lobby":
+			break
+	check_eq(host.page, "lobby", "the host lobby is hosting")
+	if host.page != "lobby":
+		host.free()
+		return {}
+	var lobbies := [host]
+	for k in range(joiners):
+		var j = LobbyScreen.new()
+		j._ready()
+		j.address_edit.text = "127.0.0.1:%d" % port
+		j.join_game()
+		lobbies.append(j)
+		check(_poll_lobbies(lobbies, func(): return j.page == "lobby"), "joiner %d in the lobby" % (k + 2))
+		check_eq(j.s.local_id(), k + 2, "joiner peer id")
+	if before_start.is_valid():
+		before_start.call(lobbies, port)
 	host.refresh()
 	check(not host.start_button.disabled, "everyone is in: Start enabled")
-	var rows: Node = host._lobby_seats
-	check(rows.get_child(1).get_child(2).text.contains("peer %d" % joiner.s.local_id()), "seat row names the joiner")
-	check(rows.get_child(2).get_child(2).text.contains("Easy bot"), "bot seat row")
-	check_eq(bad.page, "start", "the old client is back on the start page")
-	check(bad.message.contains("proto"), "the refusal names the version: " + bad.message)
 	host.start_game()
-	for _k in range(5):
-		OnlineLauncher.hub.step()
-		for l in [host, joiner]:
-			l.poll()
-	check(host._started and joiner._started, "both lobbies saw the game start")
-	check(host.s.m != null and joiner.s.m != null, "both have the match")
-	for l in [host, joiner, bad]:
-		l.close_connection()
-		l.free()
-	OnlineLauncher.hub = null
+	check(_poll_lobbies(lobbies, func(): return lobbies.all(func(l): return l._started)), "every lobby saw the start")
+	var ctx := {"hub": null, "sessions": {}, "clients": {}, "kinds": kinds, "seed": seed, "map": "map1",
+		"limit": true, "errors": [], "ui_hold": Callable(), "lobbies": lobbies, "port": port,
+		"leak_checks": 0, "leak_candidates": 0}
+	for l in lobbies:
+		ctx["sessions"][l.s.local_id()] = l.s
+	check(_poll_lobbies(lobbies, func(): return lobbies.all(func(l): return l.s.m != null)), "every client has its match")
+	for p in ctx["sessions"]:
+		ctx["clients"][p] = _client(ctx["sessions"][p])
+	return ctx
+
+
+func _poll_lobbies(lobbies: Array, done: Callable, max_ms: int = 4000) -> bool:
+	var until := Time.get_ticks_msec() + max_ms
+	while Time.get_ticks_msec() < until:
+		for l in lobbies:
+			if l.s != null:
+				if l._started:
+					l.s.poll()
+				else:
+					l.poll()
+		if done.call():
+			return true
+		OS.delay_usec(200)
+	return done.call()
+
+
+func _free_enet(ctx: Dictionary) -> void:
+	for p in ctx.get("sessions", {}):
+		var s = ctx["sessions"][p]
+		if s != null and s.transport != null:
+			s.transport.close()
+	_free(ctx)
+	for l in ctx.get("lobbies", []):
+		if is_instance_valid(l):
+			l.s = null
+			l.free()
+
+
+## Poll every client (its UI) and play the human seats through the panels
+## until stop() or every session is over / failed and every UI idle. True if
+## it stopped for that reason before max_ms.
+func ui_pump_enet(ctx: Dictionary, max_ms: int, stop: Callable = Callable()) -> bool:
+	var until := Time.get_ticks_msec() + max_ms
+	var tail := -1
+	while Time.get_ticks_msec() < until:
+		if stop.is_valid() and stop.call():
+			return true
+		for p in ctx["sessions"].keys():
+			var c: Client = ctx["clients"].get(p)
+			if c != null and c.ctrl.s == ctx["sessions"][p]:
+				c.ctrl.poll()
+				_tick_playback(c)
+			else:
+				ctx["sessions"][p].poll()
+		for p in ctx["clients"].keys():
+			if ctx["clients"][p].ctrl.s == ctx["sessions"].get(p):
+				_drive_ui(ctx, p)
+		if not stop.is_valid():
+			var done := true
+			for p in ctx["sessions"]:
+				var st: int = ctx["sessions"][p].state
+				var c: Client = ctx["clients"].get(p)
+				if (st != NetSession.State.OVER and st != NetSession.State.FAILED) \
+						or (c != null and not c.ctrl.presentation_idle()):
+					done = false
+			if tail < 0 and done:
+				tail = 30
+			elif tail > 0:
+				tail -= 1
+			elif tail == 0:
+				return true
+		OS.delay_usec(100)
+	return false
+
+
+## The whole flow over real ENet on 127.0.0.1: host lobby (port field, join
+## addresses), a joiner by address, an old client refused for its version
+## (joining page shows it), 2 clients plus a bot seat play the game through
+## their UIs, equal to the local reference (same per-turn hashes). The
+## joiner saved a rejoin record (address, credentials) during the game; it
+## is gone at the end.
+func test_ui_online_enet_full_game_two_clients_and_bot() -> bool:
+	var kinds := ["human", "human", "easy"]
+	var seen := {"addrs": [], "lan": [], "refused": "", "box": [false, false]}
+	var ctx := _lobby_enet(kinds, 19, 1, func(lobbies, port):
+		var host = lobbies[0]
+		host.refresh()
+		lobbies[1].refresh()
+		seen["addrs"] = host.shown_addresses()
+		seen["lan"] = OnlineLauncher.lan_addresses()
+		seen["box"] = [host._conn_box.visible, lobbies[1]._conn_box.visible]
+		# UPnP results (the router round trip itself is not run in tests).
+		host._on_upnp_finished("open", false, "No UPnP router found (error 3)", "")
+		host.refresh()
+		seen["upnp_fail"] = host._upnp_label.text if host._upnp_label.visible else ""
+		host._on_upnp_finished("open", true, "UDP port forwarded", "203.0.113.7")
+		host.refresh()
+		seen["upnp_ok"] = host._upnp_label.text
+		seen["addrs_ext"] = host.shown_addresses()
+		var bad = LobbyScreen.new()
+		bad._ready()
+		bad.versions_override = {"proto": 999}   # an old client
+		bad.address_edit.text = "127.0.0.1:%d" % port
+		bad.join_game(false)
+		seen["connecting"] = bad.join_state
+		_poll_lobbies(lobbies + [bad], func(): return bad.join_state == "refused")
+		bad.refresh()
+		seen["refused"] = "%s|%s|%s" % [bad.page, bad._joining_title.text, bad._joining_label.text]
+		seen["retry"] = bad.retry_button.visible
+		bad.leave_session()
+		seen["after"] = bad.page
+		bad.free())
+	if ctx.is_empty():
+		return true
+	var port: int = ctx["port"]
+	check_eq(seen["box"], [true, false], "only the host sees where players join")
+	for a in seen["lan"]:
+		check(("%s:%d" % [a, port]) in seen["addrs"], "LAN address %s shown with the port" % a)
+	for a in seen["addrs"]:
+		check(OnlineLauncher.is_private_ipv4(a.split(":")[0]), "only private IPv4 addresses: %s" % a)
+	check(seen["upnp_fail"].contains("forward UDP port %d" % port), "UPnP failure explains: " + seen["upnp_fail"])
+	check(seen["upnp_ok"].contains("203.0.113.7:%d" % port), "UPnP success names the address: " + seen["upnp_ok"])
+	check(("203.0.113.7:%d" % port) in seen["addrs_ext"], "external address row with Copy")
+	check_eq(seen.get("connecting"), "connecting", "the old client was connecting")
+	check(seen["refused"].begins_with("joining|The host refused"), "refused state: " + seen["refused"])
+	check(seen["refused"].contains("proto"), "the refusal names the version: " + seen["refused"])
+	check(seen.get("retry", false), "Try again on a refusal")
+	check_eq(seen.get("after"), "start", "Cancel goes back to the start page")
+	check_eq(OnlineLauncher.load_setting("last_address", ""), "127.0.0.1:%d" % port, "last address remembered")
+	var addr := SecretStore.address_key("127.0.0.1", port)
+	ui_pump_enet(ctx, 20000, func(): return ctx["sessions"][HOST].m.turn >= 2)
+	var rec := SecretStore.rejoin_record(addr)
+	check_eq(int(rec.get("peer", 0)), 2, "the joiner saved its rejoin credentials")
+	check_eq(str(rec.get("token", "")), str(ctx["sessions"][2].transport.credentials().get("token")), "with its token")
+	check(ui_pump_enet(ctx, 90000), "the game finished in time")
+	check_matches_reference(ctx, "UI game over ENet")
+	for p in ctx["clients"]:
+		var c: Client = ctx["clients"][p]
+		check(c.game_over, "peer %d: the UI reached the end" % p)
+		check(c.stats["plans"] > 0, "peer %d planned through the tray" % p)
+	check(SecretStore.rejoin_record(addr).is_empty(), "rejoin record erased at the end")
+	_free_enet(ctx)
+	return true
+
+
+## Hosting on a port in use is reported; joining a port where nobody
+## listens ends on "Could not connect" with the reason, Try again and Cancel.
+func test_ui_online_enet_port_in_use_and_join_failure() -> bool:
+	var hp := enet_host(1)
+	if hp[0] == null:
+		return true
+	var port: int = hp[1]
+	var host = LobbyScreen.new()
+	host._ready()
+	host.port_edit.text = str(port)
+	host.host_game()
+	if host.page == "lobby":
+		# Some systems let two sockets share a UDP port; nothing to report then.
+		print("    (this system allowed a second socket on UDP port %d)" % port)
+		host.close_connection()
+	else:
+		check_eq(host.page, "start", "still on the start page")
+		check(host.message.contains("already in use") and host.message.contains(str(port)),
+			"port in use reported: " + host.message)
+	host.port_edit.text = "abc"
+	host.host_game()
+	check(host.message.contains("1 to 65535"), "a bad port: " + host.message)
+	host.free()
+	hp[0].close()   # bound and released: nothing listens there now
+	var j = LobbyScreen.new()
+	j.connect_timeout_ms = 800
+	j._ready()
+	j.address_edit.text = "127.0.0.1:%d" % port
+	j.join_game(false)
+	check_eq(j.page, "joining", "joining page")
+	check(j._joining_title.text.begins_with("Connecting to 127.0.0.1:%d" % port), "connecting: " + j._joining_title.text)
+	check(not j.retry_button.visible, "no Try again while connecting")
+	check(_poll_lobbies([j], func(): return j.join_state == "failed", 3000), "the join failed in time")
+	check_eq(j._joining_title.text, "Could not connect", "failed title")
+	check(j._joining_label.text.contains("No answer"), "the reason: " + j._joining_label.text)
+	check(j.retry_button.visible, "Try again")
+	check(j.s == null, "the connection was closed")
+	j.retry_button.pressed.emit()
+	check_eq(j.join_state, "connecting", "trying again")
+	j.leave_session()
+	check_eq(j.page, "start", "Cancel goes back")
+	j.address_edit.text = ""
+	j.join_game(false)
+	check_eq(j.join_state, "failed", "an empty address fails at once")
+	j.free()
+	return true
+
+
+## Over ENet: the joiner's connection drops (the host cuts it). Its overlay
+## shows "Connection to host lost" with Reconnect; pressing it resumes the
+## game. Later its process "dies"; a restarted client's lobby offers "Rejoin
+## game in progress" for the address (saved credentials), rejoins with its
+## stored sealed cards and the game finishes equal to the reference.
+func test_ui_online_enet_connection_lost_reconnect_and_rejoin() -> bool:
+	var ctx := _lobby_enet(["human", "human", "easy"], 7, 1)
+	if ctx.is_empty():
+		return true
+	var c2: Client = ctx["clients"][2]
+	c2.ctrl.auto_reconnect_tries = 0
+	var hold := {"on": true}
+	ctx["ui_hold"] = func(c, p, kind): return hold["on"] and p == HOST and kind == "plan" and c["sessions"][HOST].m.turn >= 2
+	check(ui_pump_enet(ctx, 30000, func():
+		var hs = ctx["sessions"][HOST]
+		return hs.m.turn >= 2 and hs.phase() == "planning" and hs.locked_in().has(1)), "peer 2 locked in turn 2")
+	# The connection drops.
+	var host_t = ctx["sessions"][HOST].transport
+	host_t.debug_drop_peer(2)
+	check(ui_pump_enet(ctx, 4000, func(): return c2.ctrl.connection_state() == "lost"), "peer 2 lost the host")
+	c2.overlay.refresh()
+	check(c2.overlay.shows(c2.overlay._pause), "paused screen")
+	check_eq(c2.overlay._pause_title.text, "Connection to host lost", "lost title")
+	check(c2.overlay.shows(c2.overlay.reconnect_button) and not c2.overlay.reconnect_button.disabled, "Reconnect button")
+	check(c2.ctrl.status_text().contains("Connection to host lost"), "HUD line: " + c2.ctrl.status_text())
+	check(ui_pump_enet(ctx, 3000, func(): return ctx["sessions"][HOST].paused), "the host paused")
+	var notices := []
+	c2.ctrl.notice.connect(func(t): notices.append(t))
+	c2.overlay.reconnect_button.pressed.emit()
+	check(ui_pump_enet(ctx, 5000, func():
+		return c2.ctrl.connection_state() == "" and not ctx["sessions"][HOST].paused and not ctx["sessions"][2].paused),
+		"reconnected, the game goes on")
+	c2.overlay.refresh()
+	check(not c2.overlay.shows(c2.overlay._pause), "pause screen gone")
+	check(notices.has("Reconnected to the host."), "notice: %s" % str(notices))
+	check_eq(ctx["sessions"][2].transport.local_id(), 2, "same peer id")
+	# A second drop: the automatic retry brings it back.
+	c2.ctrl.auto_reconnect_tries = 2
+	c2.ctrl.reconnect_delay_ms = 100
+	host_t.debug_drop_peer(2)
+	check(ui_pump_enet(ctx, 4000, func(): return c2.ctrl.connection_state() != ""), "lost again")
+	check(ui_pump_enet(ctx, 6000, func():
+		return c2.ctrl.connection_state() == "" and not ctx["sessions"][HOST].paused and not ctx["sessions"][2].paused),
+		"the automatic retry reconnected")
+	check(c2.ctrl.conn_attempts >= 1, "an automatic attempt was made")
+	# Peer 2's process dies (no goodbye).
+	var old_s = ctx["sessions"][2]
+	check(not old_s.own_plan(1).is_empty(), "peer 2's plan is sealed")
+	c2.free_all()
+	ctx["clients"].erase(2)
+	old_s.transport.simulate_vanish()
+	ctx["sessions"].erase(2)
+	ctx["lobbies"][1].s = null
+	# The restarted client: a fresh lobby offers the rejoin for that address.
+	var fresh_lobby = LobbyScreen.new()
+	fresh_lobby._ready()
+	ctx["lobbies"].append(fresh_lobby)
+	fresh_lobby.address_edit.text = "127.0.0.1:%d" % ctx["port"]
+	fresh_lobby._update_rejoin()
+	check(fresh_lobby.rejoin_box.visible, "Rejoin game in progress offered")
+	var token := str(SecretStore.rejoin_record(SecretStore.address_key("127.0.0.1", ctx["port"])).get("token", ""))
+	check(token.length() == 32, "a saved token")
+	fresh_lobby.address_edit.text = "127.0.0.1:%d" % (ctx["port"] + 1)
+	fresh_lobby._update_rejoin()
+	check(not fresh_lobby.rejoin_box.visible, "not for another address")
+	fresh_lobby.address_edit.text = "127.0.0.1:%d" % ctx["port"]
+	fresh_lobby.rejoin_button.pressed.emit()
+	check(fresh_lobby.rejoining and fresh_lobby.page == "joining", "rejoining")
+	var host_c: Client = ctx["clients"][HOST]
+	var until := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < until and not (fresh_lobby._started and fresh_lobby.s.m != null):
+		fresh_lobby.poll()
+		host_c.ctrl.poll()
+		OS.delay_usec(200)
+	check(fresh_lobby._started, "the restarted client is back in the game")
+	if not fresh_lobby._started:
+		_free_enet(ctx)
+		return true
+	var shown := ""
+	for n in fresh_lobby.find_children("*", "Label", true, false):
+		shown += n.text + "\n"
+	check(not shown.contains(token), "the token is never shown")
+	var fresh = fresh_lobby.s
+	check_eq(fresh.local_id(), 2, "reclaimed peer id 2")
+	check(not fresh.own_plan(1).is_empty(), "its sealed plan came back from user://")
+	ctx["sessions"][2] = fresh
+	ctx["fresh"] = [2]
+	ctx["clients"][2] = _client(fresh)
+	hold["on"] = false
+	check(ui_pump_enet(ctx, 90000), "the game finished in time")
+	check_matches_reference(ctx, "ENet lost + reconnect + rejoin")
+	_free_enet(ctx)
 	return true

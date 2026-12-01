@@ -26,7 +26,16 @@ extends "res://scripts/ui/game/controller_base.gd"
 ##   3. Secrets. After every lock-in and answer (and whenever they change)
 ##      s.export_secrets() is saved to user:// (SecretStore), deleted at the
 ##      end of the game. OnlineLauncher.restore_secrets() imports them when a
-##      restarted client rejoins.
+##      restarted client rejoins. A client that joined over ENet also saves
+##      its transport credentials (peer id + rejoin token, never shown) as a
+##      rejoin record for the address it joined, so a restarted client is
+##      offered "Rejoin game in progress" in the lobby.
+##   4. Connection to the host (ENet clients). On connection_lost the
+##      overlay shows "Connection to host lost" (connection_state()); the
+##      controller retries reconnect() automatically `auto_reconnect_tries`
+##      times, `reconnect_delay_ms` apart, and the player can press
+##      Reconnect (reconnect()). A refused rejoin token means the lobby
+##      owner's game was restarted: the game can't continue.
 ##
 ## Host bots: the lobby owner's session computes its bot seats inside
 ## s.poll() (synchronously: a Hard bot can freeze the host's window for up
@@ -58,6 +67,17 @@ var auto_poll := true
 var store_secrets := true
 ## The open request ("" = none), as a controller kind.
 var open_request := ""
+## Automatic reconnect attempts after the connection to the host is lost.
+var auto_reconnect_tries := 2
+## Delay before each automatic attempt (ms).
+var reconnect_delay_ms := 2000
+## Connection to the host (ENet clients): "" (fine) | "lost" (waiting to
+## retry or for the player) | "reconnecting" | "failed" (last attempt failed).
+var conn_state := ""
+## Why the connection was lost or the last reconnect failed.
+var conn_reason := ""
+## Reconnect attempts made since the connection was lost.
+var conn_attempts := 0
 
 var _queue: Array = []           # {kind: "play"|"turn"|"over", ...} in session order
 var _current: Dictionary = {}    # the playback item being shown
@@ -66,6 +86,8 @@ var _saved_secrets := ""
 var _left := false
 var _logged_start := false
 var _shown_turn := 0
+var _retry_at := 0               # Time.get_ticks_msec() of the next automatic reconnect (0 = none)
+var _auto_left := 0
 
 
 ## cfg["net_session"]: a NetSession whose game has started (s.m exists).
@@ -90,6 +112,12 @@ func setup(cfg: Dictionary) -> void:
 	s.player_kicked.connect(_on_player_kicked)
 	s.desync_detected.connect(_on_desync)
 	s.protocol_violation.connect(func(_msg): _on_session_changed())
+	var t = s.transport
+	if t != null and t.has_signal("connection_lost"):
+		t.connection_lost.connect(_on_connection_lost)
+		t.connection_failed.connect(_on_connection_failed)
+		t.connected.connect(_on_reconnected)
+	_save_rejoin()
 	set_process(false)
 
 
@@ -123,6 +151,9 @@ func poll() -> void:
 
 
 func _after_poll() -> void:
+	if _retry_at > 0 and Time.get_ticks_msec() >= _retry_at:
+		_retry_at = 0
+		_try_reconnect()
 	if s.m != null and s.m != m:
 		_replace_match(s.m)
 	_pump()
@@ -210,6 +241,8 @@ func presentation_idle() -> bool:
 func status_text() -> String:
 	if s == null:
 		return ""
+	if conn_state != "":
+		return "Connection to host lost"
 	if s.state == NetSession.State.FAILED:
 		return "Game stopped: %s" % _error_title()
 	if s.kick_in_progress():
@@ -347,8 +380,90 @@ func leave() -> void:
 ## Stop polling and disconnect (the client window is closing, or leave()).
 func close_connection() -> void:
 	_left = true
+	_retry_at = 0
 	set_process(false)
 	OnlineLauncher.close_session(s)
+
+
+# ---------------------------------------------------------------- connection to the host
+
+## "" while connected (or not an ENet client), else "lost" | "reconnecting" | "failed".
+func connection_state() -> String:
+	return conn_state
+
+
+## Whether the host can't take this client back: its rejoin token was
+## refused, so the lobby owner's game was restarted (or ended).
+func host_gone() -> bool:
+	return conn_state == "failed" and conn_reason.contains("token")
+
+
+## Try to reconnect to the host now (the Reconnect button). "" or an error.
+func reconnect() -> String:
+	if conn_state == "" or conn_state == "reconnecting" or _left:
+		return ""
+	_retry_at = 0
+	return _try_reconnect()
+
+
+## Seconds until the next automatic attempt (0 = none planned).
+func next_retry_seconds() -> int:
+	return maxi(0, ceili((_retry_at - Time.get_ticks_msec()) / 1000.0)) if _retry_at > 0 else 0
+
+
+func _try_reconnect() -> String:
+	var err: int = s.transport.reconnect()
+	conn_attempts += 1
+	if err != OK:
+		conn_state = "failed"
+		conn_reason = "Could not reconnect (%s)" % error_string(err)
+		online_changed.emit()
+		return conn_reason
+	conn_state = "reconnecting"
+	online_changed.emit()
+	return ""
+
+
+func _on_connection_lost(reason: String) -> void:
+	if _left or finished or s.state == NetSession.State.OVER:
+		return
+	conn_state = "lost"
+	conn_reason = reason
+	conn_attempts = 0
+	_auto_left = auto_reconnect_tries
+	_plan_retry()
+	_dirty = true
+	online_changed.emit()
+
+
+func _on_connection_failed(reason: String) -> void:
+	if conn_state != "reconnecting":
+		return
+	conn_state = "failed"
+	conn_reason = reason
+	if not host_gone():
+		_plan_retry()
+	_dirty = true
+	online_changed.emit()
+
+
+func _on_reconnected(_id: int) -> void:
+	if conn_state == "":
+		return
+	conn_state = ""
+	conn_reason = ""
+	_retry_at = 0
+	_dirty = true
+	notice.emit("Reconnected to the host.")
+	online_changed.emit()
+
+
+func _plan_retry() -> void:
+	if _auto_left > 0:
+		_auto_left -= 1
+		_retry_at = Time.get_ticks_msec() + reconnect_delay_ms
+	else:
+		_retry_at = 0
 
 
 # ---------------------------------------------------------------- session signals
@@ -477,6 +592,17 @@ func _close_request() -> void:
 
 
 # ---------------------------------------------------------------- helpers
+
+## Remember how to rejoin this game (ENet client): the address joined and
+## the transport credentials. Erased with the secrets at the end of the game.
+func _save_rejoin() -> void:
+	if not store_secrets or s == null or s.is_host or not s.has_meta("join_address"):
+		return
+	var t = s.transport
+	if t == null or not t.has_method("credentials"):
+		return
+	SecretStore.save_rejoin(s, str(s.get_meta("join_address")), t.credentials())
+
 
 func _save_secrets(force: bool = false) -> void:
 	if not store_secrets or s == null or s.m == null or finished:
